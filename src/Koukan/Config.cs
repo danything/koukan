@@ -62,7 +62,7 @@ public sealed record Config
             Ari = ari,
             Calls = new CallFlowConfig(
                 Extensions: (Get("EXTENSIONS") ?? "201,202,203,204").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(e => $"PJSIP/{e}").ToList(),
-                RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 25)),
+                RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sound:vm-intro",
                 VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180),
