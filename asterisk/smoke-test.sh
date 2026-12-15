@@ -12,7 +12,7 @@ name=koukan-asterisk-smoke
 SIPP_VERSION=3.8.0
 SIPP_SHA256=e4093db1f461b36404e0355a2d72618fd7423419d1fe7e8d5299f0a728629a1d
 work=$(mktemp -d)
-trap '"$docker" logs "$name" 2>&1 | tail -n 50; "$docker" rm -f "$name" >/dev/null; rm -f "$work/pjsip.conf" "$work/sipp"; rmdir "$work"' EXIT
+trap 'rm -f "$work/pjsip.conf" "$work/sipp"; rmdir "$work"; "$docker" logs "$name" 2>&1 | tail -n 50; "$docker" rm -f "$name" >/dev/null || true' EXIT
 here=$(cd "$(dirname "$0")" && pwd)
 # Windows (Git Bash と wslc) では、コンテナに渡す住所を C:/... の形にする
 host() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }

@@ -71,8 +71,8 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         {
             switch (e)
             {
-                case { Type: "StasisStart", Channel: { } ch, Args: ["incoming", .. var rest] }:
-                    await StartAsync(ch, rest.Contains("emergency=1"), ct);
+                case { Type: "StasisStart", Channel: { } ch, Args: ["incoming", ..] }:
+                    await StartAsync(ch, e.Args.Contains("emergency=1"), ct);
                     break;
                 case { Type: "StasisStart", Channel: { } ch, Args: ["dial", var id, ..] }:
                     await LegAnsweredAsync(ch.Id, id, ct);
