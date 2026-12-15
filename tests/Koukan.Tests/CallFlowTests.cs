@@ -212,6 +212,20 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task channelを確かめるのに失敗しても見張りを続ける()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Failing["GET /channels/in1"] = true;
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync(Event("StasisEnd", "in1"), Ct);
+        await rig.Ari.WaitForAsync("GET /channels/in1", Ct);
+        rig.Ari.Failing.TryRemove("GET /channels/in1", out _);
+        rig.Ari.Gone["in1"] = true;
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+    }
+
+    [TestMethod]
     public async Task 片付けのARIが失敗しても履歴を閉じる()
     {
         await using var rig = await StartAsync();

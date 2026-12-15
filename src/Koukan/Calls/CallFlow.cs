@@ -154,12 +154,12 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         try
         {
             await Task.Delay(config.RingTimeout, call.Timer.Token);
+            await gate.WaitAsync(ct);
         }
         catch (OperationCanceledException)
         {
             return;
         }
-        await gate.WaitAsync(ct);
         try
         {
             if (!call.Finished && call.AnsweredLeg is null && !call.Voicemail) await VoicemailAsync(call, ct);
@@ -231,7 +231,19 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
     {
         try
         {
-            while (!call.Finished && await ari.ExistsAsync(call.Id, ct)) await Task.Delay(config.PollInterval, ct);
+            while (!call.Finished)
+            {
+                try
+                {
+                    if (!await ari.ExistsAsync(call.Id, ct)) break;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // ARI が一瞬詰まっても見張りを止めない (次の周期で確かめ直す)
+                    log.LogWarning("着信 {Id} の channel を確かめられませんでした: {Message}", call.Id, ex.Message);
+                }
+                await Task.Delay(config.PollInterval, ct);
+            }
             await gate.WaitAsync(ct);
             try
             {
