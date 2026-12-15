@@ -43,7 +43,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
 3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
-5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、出た内線があれば応答、どれでもなければ不在
+5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする)
 
 Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
 
@@ -151,6 +151,7 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 - aizuchi・noren と同じ形: `Directory.Build.props`、Native AOT (警告 0)、distroless (chiseled)、テストは MSTest (MSTest.Sdk、Microsoft.Testing.Platform)
 - 画面は noren と同じく RazorSlices と最小 API (Blazor は Native AOT に対応しない)。PWA にする
 - ログインは Microsoft の OpenIdConnect で Entra ID
+- iPhone のホーム画面のアイコン (`apple-touch-icon.png`、180×180) は `icon.svg` の角を丸めない形を resvg (コンテナの中) で絵にしたもの。角は iOS が丸める
 - 画面は全部ログインの後ろ (`/healthz` と静的ファイルを除く)。通すのは ID トークンの `roles` に `OIDC_ROLE` (既定 `user`) がある人だけ (Entra ID のアプリのロール)。通した人はクッキー (30 日、使うたびに延びる) に持ち、鍵は DB と同じボリュームに置く。ロールを外してもクッキーが切れるまでは入れる (すぐ締め出すときは `keys/` を消す)
 - 状態を変える要求 (POST など) は `PUBLIC_URL` の origin からだけ受ける
 - Web Push: VAPID の鍵は初めて使うときに作って DB に置く (環境変数にしない。DB を失えば購読も消えるので、鍵だけ残しても意味が無い)。知らせるのは留守電と FAX だけ。iPhone はホーム画面に入れた PWA で購読する。購読の送り先はブラウザが決めるので、Push のサービスの一覧で絞らない (https だけ・リダイレクトは追わない)。ログインした人はサーバーから好きな https の URL へ送らせられるが、使うのは家の者だけなので受け入れる
@@ -187,6 +188,5 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 ## 出すときにすること
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
-- iPhone のホーム画面のアイコンは、`icon.svg` から 180×180 の PNG を resvg (コンテナの中) で作って置く
 - koukan と Asterisk の Pod は `fsGroup` を同じにする (`fax/` を両方が書く)。koukan は 2 つ同時に動かさない (`Recreate`。新しいほうが起動のときに、古いほうが送っている途中の FAX を失敗にしてしまう。ARI のアプリと回線も 1 つ)
 - PDFium の版 (Dockerfile の `PDFIUM_RELEASE` と 2 つの sha256) は Renovate が上げないので、手で上げる

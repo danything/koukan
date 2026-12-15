@@ -88,6 +88,24 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task 内線とつなぐARIが失敗したら両方を切って不在にする()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Failing["POST /bridges"] = true;
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-202","state":"Up"}}""", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-202", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
+        Assert.AreEqual(Outcomes.Ringing, rig.Log.Get("in1")!.Outcome);
+
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "leg-202"), Ct);
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        var call = await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+        Assert.IsNull(call.AnsweredBy);
+    }
+
+    [TestMethod]
     public async Task 遅れて出た内線は切る()
     {
         await using var rig = await StartAsync();

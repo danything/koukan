@@ -229,13 +229,38 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             return;
         }
         call.AnsweredLeg = leg;
-        calls.Answer(call.Id, call.Legs.GetValueOrDefault(leg, leg));
         await call.Timer.CancelAsync();
-        foreach (var other in call.Legs.Keys.Where(l => l != leg).ToList()) await DropLegAsync(call, other, ct);
-        await ari.AnswerAsync(call.Id, ct);
-        var bridge = await ari.CreateBridgeAsync(ct);
-        call.Bridge = bridge.Id;
-        await ari.AddToBridgeAsync(bridge.Id, [call.Id, leg], ct);
+        try
+        {
+            foreach (var other in call.Legs.Keys.Where(l => l != leg).ToList()) await DropLegAsync(call, other, ct);
+            await ari.AnswerAsync(call.Id, ct);
+            var bridge = await ari.CreateBridgeAsync(ct);
+            call.Bridge = bridge.Id;
+            await ari.AddToBridgeAsync(bridge.Id, [call.Id, leg], ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // つなげなかった。話していないので応答にはせず、両方を切る (履歴は channel が無くなってから不在で閉じる)
+            log.LogWarning("着信 {Id} を内線とつなげませんでした。切ります: {Message}", call.Id, ex.Message);
+            await HangupQuietlyAsync(leg, ct);
+            await HangupQuietlyAsync(call.Id, ct);
+            return;
+        }
+        // 話せるようになってから応答にする
+        calls.Answer(call.Id, call.Legs.GetValueOrDefault(leg, leg));
+    }
+
+    /// <summary>切る。失敗しても投げない (着信は相手か Asterisk が切り、ChannelDestroyed か つなぎ直しで片付く)</summary>
+    async Task HangupQuietlyAsync(string channel, CancellationToken ct)
+    {
+        try
+        {
+            await ari.HangupAsync(channel, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("{Channel} を切れませんでした: {Message}", channel, ex.Message);
+        }
     }
 
     async Task DropLegAsync(Incoming call, string leg, CancellationToken ct)
