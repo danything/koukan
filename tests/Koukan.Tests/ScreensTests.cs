@@ -52,20 +52,25 @@ public sealed class ScreensTests
         Assert.Contains("0451234567", home);
 
         var voicemail = await host.Http.GetStringAsync("/voicemail", Ct);
-        Assert.Contains("<audio controls preload=\"none\" src=\"/voicemail/vm.1.wav\"></audio>", voicemail);
+        Assert.Contains("<audio controls preload=\"none\" src=\"/voicemail/vm.1.wav\"", voicemail);
         Assert.DoesNotContain("0451234567", voicemail);
 
         var fax = await host.Http.GetStringAsync("/fax", Ct);
-        Assert.Contains("<a href=\"/fax/fax.1.pdf\">0451234567</a>", fax);
+        Assert.Contains("<a class=\"item\" href=\"/fax/fax.1.pdf\">", fax);
+        Assert.Contains("<span>0451234567</span>", fax);
         // 送った FAX も状態と並べる
-        Assert.Contains("<a href=\"/fax/out.1.pdf\">0312345678 へ</a>", fax);
+        Assert.Contains("<a class=\"item\" href=\"/fax/out.1.pdf\">", fax);
+        Assert.Contains("<span>0312345678 へ</span>", fax);
         Assert.Contains("10:07・FAX を送った (2 枚)", fax);
         Assert.Contains("FAX を送れず (remote channel hungup)", fax);
-        Assert.Contains("<a href=\"/fax/send\">FAX を送る</a>", fax);
+        Assert.Contains("<a class=\"button\" href=\"/fax/send\">FAX を送る</a>", fax);
 
         var send = await host.Http.GetStringAsync("/fax/send", Ct);
         Assert.Contains("<form id=\"fax-send\" class=\"form\" method=\"post\" action=\"/fax/send\" enctype=\"multipart/form-data\">", send);
         Assert.Contains("accept=\"application/pdf,image/*\"", send);
+
+        // 通知は設定のスイッチで
+        Assert.Contains("<input id=\"push\" type=\"checkbox\" role=\"switch\"", await host.Http.GetStringAsync("/settings", Ct));
     }
 
     [TestMethod]

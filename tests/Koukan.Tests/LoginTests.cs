@@ -37,15 +37,14 @@ public sealed class LoginTests
     }
 
     [TestMethod]
-    public async Task ロールのある人はログインしてホームを開きログアウトできる()
+    public async Task ロールのある人はログインして設定を開きログアウトできる()
     {
         await using var host = await AppHost.StartAsync(Ct);
         var home = await host.FollowAsync("/", Ct);
         Assert.AreEqual(HttpStatusCode.OK, home.StatusCode);
-        var html = await home.Content.ReadAsStringAsync(Ct);
-        // 日本語は &#x..; にしない
-        Assert.Contains("<span class=\"muted\">テスト 太郎</span>", html);
         Assert.AreEqual("frame-ancestors 'none'", home.Headers.GetValues("Content-Security-Policy").Single().Split("; ")[1]);
+        // 日本語は &#x..; にしない
+        Assert.Contains("<span>テスト 太郎</span>", await host.Http.GetStringAsync("/settings", Ct));
 
         var logout = new HttpRequestMessage(HttpMethod.Post, "/logout");
         logout.Headers.Add("Origin", host.Url);

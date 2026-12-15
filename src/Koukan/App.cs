@@ -84,6 +84,7 @@ public static class App
         app.MapGet("/voicemail", IResult (CallLog calls) => Slices.Pages.Voicemail.Create(calls.List(outcome: Outcomes.Voicemail)));
         app.MapGet("/fax", IResult (CallLog calls) => Slices.Pages.FaxList.Create(calls.ListFax()));
         app.MapGet("/fax/send", IResult () => Slices.Pages.FaxSend.Create());
+        app.MapGet("/settings", IResult () => Slices.Pages.Settings.Create());
         app.MapMedia(config);
         return app;
     }

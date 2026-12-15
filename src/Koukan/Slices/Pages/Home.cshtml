@@ -4,17 +4,22 @@
     public LayoutModel LayoutModel => new("履歴", "/");
 }
 <h1>履歴</h1>
-<p><span id="push-state" class="muted"></span> <button id="push" type="button" hidden></button></p>
 @if (Model.Count == 0)
 {
-    <p class="muted">まだ着信はありません。</p>
+    <div class="empty-state glow">
+        <p class="bold">まだ着信はありません</p>
+        <p class="small muted">家の電話にかかってくると、ここに並びます。</p>
+    </div>
 }
-<ul class="rows">
-    @foreach (var c in Model)
-    {
-        <li>
-            <div>@Format.Who(c)</div>
-            <div class="muted">@Format.Time(c.StartedAt)・@Format.Outcome(c)</div>
-        </li>
-    }
-</ul>
+else
+{
+    <ul class="item-list">
+        @foreach (var c in Model)
+        {
+            <li class="item">
+                <span>@Format.Who(c)</span>
+                <span class="small muted num">@Format.Time(c.StartedAt)・@Format.Outcome(c)</span>
+            </li>
+        }
+    </ul>
+}

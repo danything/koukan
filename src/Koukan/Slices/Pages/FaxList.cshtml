@@ -3,26 +3,36 @@
 @functions {
     public LayoutModel LayoutModel => new("FAX", "/fax");
 }
-<h1>FAX</h1>
-<p><a href="/fax/send">FAX を送る</a></p>
+<div class="head">
+    <h1>FAX</h1>
+    <a class="button" href="/fax/send">FAX を送る</a>
+</div>
 @if (Model.Count == 0)
 {
-    <p class="muted">FAX はありません。</p>
+    <div class="empty-state glow">
+        <p class="bold">FAX はありません</p>
+        <p class="small muted">届いた FAX と送った FAX が、ここに PDF で並びます。</p>
+    </div>
 }
-<ul class="rows">
-    @foreach (var c in Model)
-    {
-        <li>
-            @if (c.Outcome == Outcomes.Fax)
-            {
-                <div><a href="/fax/@(Uri.EscapeDataString(c.Id)).pdf">@Format.Who(c)</a></div>
-                <div class="muted">@Format.Time(c.StartedAt)・受信</div>
-            }
-            else
-            {
-                <div><a href="/fax/@(Uri.EscapeDataString(c.Id)).pdf">@c.Number へ</a></div>
-                <div class="muted">@Format.Time(c.StartedAt)・@Format.Outcome(c)</div>
-            }
-        </li>
-    }
-</ul>
+else
+{
+    <ul class="item-list">
+        @foreach (var c in Model)
+        {
+            <li>
+                <a class="item" href="/fax/@(Uri.EscapeDataString(c.Id)).pdf">
+                    @if (c.Outcome == Outcomes.Fax)
+                    {
+                        <span>@Format.Who(c)</span>
+                        <span class="small muted num">@Format.Time(c.StartedAt)・受信</span>
+                    }
+                    else
+                    {
+                        <span>@c.Number へ</span>
+                        <span class="small muted num">@Format.Time(c.StartedAt)・@Format.Outcome(c)</span>
+                    }
+                </a>
+            </li>
+        }
+    </ul>
+}
