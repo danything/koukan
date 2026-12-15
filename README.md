@@ -41,6 +41,7 @@ docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-res
 - 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
 - テストは MSTest (`tests/Koukan.Tests`)。IdP・Asterisk (ARI)・Push のサービスはテストの中で偽物を立てる。FAX の TIFF もテストの中で組む
 - イメージ: `docker build -t koukan .` (Native AOT。警告もエラー)。main に入ると `ghcr.io/danything/koukan` に `latest` とコミットの sha で置く
+- クラスタへは Helm の chart ([charts/koukan](charts/koukan/README.md))。main で chart かイメージが変わると `oci://ghcr.io/danything/charts/koukan` に出る
 
 ## ライセンス
 

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: koukan
+description: 家のひかり電話の PBX (koukan と Asterisk)
+type: application
+# version / appVersion は CI が上書きする (helm package --version/--app-version。.github/workflows/chart.yml)
+version: 0.1.0
+appVersion: dev
+home: https://github.com/danything/koukan
+sources:
+  - https://github.com/danything/koukan
+annotations:
+  artifacthub.io/license: AGPL-3.0-or-later

@@ -1,0 +1,86 @@
+# koukan の chart の既定値。使い方は README.md
+
+# digest は chart を出すときに CI が書く (.github/workflows/chart.yml)
+image:
+  koukan:
+    repository: ghcr.io/danything/koukan
+    tag: latest
+    digest: ""
+  asterisk:
+    repository: ghcr.io/danything/koukan-asterisk
+    tag: latest
+    digest: ""
+
+# 外から見た URL (PUBLIC_URL。必須)
+publicUrl: ""
+oidc:
+  # 必須。Entra ID は https://login.microsoftonline.com/<テナント>/v2.0
+  issuer: ""
+  clientId: ""
+  role: user
+
+# chart は Secret を作らない。名前だけを渡す (キーは README.md)
+secrets:
+  koukan: koukan
+  asterisk: koukan-asterisk
+
+# SIP の TLS (5061) の証明書の Secret (kubernetes.io/tls)。無いうちは 5061 を開かずに動く
+tls:
+  secretName: koukan-sip-tls
+  # cert-manager の Certificate を作る
+  certificate:
+    enabled: false
+    issuerRef:
+      kind: ClusterIssuer
+      name: letsencrypt
+    dnsNames: []
+
+# koukan の画面の待ち受け (PORT)。hostNetwork なのでノードのポートになる
+port: 8080
+
+# koukan と Asterisk の Pod の fsGroup。録音のフォルダ (fax/) を両方が書くので同じにする
+fsGroup: 1000
+
+# koukan に足す環境変数 (EXTENSIONS・RING_SECONDS など。README.md の表)
+extraEnv: []
+
+# 両方の Deployment に付ける注釈 (Reloader の reloader.stakater.com/auto など)
+deploymentAnnotations: {}
+
+persistence:
+  # 空ならクラスタの既定
+  storageClassName: ""
+  # koukan の DB とログインの鍵
+  data:
+    size: 1Gi
+    # 作るときに中身を埋める元 (VolSync の ReplicationDestination など)
+    dataSourceRef: {}
+  # Asterisk の /var/spool/asterisk (留守電・FAX)。両方の Pod が使う
+  spool:
+    size: 10Gi
+    dataSourceRef: {}
+
+# Gateway API の HTTPRoute (koukan の画面)
+httpRoute:
+  enabled: false
+  parentRefs: []
+  #  - name: my-gateway
+  #    namespace: gateway-system
+  #    sectionName: https
+  hostnames: []
+  annotations: {}
+
+resources:
+  koukan:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      # FAX を送るときに PDF を絵にする子のプロセスもここに入る
+      memory: 512Mi
+  asterisk:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
