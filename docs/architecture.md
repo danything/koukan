@@ -207,6 +207,8 @@ RTP と音の扱い:
 
 ## 出すときにすること
 
+クラスタには Helm の chart ([charts/koukan](../charts/koukan/README.md)、`oci://ghcr.io/danything/charts/koukan`) で出す。
+
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
 - koukan と Asterisk の Pod は `fsGroup` を同じにする (`fax/` を両方が書く)。koukan は 2 つ同時に動かさない (`Recreate`。新しいほうが起動のときに、古いほうが送っている途中の FAX を失敗にしてしまう。ARI のアプリと回線も 1 つ)
 - PDFium の版 (Dockerfile の `PDFIUM_RELEASE` と 2 つの sha256) は Renovate が上げないので、手で上げる

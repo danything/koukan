@@ -7,7 +7,7 @@ SIP・RTP・FAX を受け持つ。外線の着信は koukan (ARI の Stasis) に
 | パス | 中身 |
 |---|---|
 | `asterisk/Dockerfile` | Asterisk をソースから組むイメージ (`ghcr.io/danything/koukan-asterisk`) |
-| `asterisk/config/` | 設定。コンテナの `/etc/asterisk` に読み取り専用で置く |
+| `asterisk/config/` | 設定。イメージの `/etc/asterisk` に入る (手元では読み取り専用で重ねて試せる) |
 | `asterisk/config/secrets.example/` | 家ごとの値とパスワードの例。本物はコンテナの `/run/secrets/koukan/` に置く (Git に入れない) |
 | `asterisk/compose.yml` | docker compose で試すとき |
 

@@ -1,0 +1,91 @@
+name: Chart
+
+# charts/koukan。PR では描いて確かめるだけ。main では chart か 2 つのイメージが変わるたびに
+# oci://ghcr.io/danything/charts/koukan に出す (版は 0.1.<実行の番号>)。イメージはその時点の latest の digest で固定する
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "charts/**"
+      - ".github/workflows/chart.yml"
+  push:
+    branches: [main]
+    paths:
+      - "charts/**"
+      - ".github/workflows/chart.yml"
+  workflow_run:
+    workflows: ["Build and Push Docker Image", "Asterisk image"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chart-check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Lint and render
+        run: |
+          set -eu
+          req="--set publicUrl=https://koukan.example --set oidc.issuer=https://login.example/t/v2.0 --set oidc.clientId=x"
+          helm lint charts/koukan $req
+          mkdir out
+          helm template koukan charts/koukan -n koukan $req > out/min.yaml
+          helm template koukan charts/koukan -n koukan $req \
+            --set tls.certificate.enabled=true --set 'tls.certificate.dnsNames[0]=sip.example' \
+            --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gw' > out/full.yaml
+          # 要る値が無ければ描かずに止まる
+          if helm template koukan charts/koukan >/dev/null 2>&1; then exit 1; fi
+
+      - uses: docker://ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
+        with:
+          args: >-
+            -strict -summary
+            -schema-location default
+            -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+            out/min.yaml out/full.yaml
+
+  chart-publish:
+    # 手で回すのは main だけ。workflow_run はイメージを出し終えたときだけ
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: chart-publish
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # helm と yq はランナーに入っているものを使う
+      - name: Pin image digests
+        run: |
+          set -eu
+          for name in koukan asterisk; do
+            repo=$(yq ".image.$name.repository" charts/koukan/values.yaml)
+            digest=$(docker buildx imagetools inspect "$repo:latest" --format '{{json .Manifest}}' | jq -r .digest)
+            echo "$repo@$digest"
+            yq -i ".image.$name.digest = \"$digest\"" charts/koukan/values.yaml
+          done
+
+      - name: Package and push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          v="0.1.${{ github.run_number }}"
+          echo "$TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm package charts/koukan --version "$v" --app-version "${{ github.event.workflow_run.head_sha || github.sha }}"
+          helm push "koukan-$v.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"

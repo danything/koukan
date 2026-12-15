@@ -1,0 +1,16 @@
+{{- if .Values.tls.certificate.enabled }}
+# SIP の TLS の証明書 (cert-manager)。Asterisk は起動のときに読むので、更新したら Asterisk を入れ替える (Reloader など)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-sip
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "koukan.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.tls.secretName }}
+  issuerRef:
+    {{- toYaml .Values.tls.certificate.issuerRef | nindent 4 }}
+  dnsNames:
+    {{- required "tls.certificate.dnsNames が要ります" .Values.tls.certificate.dnsNames | toYaml | nindent 4 }}
+{{- end }}

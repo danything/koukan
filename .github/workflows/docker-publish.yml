@@ -11,6 +11,8 @@ on:
       - "tests/**"
       # Asterisk のイメージは asterisk.yml が組む
       - "asterisk/**"
+      # chart は chart.yml が出す
+      - "charts/**"
       - "*.md"
       - "LICENSE"
       - ".github/**"
