@@ -26,19 +26,19 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
                           │  ▲                        (プッシュは Acrobits の SIPIS)
                      ARI  │  │
                           ▼  │
-                    toritsugi (.NET)
+                    koukan (.NET)
                      ├ 着信の流れを決める
                      ├ 留守電 → WAV をメール
                      ├ FAX → PDF をメール
                      └ 画面 (履歴・留守電・FAX の一覧、OIDC)
 ```
 
-- Asterisk と toritsugi は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
+- Asterisk と koukan は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
 - 録音と FAX のファイルは同じ PVC に置く
 
 ## 置き換えの段階
 
-| 段階 | Asterisk | toritsugi (.NET) |
+| 段階 | Asterisk | koukan (.NET) |
 |---|---|---|
 | 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
 | 1 | SIP・RTP・FAX | ARI で着信の流れを決める。留守電と FAX のメール、画面、OIDC |
