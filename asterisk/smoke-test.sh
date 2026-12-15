@@ -46,7 +46,8 @@ done
 cli 'core show version'
 modules=$(cli 'module show')
 for m in chan_pjsip res_pjsip res_srtp res_rtp_asterisk codec_opus_open_source codec_g722 codec_ulaw \
-  res_fax res_fax_spandsp app_voicemail app_dial res_ari res_http_websocket res_security_log pbx_config func_db; do
+  res_fax res_fax_spandsp app_voicemail app_dial res_ari res_http_websocket res_security_log pbx_config func_db \
+  chan_websocket; do
   # 状態の列は Running か Not Running
   if ! echo "$modules" | grep -E "^$m\.so " | grep -v 'Not Running' | grep -q 'Running'; then
     echo "読めていないモジュール: $m" >&2

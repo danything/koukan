@@ -60,7 +60,7 @@ RUN curl -fsSL -o asterisk-opus.tar.gz "https://github.com/traud/asterisk-opus/a
 # ARI の mailboxes は res_mwi_external に依り、app_voicemail とぶつかるので入れない
 ARG MODULES="\
  OPTIONAL_API \
- chan_pjsip chan_bridge_media \
+ chan_pjsip chan_bridge_media chan_websocket res_websocket_client \
  res_pjproject res_pjsip res_pjsip_session res_pjsip_pubsub res_pjsip_sdp_rtp \
  res_pjsip_authenticator_digest res_pjsip_outbound_authenticator_digest res_pjsip_outbound_registration \
  res_pjsip_registrar res_pjsip_endpoint_identifier_ip res_pjsip_endpoint_identifier_user \
