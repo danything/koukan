@@ -53,6 +53,10 @@ if [ -n "$secrets" ]; then
   for x in 700 110 119; do
     cli "dialplan show $x@from-ext" | grep -q "'$x'" || { echo "dialplan に無い: $x" >&2; exit 1; }
   done
+  # 184・186 付きの緊急通報は outbound (外線の許し) を通らずに HGW へ出る。show は選ばれる順に並ぶので、最初の拡張を見る
+  for x in 184110 186119; do
+    cli "dialplan show $x@from-ext" | grep -m 1 '=>' | grep -qF "'_18[46]11[089]'" || { echo "緊急通報が出ない: $x" >&2; exit 1; }
+  done
   cli 'dialplan show outbound' | grep -q 'deny' || { echo "外線を断る道が無い" >&2; exit 1; }
   for x in 0101234567 0570123456 0990123456; do
     cli "dialplan show $x@from-ext" | grep -q 'Hangup(21)' || { echo "断らない: $x" >&2; exit 1; }

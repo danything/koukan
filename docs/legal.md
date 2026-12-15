@@ -9,7 +9,7 @@ koukan をひかり電話につなぐときの、電気通信事業法まわり�
 - ただし NTT の約款は「終端に接続されている設備を介して」つなぐ自営端末にも、書面の請求と検査を書いている ([約款 別記 5 の 2](https://www.ntt-east.co.jp/tariff/pdf/e13.pdf))。HGW の内線に実際に求めているかは確かめていない
 - 端末設備全体として技術基準に合わせる ([約款 38 条の 3](https://www.ntt-east.co.jp/tariff/pdf/e13.pdf)、[JATE Q15](https://www.jate.or.jp/jp/nintei/QandA.html))。koukan では次を守る
   - 110・118・119 の緊急通報を必ず通す ([端末設備等規則 32 条の 6](https://laws.e-gov.go.jp/law/360M50001000031))
-  - 自動で掛け直さない (同 32 条の 3 は 3 分間に 2 回まで)
+  - 自動で掛け直さない (同 32 条の 3 は、自動の掛け直しが 15 回を超えるなら 3 分間に 2 回まで)
 - 無線は使わない。使うなら電波法の技適が要る
 
 ## 罰則
@@ -20,13 +20,24 @@ koukan をひかり電話につなぐときの、電気通信事業法まわり�
 
 ## 認証を取るなら
 
-| 道 | 対象 | 費用 (JATE の手数料、試験の費用は別) |
+| 道 | 対象 | 費用 (認定と認証は JATE の手数料で、試験の費用は別) |
 |---|---|---|
 | 技術基準適合認定 (53 条) | 1 台ごと | IP 端末 32,000 円 ([料金表](https://www.jate.or.jp/jp/nintei/pdf/nryoukin2.pdf)) |
 | 設計認証 (56 条) | 型式ごと | IP 端末 293,000 円 ([料金表](https://www.jate.or.jp/jp/nintei/pdf/nryoukin1.pdf))。ひかり電話の技術的条件の分が別 ([料金表](https://www.jate.or.jp/jp/nintei/pdf/nryoukin3.pdf)) |
 | 自己確認 (63 条) | 製造業者・輸入業者だけ | 届出 |
-| ソフトフォン適合検査 | NTT 東西が判定 | 未確認 ([概要](https://www.ntt-east.co.jp/tekigou/s_gaiyou.html)) |
+| 適合検査 (事業法 52 条・69 条) | 申請ごと。NTT 東西が判定 | 無料 ([NTT 東](https://www.ntt-east.co.jp/tekigou/scheme.html)) |
+| ソフトフォン適合検査 | ソフトごと。NTT 東西が判定 | 協力機関の確認が有料。金額は協力機関に問う ([NTT 東](https://www.ntt-east.co.jp/tekigou/s_scheme.html)) |
 
 - 認定と認証の対象は物理的な機器。汎用の PC で動くソフトは対象外 ([JATE Q14-3](https://www.jate.or.jp/jp/nintei/QandA.html))。ハードと専用のソフトを一体にすれば対象になる (Q19-1)
-- ソフトのままなら NTT 東西のソフトフォン適合検査。Linux の上の Asterisk で ONU に直接つなぐゲートウェイが合格した例がある ([アースワークス iGW-N02](https://ews.jp/works/voice-solution/igw-n02/))
+- Linux の上の Asterisk で ONU に直接つなぐゲートウェイが、ソフトフォン適合検査に合格した例がある ([アースワークス iGW-N02](https://ews.jp/works/voice-solution/igw-n02/))
 - 2025 年から IP 電話端末は「固定電話端末 (記号 G)」にまとまった ([総務省](https://www.soumu.go.jp/main_content/000985328.pdf))
+
+## ひかり電話に直接つなぐとき
+
+段階 5 ([設計](architecture.md#段階-5-ひかり電話に直接つなぐ)) では、koukan が ONU に直接つながる自営端末になる。認定品でないので、NTT の適合検査に合格するまで使わない ([NTT 東](https://www.ntt-east.co.jp/tekigou/gaiyou.html))。
+
+- 自営端末の適合検査は、接続請求書兼適合検査申請書 ([固定電話端末用](https://www.ntt-east.co.jp/tekigou/pdf/tekigou_kotei.pdf)) に、端末設備等規則の条ごとの適合を自分で書いて出す。現品の検査や測定データを求められることがある
+- ソフトフォン適合検査は、ソフトを配る人が配る前に受けるもの ([NTT 東](https://www.ntt-east.co.jp/tekigou/s_gaiyou.html))。合格したソフトは公示され、使う人ごとの検査が要らなくなる
+- 汎用の機械で動く koukan をどちらで受けるかは、NTT の事前相談で聞く ([窓口](https://www.ntt-east.co.jp/tekigou/s_scheme.html))
+- 光コラボの光電話は、契約先の約款で自前の機器をつなげるかと、申請書の「契約者」の欄に誰が入るかを確かめる
+- ソフトフォン適合検査の記入要領 ([NTT 東](https://www.ntt-east.co.jp/tekigou/pdf/s_kinyu.pdf)) に試験の中身がある。自営端末の検査でも同じ測定を出せるようにしておく
