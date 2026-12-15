@@ -1,0 +1,42 @@
+namespace Koukan;
+
+/// <summary>ログインの設定 (Entra ID などの OIDC)。</summary>
+/// <param name="Role">通すアプリのロール。ID トークンの roles にこの値がある人だけ入れる</param>
+public sealed record OidcConfig(string Issuer, string ClientId, string ClientSecret, string Role);
+
+/// <summary>
+/// アプリの設定。環境変数から読む (README の「環境変数」)。足りなければ起動しない。
+/// </summary>
+public sealed record Config
+{
+    /// <summary>待ち受ける URL (Kestrel)</summary>
+    public required string Urls { get; init; }
+
+    /// <summary>外から見たこのアプリの origin (https://koukan.example)。OIDC の戻り先とクッキーの Secure と Origin の確かめに使う</summary>
+    public required Uri PublicUrl { get; init; }
+
+    public required string DbPath { get; init; }
+
+    public required OidcConfig Oidc { get; init; }
+
+    public string Origin => PublicUrl.GetLeftPart(UriPartial.Authority);
+
+    public static Config FromEnvironment() => From(Environment.GetEnvironmentVariable);
+
+    public static Config From(Func<string, string?> env)
+    {
+        string? Get(string name) => env(name) is { Length: > 0 } v ? v : null;
+        var missing = new[] { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" }.Where(n => Get(n) is null).ToList();
+        if (missing.Count > 0)
+            throw new InvalidOperationException($"環境変数が足りません: {string.Join(", ", missing)}");
+        if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https") || publicUrl.AbsolutePath != "/")
+            throw new InvalidOperationException($"PUBLIC_URL が http(s) の origin (パスなし) ではありません: {Get("PUBLIC_URL")}");
+        return new Config
+        {
+            Urls = $"http://{Get("HOST") ?? "0.0.0.0"}:{Get("PORT") ?? "8080"}",
+            PublicUrl = publicUrl,
+            DbPath = Get("DB_PATH") ?? "data/koukan.db",
+            Oidc = new(Get("OIDC_ISSUER")!.TrimEnd('/'), Get("OIDC_CLIENT_ID")!, Get("OIDC_CLIENT_SECRET")!, Get("OIDC_ROLE") ?? "user"),
+        };
+    }
+}

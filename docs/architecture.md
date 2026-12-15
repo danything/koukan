@@ -84,9 +84,11 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 ## .NET の決まり
 
-- aizuchi・noren と同じ形: `Directory.Build.props`、Native AOT (警告 0)、distroless (chiseled)、テストは TUnit
+- aizuchi・noren と同じ形: `Directory.Build.props`、Native AOT (警告 0)、distroless (chiseled)、テストは MSTest (MSTest.Sdk、Microsoft.Testing.Platform)
 - 画面は noren と同じく RazorSlices と最小 API (Blazor は Native AOT に対応しない)。PWA にする
 - ログインは Microsoft の OpenIdConnect で Entra ID
+- 画面は全部ログインの後ろ (`/healthz` と静的ファイルを除く)。通すのは ID トークンの `roles` に `OIDC_ROLE` (既定 `user`) がある人だけ (Entra ID のアプリのロール)。通した人はクッキー (30 日、使うたびに延びる) に持ち、鍵は DB と同じボリュームに置く。ロールを外してもクッキーが切れるまでは入れる (すぐ締め出すときは `keys/` を消す)
+- 状態を変える要求 (POST など) は `PUBLIC_URL` の origin からだけ受ける
 
 ## 依存
 
@@ -100,7 +102,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
 | ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
-| テスト | TUnit | 配るイメージには入らない |
+| テスト | MSTest (MSTest.Sdk) | TUnit。Microsoft が保守し、4.4 から Native AOT に対応し、同じ Microsoft.Testing.Platform で動く。配るイメージには入らない |
 
 段階 3〜4 で決めるもの (そのときに比べる):
 

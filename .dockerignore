@@ -1,0 +1,18 @@
+# イメージに入れるのは global.json・Directory.Build.props・Koukan.slnx・src/Koukan だけ。
+# ほかを外して、docs などの変更でビルドのキャッシュを崩さない
+/.git
+/.github
+/.claude
+/.vscode
+/tests
+/docs
+/README.md
+/LICENSE
+/renovate.json
+/data/
+.env*
+*.pem
+
+# .NET のビルドの出力 (イメージの中で作り直す)
+**/bin/
+**/obj/

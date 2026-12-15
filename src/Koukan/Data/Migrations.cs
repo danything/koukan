@@ -1,0 +1,39 @@
+using Microsoft.Data.Sqlite;
+
+namespace Koukan.Data;
+
+/// <summary>
+/// DB の形の版 (5ym/noren の Data/Migrations.cs を小さくしたもの)。<c>PRAGMA user_version</c> に今の版を持ち、
+/// 足りない版の SQL を開いたときに古い順に流す。変更は <see cref="Steps"/> の末尾に足し、前の版は書き換えない。
+/// 変更は足すだけにする (列を消さない) ので、ファイルの版がアプリより新しくてもそのまま開く (戻したアプリでも動く)。
+/// </summary>
+public static class Migrations
+{
+    /// <summary>i 番目 (0 から) が版 i + 1。</summary>
+    public static readonly IReadOnlyList<string> Steps =
+    [
+    ];
+
+    public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");
+
+    /// <summary>
+    /// 足りない版を流す。版ごとに 1 つのトランザクションで、途中で落ちたらその版は戻る。
+    /// 入れ替えの数秒間は古いプロセスと新しいプロセスが同じファイルを開くので、<c>BEGIN IMMEDIATE</c> で書く権利を取ってから版を読み直す
+    /// </summary>
+    public static void Run(SqliteConnection c, IReadOnlyList<string> steps)
+    {
+        while (true)
+        {
+            using var tx = c.BeginTransaction(deferred: false);
+            var current = Version(c);
+            if (current >= steps.Count) return;
+            using (var cmd = c.CreateCommand())
+            {
+                // PRAGMA は引数を取れないので、自分で数えた数をそのまま書く
+                cmd.CommandText = $"{steps[(int)current]}\nPRAGMA user_version = {current + 1};";
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+}
