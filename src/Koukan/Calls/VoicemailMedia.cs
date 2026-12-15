@@ -141,8 +141,9 @@ public sealed class VoicemailMedia : IAsyncDisposable
         catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
         {
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
+            // WAV を書けない (IOException など)。書けたところまでは残す
             Error = ex;
         }
         finally
