@@ -26,6 +26,20 @@ public static class Migrations
         );
         CREATE INDEX call_started ON call(startedAt);
         """,
+        // 版 2: Web Push の購読と、VAPID の鍵などの設定
+        """
+        CREATE TABLE setting (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE push_subscription (
+          endpoint TEXT PRIMARY KEY,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          createdAt INTEGER NOT NULL
+        );
+        """,
     ];
 
     public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");

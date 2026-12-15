@@ -3,6 +3,7 @@ using System.Text.Unicode;
 using Koukan.Ari;
 using Koukan.Calls;
 using Koukan.Data;
+using Koukan.Push;
 using Koukan.Services;
 using Microsoft.AspNetCore.DataProtection;
 
@@ -32,6 +33,9 @@ public static class App
             .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(config.DbPath))!, "keys")));
         builder.Services.AddKoukanLogin(config);
         builder.Services.AddSingleton<CallLog>();
+        builder.Services.AddSingleton<PushStore>();
+        builder.Services.AddSingleton(sp => new PushSender(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<PushStore>(), config, sp.GetRequiredService<ILogger<PushSender>>()));
+        builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, PushJson.Default));
         builder.Services.AddSingleton(config.Calls);
         if (config.Ari is { } ari)
         {
@@ -46,6 +50,11 @@ public static class App
 
         var app = builder.Build();
         if (config.Ari is null) app.Logger.LogWarning("ARI_URL が空です。着信の流れは動かしません (画面だけ)");
+        else
+        {
+            var push = app.Services.GetRequiredService<PushSender>();
+            app.Services.GetRequiredService<CallFlow>().Completed += call => push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
+        }
         app.Use((http, next) =>
         {
             var h = http.Response.Headers;
@@ -61,6 +70,7 @@ public static class App
         app.MapStaticAssets().AllowAnonymous();
         app.MapGet("/healthz", () => "ok").AllowAnonymous();
         app.MapLogout();
+        app.MapPush();
         app.MapGet("/logged-out", IResult () => Slices.Pages.LoggedOut.Create()).AllowAnonymous();
         app.MapGet("/", IResult () => Slices.Pages.Home.Create());
         return app;

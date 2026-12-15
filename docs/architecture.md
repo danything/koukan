@@ -104,6 +104,8 @@ Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既
 - ログインは Microsoft の OpenIdConnect で Entra ID
 - 画面は全部ログインの後ろ (`/healthz` と静的ファイルを除く)。通すのは ID トークンの `roles` に `OIDC_ROLE` (既定 `user`) がある人だけ (Entra ID のアプリのロール)。通した人はクッキー (30 日、使うたびに延びる) に持ち、鍵は DB と同じボリュームに置く。ロールを外してもクッキーが切れるまでは入れる (すぐ締め出すときは `keys/` を消す)
 - 状態を変える要求 (POST など) は `PUBLIC_URL` の origin からだけ受ける
+- Web Push: VAPID の鍵は初めて使うときに作って DB に置く (環境変数にしない。DB を失えば購読も消えるので、鍵だけ残しても意味が無い)。知らせるのは留守電と FAX だけ。iPhone はホーム画面に入れた PWA で購読する
+- 画面のスクリプト (service worker の `sw.js` と購読の `app.js`) は素の JS にする。2 つで 70 行ほどで、TypeScript にすると tsc を取ってきて確かめる仕組み (noren で csproj に 80 行ほど) のほうが大きい
 
 ## 依存
 

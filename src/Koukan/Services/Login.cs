@@ -75,6 +75,13 @@ public static class Login
                     // 戻り先は PUBLIC_URL から組む (Host ヘッダに頼らない)。コードの引き換えでもこの値を使う
                     OnRedirectToIdentityProvider = ctx =>
                     {
+                        // 画面のスクリプトが呼ぶ口は、IdP へ送らず 401 にする
+                        if (ctx.Request.Path.StartsWithSegments("/push"))
+                        {
+                            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                            ctx.HandleResponse();
+                            return Task.CompletedTask;
+                        }
                         ctx.ProtocolMessage.RedirectUri = config.Origin + CallbackPath;
                         return Task.CompletedTask;
                     },
