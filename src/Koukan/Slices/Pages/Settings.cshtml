@@ -1,0 +1,26 @@
+@inherits RazorSlice
+@implements IUsesLayout<Layout, LayoutModel>
+@functions {
+    public LayoutModel LayoutModel => new("設定", "/settings");
+}
+<h1>設定</h1>
+<section class="section">
+    <h2>通知</h2>
+    @* スイッチは app.js が購読を確かめてから使えるようにする *@
+    <div class="setting">
+        <span>
+            <label for="push">この端末に知らせる</label>
+            <span id="push-state" class="small muted" role="status">留守電と FAX が届いたら知らせます。</span>
+        </span>
+        <input id="push" type="checkbox" role="switch" aria-describedby="push-state" disabled />
+    </div>
+</section>
+<section class="section">
+    <h2>アカウント</h2>
+    <div class="setting">
+        <span>@HttpContext!.User.Identity?.Name</span>
+        <form method="post" action="/logout">
+            <button class="secondary" type="submit">ログアウト</button>
+        </form>
+    </div>
+</section>

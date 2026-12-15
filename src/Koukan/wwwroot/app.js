@@ -1,5 +1,5 @@
-// 画面のスクリプト。service worker を入れ、ホームの「この端末に知らせる」で Web Push を購読する。FAX を送るフォームも受け持つ
-const button = document.querySelector("#push");
+// 画面のスクリプト。service worker を入れ、設定の「この端末に知らせる」(スイッチ) で Web Push を購読する。FAX を送るフォームも受け持つ
+const toggle = document.querySelector("#push");
 const state = document.querySelector("#push-state");
 
 function base64url(s) {
@@ -16,9 +16,9 @@ async function show(reg) {
   const sub = await reg.pushManager.getSubscription();
   // サーバーが購読を失っていても (DB を作り直したときなど) 届くように、開くたびに送り直す (サーバーは上書き)
   if (sub) await post("/push/subscribe", sub.toJSON()).catch(() => {});
-  state.textContent = sub ? "この端末に知らせます。" : "この端末には知らせていません。";
-  button.textContent = sub ? "知らせるのをやめる" : "この端末に知らせる";
-  button.hidden = false;
+  toggle.checked = Boolean(sub);
+  state.textContent = sub ? "留守電と FAX が届いたら、この端末に知らせます。" : "この端末には知らせていません。";
+  toggle.disabled = false;
 }
 
 async function start() {
@@ -27,10 +27,10 @@ async function start() {
     return;
   }
   const reg = await navigator.serviceWorker.register("/sw.js");
-  if (!button) return;
+  if (!toggle) return;
   await show(reg);
-  button.addEventListener("click", async () => {
-    button.disabled = true;
+  toggle.addEventListener("change", async () => {
+    toggle.disabled = true;
     try {
       const sub = await reg.pushManager.getSubscription();
       if (sub) {
@@ -50,8 +50,9 @@ async function start() {
       await show(reg);
     } catch (e) {
       state.textContent = `うまくいきませんでした: ${e.message}`;
-    } finally {
-      button.disabled = false;
+      // スイッチを実際の購読に戻す
+      toggle.checked = Boolean(await reg.pushManager.getSubscription());
+      toggle.disabled = false;
     }
   });
 }

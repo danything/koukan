@@ -6,12 +6,17 @@
 <h1>FAX を送る</h1>
 @* 画像は app.js が canvas で JPEG にしてから送る (サーバーは画像を読まない) *@
 <form id="fax-send" class="form" method="post" action="/fax/send" enctype="multipart/form-data">
-    <label>宛先の番号
+    <label class="field">
+        <span>宛先の番号</span>
         <input name="number" type="tel" inputmode="tel" autocomplete="off" required placeholder="0312345678" />
     </label>
-    <label>PDF か画像 (20 MB・50 ページまで)
+    <label class="field">
+        <span>PDF か画像 (20 MB・50 ページまで)</span>
         <input name="file" type="file" accept="application/pdf,image/*" required />
     </label>
-    <p class="muted">フォントを埋め込んでいない PDF は字が出ません。</p>
-    <p><button type="submit">送る</button> <span id="fax-state" class="muted" role="status"></span></p>
+    <p class="small muted">フォントを埋め込んでいない PDF は字が出ません。</p>
+    <div class="actions">
+        <button type="submit">送る</button>
+        <span id="fax-state" class="small muted" role="status"></span>
+    </div>
 </form>
