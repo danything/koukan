@@ -37,13 +37,13 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 ## 外からの接続
 
-スマホは外からも使い、SIPIS は Acrobits のサーバーから PBX (段階 3 からは koukan) に登録する。なので HGW でポートを開ける。
+スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW でポートを開ける。
 
 - 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す (Asterisk のセキュリティのイベントを AMI で koukan が見る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
-- 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す
+- 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
 
 ## 番号
 
