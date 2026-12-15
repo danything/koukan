@@ -25,7 +25,9 @@
 
 `/healthz` はログインなしで `ok` を返します。
 
-ホームの「この端末に知らせる」で Web Push を購読すると、留守電と FAX が届いたときに知らせます (iPhone はホーム画面に追加してから開きます)。
+画面は履歴 (`/`)・留守電 (`/voicemail`、その場で聞ける)・FAX (`/fax`、PDF で開く) の 3 つです。
+
+履歴の「この端末に知らせる」で Web Push を購読すると、留守電と FAX が届いたときに知らせます (iPhone はホーム画面に追加してから開きます)。
 
 ## 開発
 
@@ -37,7 +39,7 @@ docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-res
 ```
 
 - 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
-- テストは MSTest (`tests/Koukan.Tests`)。IdP はテストの中で偽物を立てる
+- テストは MSTest (`tests/Koukan.Tests`)。IdP・Asterisk (ARI)・Push のサービスはテストの中で偽物を立てる。FAX の TIFF もテストの中で組む
 - イメージ: `docker build -t koukan .` (Native AOT。警告もエラー)。main に入ると `ghcr.io/danything/koukan` に `latest` とコミットの sha で置く
 
 ## ライセンス
