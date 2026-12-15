@@ -96,7 +96,22 @@ RUN ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
 COPY collect.sh /src/collect.sh
 RUN sh /src/collect.sh /rootfs
 
+# ライセンス (/licenses)。GPL・LGPL のものはソースも入れる: 上で sha256 を確かめた tar と、Asterisk が md5 を確かめた pjproject、
+# Debian から写した jbigkit (GPL-2.0) と libxcrypt (LGPL-2.1) の同じ版のソース (apt が署名で確かめる)。ほかは表示だけ
+RUN l=/rootfs/licenses \
+ && mkdir -p "$l/asterisk" "$l/asterisk-opus" "$l/pjproject" "$l/spandsp" "$l/libsrtp" "$l/debian-source" \
+ && cp ../asterisk.tar.gz LICENSE COPYING "$l/asterisk/" \
+ && cp ../asterisk-opus.tar.gz ../asterisk-opus-${OPUS_COMMIT}/LICENSE "$l/asterisk-opus/" \
+ && cp /tmp/pjproject-*.tar.bz2 third-party/pjproject/source/COPYING "$l/pjproject/" \
+ && cp ../spandsp.tar.gz ../spandsp-${SPANDSP_VERSION}/COPYING "$l/spandsp/" \
+ && cp ../libsrtp-${LIBSRTP_VERSION}/LICENSE "$l/libsrtp/" \
+ && sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && cd "$l/debian-source" \
+ && for p in libjbig0 libcrypt1; do apt-get source --download-only "$(dpkg-query -W -f='${source:Package}=${source:Version}' "$p")"; done
+
 FROM ${RUNTIME_IMAGE}
+COPY --from=build /rootfs/licenses /licenses
 COPY --from=build /rootfs/usr /usr
 COPY --from=build --chown=65532:65532 /rootfs/var /var
 COPY --from=build /rootfs/etc /etc
