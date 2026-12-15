@@ -12,9 +12,9 @@
     </label>
     <label class="field">
         <span>PDF か画像 (20 MB・50 ページまで)</span>
-        <input name="file" type="file" accept="application/pdf,image/*" required />
+        <input name="file" type="file" accept="application/pdf,image/*" required aria-describedby="fax-file-note" />
     </label>
-    <p class="small muted">フォントを埋め込んでいない PDF は字が出ません。</p>
+    <p id="fax-file-note" class="small muted">フォントを埋め込んでいない PDF は字が出ません。</p>
     <div class="actions">
         <button type="submit">送る</button>
         <span id="fax-state" class="small muted" role="status"></span>
