@@ -9,7 +9,6 @@
   color-scheme: light;
   --pico-primary: #0172ad; /* 主の色 (azure)。線・焦点・リンク */
   --dp-primary-text: #02659a; /* 主の色を字にするとき (選んでいる画面) */
-  --dp-switch-on: #0172ad; /* 入っているスイッチの溝。白い丸と 5:1 */
   --dp-bg: #fff;
   --dp-fg: #373c44; /* Pico の本文の字 */
   --dp-muted: #555e70;
@@ -550,7 +549,7 @@ input[role="switch"]::before {
 }
 
 input[role="switch"]:checked {
-  background: var(--dp-switch-on);
+  background: var(--pico-primary);
 }
 
 input[role="switch"]:checked::before {
