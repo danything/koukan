@@ -11,7 +11,7 @@
 
 ## ひかり電話のホームゲートウェイとの接続
 
-外線は NTT のホームゲートウェイ (HGW) だけ。NTT の網に直接はつながない。動かし始めるのは、引っ越し先の回線 (en光) が開通して HGW が来てから。
+外線は NTT のホームゲートウェイ (HGW) だけ。NTT の網に直接はつながない。動かし始めるのは、回線が開通して HGW が来てから。
 
 - PBX は HGW の **内線の IP 電話** として登録する。HGW が SIP の登録先で、PBX は HGW から見ると電話機の 1 台
 - HGW は LAN の中からしか登録を受けない。**PBX は HGW と同じ LAN に置く**
@@ -52,7 +52,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 - aizuchi と同じ形: `Directory.Build.props`、Native AOT、distroless (chiseled)、テストは TUnit
 - 画面は noren と同じ Blazor の静的 SSR。ログインは Microsoft の OpenIdConnect で Entra ID
-- メールはクラスタの smtp-relay に SMTP で渡す (Rallly と同じ)
+- メールはクラスタの smtp-relay に SMTP で渡す
 - ARI のクライアントは自前で書く (`HttpClient` と `ClientWebSocket`)。既存の .NET の ARI クライアント (AsterNET.ARI) は 2020 年から更新が無い
 - SIP と RTP のライブラリは段階 3 で決める。SIPSorcery は追加の利用制限があり AGPL と両立しないので使わない
 - 依存を足すときは、候補を 4〜5 個比べてから
