@@ -1,0 +1,69 @@
+# 設計
+
+家の 1 回線 (NTT のひかり電話) を受ける PBX。最初は Asterisk に全部任せ、.NET の自前の実装に少しずつ置き換える。
+
+## 目的
+
+- ひかり電話の着信を、スマホの内線 (Groundwire) で受けて、かける
+- 留守電を WAV で、FAX を PDF でメールに届ける
+- 設定は全部 Git に置く (gitops)。画面は見るためだけにし、ログインは OIDC
+- 1 回線・内線 2〜3 台の規模。業務用の機能 (キュー・会議・課金) は作らない
+
+## ひかり電話のホームゲートウェイとの接続
+
+外線はホームゲートウェイ (HGW、いまは XG-100NE) だけ。NTT の網に直接はつながない。
+
+- PBX は HGW の **内線の IP 電話** として登録する。HGW が SIP の登録先で、PBX は HGW から見ると電話機の 1 台
+- HGW は LAN の中からしか登録を受けない。**PBX は HGW と同じ LAN に置く**
+- LAN 側は UDP の SIP と G.711 μ-law。TLS と SRTP は使えない
+- FAX も G.711 のまま音声として届く前提にする (HGW の LAN 側の T.38 は当てにしない)
+- 内線番号とパスワードは HGW の画面で作り、Git には暗号化して置く (sops)
+
+## 構成
+
+```
+HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
+                          │  ▲                        (プッシュは Acrobits の SIPIS)
+                     ARI  │  │
+                          ▼  │
+                    toritsugi (.NET)
+                     ├ 着信の流れを決める
+                     ├ 留守電 → WAV をメール
+                     ├ FAX → PDF をメール
+                     └ 画面 (履歴・留守電・FAX の一覧、OIDC)
+```
+
+- Asterisk と toritsugi は同じ Pod に置き、Pod は `hostNetwork` にする (SIP と RTP を NAT させない)
+- 録音と FAX のファイルは同じ PVC に置く
+
+## 置き換えの段階
+
+| 段階 | Asterisk | toritsugi (.NET) |
+|---|---|---|
+| 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
+| 1 | SIP・RTP・FAX の信号処理 | ARI で着信の流れを決める。留守電と FAX のメール、画面、OIDC |
+| 2 | SIP と FAX | 音声 (ARI の外部メディアで RTP を受ける)。案内、録音 |
+| 3 | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
+| 4 | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
+
+各段階は、前の段階で毎日使えてから始める。戻せるように、段階ごとに Asterisk の設定を残す。
+
+## .NET の決まり
+
+- aizuchi と同じ形: `Directory.Build.props`、Native AOT、distroless (chiseled)、テストは TUnit
+- ARI のクライアントは自前で書く (`HttpClient` と `ClientWebSocket`)。既存の .NET の ARI クライアントは 2023 年で止まっている
+- SIP と RTP のライブラリは段階 3 で決める。SIPSorcery は追加の利用制限があり AGPL と両立しないので使わない
+- 依存を足すときは、候補を 4〜5 個比べてから
+
+## 使わないもの
+
+- FreePBX: 設定がデータベースにあり、Git に置けない
+- MikoPBX: FAX と OIDC が無い。GPL-3.0 なので、コードは写さない
+- rustpbx: 留守電と FAX が有料の追加機能
+
+## 決めていないこと
+
+- PBX を置く場所 (HGW と同じ LAN にあるノード)
+- 画面を SvelteKit で別に作るか、.NET に入れるか
+- メールの送り方 (SMTP の中継)
+- 内線番号と、Groundwire の台数
