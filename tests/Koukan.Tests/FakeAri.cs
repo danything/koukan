@@ -1,0 +1,112 @@
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Koukan.Tests;
+
+/// <summary>
+/// テストの中で立てる偽の Asterisk (ARI)。REST の要求を <see cref="Requests"/> に残し、イベントは <see cref="SendAsync"/> で WebSocket に流す。
+/// originate は <c>leg-&lt;内線&gt;</c> の channel を返す。<see cref="Gone"/> に入れた channel は GET で 404
+/// </summary>
+internal sealed class FakeAri : IAsyncDisposable
+{
+    readonly WebApplication app;
+    WebSocket? socket;
+    TaskCompletionSource connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public string Url { get; }
+    public ConcurrentQueue<string> Requests { get; } = new();
+    public ConcurrentDictionary<string, bool> Gone { get; } = new();
+    /// <summary>originate を断る内線 (PJSIP/201 など)</summary>
+    public ConcurrentDictionary<string, bool> Unreachable { get; } = new();
+
+    FakeAri(int port)
+    {
+        Url = $"http://127.0.0.1:{port}";
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls(Url);
+        builder.Logging.ClearProviders();
+        app = builder.Build();
+        app.UseWebSockets();
+        app.Use(async (http, next) =>
+        {
+            if (http.Request.Headers.Authorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("ari:secret")))
+            {
+                http.Response.StatusCode = 401;
+                return;
+            }
+            await next(http);
+        });
+        app.Map("/ari/events", async (HttpContext http) =>
+        {
+            if (http.Request.Query["app"] != "koukan" || !http.WebSockets.IsWebSocketRequest)
+            {
+                http.Response.StatusCode = 400;
+                return;
+            }
+            using var ws = await http.WebSockets.AcceptWebSocketAsync();
+            socket = ws;
+            connected.TrySetResult();
+            // 閉じられるまで読み捨てる
+            var buffer = new byte[1024];
+            try
+            {
+                while (ws.State == WebSocketState.Open && (await ws.ReceiveAsync(buffer, http.RequestAborted)).MessageType != WebSocketMessageType.Close)
+                {
+                }
+            }
+            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+            {
+            }
+        });
+        app.Map("/ari/{**path}", (HttpContext http, string path) =>
+        {
+            Requests.Enqueue($"{http.Request.Method} /{path}{http.Request.QueryString}");
+            if (http.Request.Method == "POST" && path == "channels")
+            {
+                var endpoint = http.Request.Query["endpoint"].ToString();
+                return Unreachable.ContainsKey(endpoint) ? Results.StatusCode(500) : Results.Json(new { id = "leg-" + endpoint.Split('/')[^1] });
+            }
+            if (http.Request.Method == "POST" && path == "bridges") return Results.Json(new { id = "b1" });
+            if (http.Request.Method == "GET" && path.StartsWith("channels/", StringComparison.Ordinal))
+                return Gone.ContainsKey(path["channels/".Length..]) ? Results.NotFound() : Results.Json(new { id = path["channels/".Length..] });
+            return Results.NoContent();
+        });
+    }
+
+    public static async Task<FakeAri> StartAsync(CancellationToken ct)
+    {
+        var ari = new FakeAri(FakeIdp.FreePort());
+        await ari.app.StartAsync(ct);
+        return ari;
+    }
+
+    public Task WaitConnectedAsync(CancellationToken ct) => connected.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+    public Task SendAsync(string json, CancellationToken ct) =>
+        socket!.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);
+
+    /// <summary>WebSocket を閉じる (アプリがつなぎ直すのを確かめる)</summary>
+    public async Task DropAsync(CancellationToken ct)
+    {
+        connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await socket!.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", ct);
+    }
+
+    /// <summary>その要求が届くまで待つ (前方一致)</summary>
+    public async Task WaitForAsync(string request, CancellationToken ct)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (Requests.Any(r => r.StartsWith(request, StringComparison.Ordinal))) return;
+            await Task.Delay(25, ct);
+        }
+        throw new AssertFailedException($"{request} が届きませんでした。届いたもの:\n{string.Join("\n", Requests)}");
+    }
+
+    public async ValueTask DisposeAsync() => await app.DisposeAsync();
+}

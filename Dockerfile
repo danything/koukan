@@ -26,6 +26,8 @@ FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled
 WORKDIR /usr/src/app
 EXPOSE 8080
 ENV PORT=8080
+# 元のイメージの ASPNETCORE_HTTP_PORTS は使わない (PORT で決める。残すと起動のたびに警告が出る)
+ENV ASPNETCORE_HTTP_PORTS=
 ENV DB_PATH=/usr/src/app/data/koukan.db
 COPY --from=build --chown=1000:1000 /out/data ./data
 # アプリは WORKDIR に直に置く (wwwroot と静的ファイルの目録を、起動したところから読む)

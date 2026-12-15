@@ -1,0 +1,212 @@
+using Koukan.Ari;
+using Koukan.Calls;
+using Koukan.Data;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Koukan.Tests;
+
+/// <summary>着信の流れを、偽の Asterisk (ARI) を相手に通す</summary>
+[TestClass]
+public sealed class CallFlowTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    CancellationToken Ct => TestContext.CancellationToken;
+
+    sealed class Rig : IAsyncDisposable
+    {
+        public required FakeAri Ari { get; init; }
+        public required AppHost Host { get; init; }
+        public CallLog Log => Host.App.Services.GetRequiredService<CallLog>();
+        public string Spool => Host.Config.Calls.SpoolDir;
+        public List<Call> Completed { get; } = [];
+
+        public async ValueTask DisposeAsync()
+        {
+            await Host.DisposeAsync();
+            await Ari.DisposeAsync();
+        }
+    }
+
+    async Task<Rig> StartAsync(TimeSpan? ring = null)
+    {
+        var ari = await FakeAri.StartAsync(Ct);
+        var host = await AppHost.StartAsync(Ct, c => c with
+        {
+            Ari = new AriConfig(new Uri(ari.Url + "/"), "ari", "secret", "koukan"),
+            Calls = c.Calls with { RingTimeout = ring ?? TimeSpan.FromSeconds(30) },
+        });
+        var rig = new Rig { Ari = ari, Host = host };
+        host.App.Services.GetRequiredService<CallFlow>().Completed += call =>
+        {
+            lock (rig.Completed) rig.Completed.Add(call);
+            return Task.CompletedTask;
+        };
+        await ari.WaitConnectedAsync(Ct);
+        return rig;
+    }
+
+    static string Incoming(string id = "in1") =>
+        """{"type":"StasisStart","application":"koukan","args":["incoming"],"channel":{"id":"@id","name":"PJSIP/hgw-00000001","state":"Ring","caller":{"name":"ヤマダ","number":"0312345678"},"dialplan":{"context":"from-hgw","exten":"s","priority":1}}}""".Replace("@id", id, StringComparison.Ordinal);
+
+    static string Event(string type, string id, string exten = "s") =>
+        """{"type":"@type","channel":{"id":"@id","state":"Up","dialplan":{"context":"from-hgw","exten":"@exten","priority":1}}}""".Replace("@type", type, StringComparison.Ordinal).Replace("@id", id, StringComparison.Ordinal).Replace("@exten", exten, StringComparison.Ordinal);
+
+    static async Task<Call> WaitOutcomeAsync(Rig rig, string outcome, CancellationToken ct)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (rig.Log.Get("in1") is { } call && call.Outcome == outcome && (outcome == Outcomes.FaxReceiving || call.EndedAt is not null)) return call;
+            await Task.Delay(25, ct);
+        }
+        throw new AssertFailedException($"着信が {outcome} になりませんでした: {rig.Log.Get("in1")?.Outcome}");
+    }
+
+    [TestMethod]
+    public async Task 最初に出た内線とつなぎほかの内線を切る()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/ring", Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F201&app=koukan&appArgs=dial%2Cin1&callerId=%22%E3%83%A4%E3%83%9E%E3%83%80%22%20%3C0312345678%3E", Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-202","state":"Up"}}""", Ct);
+        await rig.Ari.WaitForAsync("POST /bridges/b1/addChannel?channel=in1%2Cleg-202", Ct);
+        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
+        Assert.Contains("POST /channels/in1/answer", rig.Ari.Requests);
+        Assert.AreEqual("202", rig.Log.Get("in1")!.AnsweredBy);
+
+        // 内線が切ったら外線も切り、着信が無くなったら bridge を片付ける
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "leg-202"), Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        await rig.Ari.WaitForAsync("DELETE /bridges/b1", Ct);
+        var call = await WaitOutcomeAsync(rig, Outcomes.Answered, Ct);
+        Assert.AreEqual("0312345678", call.Number);
+        Assert.AreEqual("ヤマダ", call.Name);
+    }
+
+    [TestMethod]
+    public async Task 遅れて出た内線は切る()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-201"}}""", Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-202"}}""", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-202", Ct);
+        Assert.AreEqual("201", rig.Log.Get("in1")!.AnsweredBy);
+    }
+
+    [TestMethod]
+    public async Task 誰も出なければ留守電を録る()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(200));
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/record?name=voicemail%2Fin1&format=wav", Ct);
+        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
+        Assert.Contains("POST /channels/in1/answer", rig.Ari.Requests);
+        Assert.Contains("POST /channels/in1/play?media=sound%3Avm-intro", rig.Ari.Requests);
+
+        // Asterisk が録り終えたら切る。channel が無くなったら WAV を見て留守電にする
+        Directory.CreateDirectory(Path.Combine(rig.Spool, "voicemail"));
+        await File.WriteAllBytesAsync(Path.Combine(rig.Spool, "voicemail", "in1.wav"), new byte[20_000], Ct);
+        await rig.Ari.SendAsync("""{"type":"RecordingFinished","recording":{"name":"voicemail/in1","state":"done","target_uri":"channel:in1"}}""", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
+        rig.Ari.Gone["in1"] = true;
+        await rig.Ari.SendAsync(Event("StasisEnd", "in1"), Ct);
+        var call = await WaitOutcomeAsync(rig, Outcomes.Voicemail, Ct);
+        Assert.AreEqual("voicemail/in1.wav", call.File);
+        await WaitCompletedAsync(rig);
+    }
+
+    [TestMethod]
+    public async Task 案内の間に切れたら不在着信()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+        rig.Ari.Gone["in1"] = true;
+        await rig.Ari.SendAsync(Event("StasisEnd", "in1"), Ct);
+        var call = await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+        Assert.IsNull(call.File);
+    }
+
+    [TestMethod]
+    public async Task FAXはdialplanで受け終わるのを待つ()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+        // Asterisk が FAX の音を聞き分け、dialplan の fax へ移した
+        await rig.Ari.SendAsync(Event("StasisEnd", "in1", exten: "fax"), Ct);
+        await WaitOutcomeAsync(rig, Outcomes.FaxReceiving, Ct);
+        await rig.Ari.WaitForAsync("GET /channels/in1", Ct);
+
+        Directory.CreateDirectory(Path.Combine(rig.Spool, "fax"));
+        await File.WriteAllBytesAsync(Path.Combine(rig.Spool, "fax", "in1.tif"), new byte[100], Ct);
+        rig.Ari.Gone["in1"] = true;
+        var call = await WaitOutcomeAsync(rig, Outcomes.Fax, Ct);
+        Assert.AreEqual("fax/in1.tif", call.File);
+        await WaitCompletedAsync(rig);
+    }
+
+    [TestMethod]
+    public async Task 内線を呼べなければ待たずに留守電()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Unreachable["PJSIP/201"] = true;
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        // 202 は呼べたが断った (話し中・登録なし)
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "leg-202"), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+    }
+
+    [TestMethod]
+    public async Task 鳴っている間に相手が切ったら内線も切る()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync(Event("StasisEnd", "in1"), Ct);
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-202", Ct);
+        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+    }
+
+    [TestMethod]
+    public async Task WebSocketが切れたらつなぎ直す()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/ring", Ct);
+    }
+
+    [TestMethod]
+    public void ARIのイベントを読む()
+    {
+        var e = AriJson.Event("""{"type":"StasisStart","timestamp":"2026-12-15T10:00:00.000+0900","args":["incoming"],"channel":{"id":"1765760400.1","name":"PJSIP/hgw-00000001","state":"Ring","caller":{"name":"","number":"0312345678"},"connected":{"name":"","number":""},"accountcode":"","dialplan":{"context":"from-hgw","exten":"s","priority":2,"app_name":"Stasis","app_data":"koukan,incoming"},"creationtime":"2026-12-15T10:00:00.000+0900","language":"ja"},"asterisk_id":"00:00:00:00:00:00","application":"koukan"}"""u8);
+        Assert.IsNotNull(e);
+        Assert.AreEqual("1765760400.1", e.Channel!.Id);
+        Assert.AreEqual("0312345678", e.Channel.Caller!.Number);
+        Assert.AreEqual("s", e.Channel.Dialplan!.Exten);
+        Assert.AreEqual("incoming", e.Args![0]);
+        Assert.IsNull(AriJson.Event("not json"u8));
+    }
+
+    static async Task WaitCompletedAsync(Rig rig)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            lock (rig.Completed)
+                if (rig.Completed.Count == 1) return;
+            await Task.Delay(25);
+        }
+        Assert.Fail("Completed が呼ばれませんでした");
+    }
+}

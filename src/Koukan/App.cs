@@ -1,5 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
+using Koukan.Ari;
+using Koukan.Calls;
 using Koukan.Data;
 using Koukan.Services;
 using Microsoft.AspNetCore.DataProtection;
@@ -29,11 +31,21 @@ public static class App
             .SetApplicationName("koukan")
             .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(config.DbPath))!, "keys")));
         builder.Services.AddKoukanLogin(config);
+        builder.Services.AddSingleton<CallLog>();
+        builder.Services.AddSingleton(config.Calls);
+        if (config.Ari is { } ari)
+        {
+            builder.Services.AddSingleton(ari);
+            builder.Services.AddSingleton(new AriClient(AriClient.Http(ari), ari));
+            builder.Services.AddSingleton<CallFlow>();
+            builder.Services.AddHostedService<AriEvents>();
+        }
         // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
         builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
         configure?.Invoke(builder);
 
         var app = builder.Build();
+        if (config.Ari is null) app.Logger.LogWarning("ARI_URL が空です。着信の流れは動かしません (画面だけ)");
         app.Use((http, next) =>
         {
             var h = http.Response.Headers;

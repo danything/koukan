@@ -1,0 +1,268 @@
+using Koukan.Ari;
+using Koukan.Data;
+
+namespace Koukan.Calls;
+
+/// <summary>着信の流れの設定。</summary>
+/// <param name="Extensions">鳴らす内線の endpoint (PJSIP/201 など)</param>
+/// <param name="SpoolDir">Asterisk の録音のフォルダ (留守電の voicemail/ と FAX の fax/ がある。Asterisk と同じ PVC)</param>
+/// <param name="Greeting">留守電の案内 (ARI の media。sound:vm-intro など)</param>
+public sealed record CallFlowConfig(
+    IReadOnlyList<string> Extensions,
+    TimeSpan RingTimeout,
+    string SpoolDir,
+    string Greeting,
+    int VoicemailMaxSeconds,
+    TimeSpan PollInterval);
+
+/// <summary>
+/// 段階 1 の着信の流れ (docs/architecture.md の「着信の流れ」)。音は全部 Asterisk が扱い、ここは ARI で指図するだけ。
+/// <list type="number">
+/// <item>HGW からの着信 (<c>Stasis(koukan,incoming)</c>) で、内線を全部同時に呼ぶ</item>
+/// <item>最初に出た内線と bridge でつなぎ、ほかの内線は切る</item>
+/// <item>誰も出ない (時間切れ・全部の内線が断った) なら、出て案内を流し、録音する (留守電)</item>
+/// <item>留守電の間に Asterisk が FAX の音を聞き分けると、channel は dialplan の fax へ移って Stasis を出る (ReceiveFax)</item>
+/// <item>着信の channel が無くなったら、残ったファイルで結果を決めて履歴に書く (FAX の TIFF → 留守電の WAV → 出たか)</item>
+/// </list>
+/// イベントは 1 つずつ順に扱う (内線は数台なので、待ちは問題にならない)。
+/// </summary>
+public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config, ILogger<CallFlow> log)
+{
+    /// <summary>留守電を残したとみなす WAV の大きさ (8 kHz・16 bit で 1 秒と頭)</summary>
+    const long MinVoicemailBytes = 16_044;
+
+    sealed class Incoming(string id)
+    {
+        public string Id { get; } = id;
+        /// <summary>呼んでいる内線の channel → 内線の番号</summary>
+        public Dictionary<string, string> Legs { get; } = [];
+        public string? AnsweredLeg { get; set; }
+        public string? Bridge { get; set; }
+        public bool Voicemail { get; set; }
+        public bool LeftStasis { get; set; }
+        /// <summary>Asterisk が FAX を聞き分けて dialplan へ移した</summary>
+        public bool Fax { get; set; }
+        public bool Finished { get; set; }
+        public CancellationTokenSource Timer { get; } = new();
+    }
+
+    readonly SemaphoreSlim gate = new(1, 1);
+    readonly Dictionary<string, Incoming> incoming = [];
+    readonly Dictionary<string, Incoming> legs = [];
+
+    /// <summary>結果が決まった着信 (留守電・FAX の知らせに使う)</summary>
+    public event Func<Call, Task>? Completed;
+
+    public static string VoicemailFile(string id) => $"voicemail/{id}.wav";
+
+    public static string FaxFile(string id) => $"fax/{id}.tif";
+
+    public async Task HandleAsync(AriEvent e, CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            switch (e)
+            {
+                case { Type: "StasisStart", Channel: { } ch, Args: ["incoming", ..] }:
+                    await StartAsync(ch, ct);
+                    break;
+                case { Type: "StasisStart", Channel: { } ch, Args: ["dial", var id, ..] }:
+                    await LegAnsweredAsync(ch.Id, id, ct);
+                    break;
+                case { Type: "StasisStart", Channel: { } ch }:
+                    log.LogWarning("知らない Stasis の引数です。切ります: {Args}", string.Join(",", e.Args ?? []));
+                    await ari.HangupAsync(ch.Id, ct);
+                    break;
+                case { Type: "StasisEnd", Channel: { } ch } when incoming.TryGetValue(ch.Id, out var call):
+                    // 切れたか、FAX で dialplan の fax へ移った。FAX は受け終わって channel が無くなるのを待つ
+                    call.LeftStasis = true;
+                    if (call.Voicemail && ch.Dialplan?.Exten == "fax")
+                    {
+                        call.Fax = true;
+                        calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
+                    }
+                    _ = WaitGoneAsync(call, ct);
+                    break;
+                case { Type: "StasisEnd" or "ChannelDestroyed", Channel: { } ch } when legs.TryGetValue(ch.Id, out var call):
+                    await LegGoneAsync(call, ch.Id, ct);
+                    break;
+                case { Type: "ChannelDestroyed", Channel: { } ch } when incoming.TryGetValue(ch.Id, out var call):
+                    await FinishAsync(call, ct);
+                    break;
+                case { Type: "RecordingFinished" or "RecordingFailed", Recording: { } rec } when rec.TargetUri.StartsWith("channel:", StringComparison.Ordinal):
+                    // 録り終えたら (時間・無音・#) 切る。結果は channel が無くなってから決める
+                    if (incoming.ContainsKey(rec.TargetUri["channel:".Length..])) await ari.HangupAsync(rec.TargetUri["channel:".Length..], ct);
+                    break;
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    async Task StartAsync(Channel ch, CancellationToken ct)
+    {
+        var call = new Incoming(ch.Id);
+        incoming[ch.Id] = call;
+        var caller = ch.Caller ?? new CallerId();
+        calls.Start(ch.Id, caller.Number, caller.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        await ari.RingAsync(ch.Id, ct);
+        var callerId = caller.Name == "" ? caller.Number : $"\"{caller.Name.Replace("\"", "", StringComparison.Ordinal)}\" <{caller.Number}>";
+        foreach (var endpoint in config.Extensions)
+        {
+            try
+            {
+                var leg = await ari.OriginateAsync(endpoint, $"dial,{ch.Id}", callerId, (int)config.RingTimeout.TotalSeconds + 5, ct);
+                call.Legs[leg.Id] = endpoint[(endpoint.LastIndexOf('/') + 1)..];
+                legs[leg.Id] = call;
+            }
+            catch (HttpRequestException ex)
+            {
+                log.LogWarning("{Endpoint} を呼べませんでした: {Message}", endpoint, ex.Message);
+            }
+        }
+        if (call.Legs.Count == 0)
+        {
+            await VoicemailAsync(call, ct);
+            return;
+        }
+        _ = RingTimeoutAsync(call, ct);
+    }
+
+    async Task RingTimeoutAsync(Incoming call, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(config.RingTimeout, call.Timer.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (!call.Finished && call.AnsweredLeg is null && !call.Voicemail) await VoicemailAsync(call, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "留守電に回せませんでした");
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    async Task LegAnsweredAsync(string leg, string incomingId, CancellationToken ct)
+    {
+        if (!incoming.TryGetValue(incomingId, out var call) || call.AnsweredLeg is not null || call.Voicemail || call.LeftStasis)
+        {
+            // 遅れて出た内線 (ほかが出た・留守電に回った・相手が切った)
+            legs.Remove(leg);
+            await ari.HangupAsync(leg, ct);
+            return;
+        }
+        call.AnsweredLeg = leg;
+        calls.Answer(call.Id, call.Legs.GetValueOrDefault(leg, leg));
+        await call.Timer.CancelAsync();
+        foreach (var other in call.Legs.Keys.Where(l => l != leg).ToList()) await DropLegAsync(call, other, ct);
+        await ari.AnswerAsync(call.Id, ct);
+        var bridge = await ari.CreateBridgeAsync(ct);
+        call.Bridge = bridge.Id;
+        await ari.AddToBridgeAsync(bridge.Id, [call.Id, leg], ct);
+    }
+
+    async Task DropLegAsync(Incoming call, string leg, CancellationToken ct)
+    {
+        call.Legs.Remove(leg);
+        legs.Remove(leg);
+        await ari.HangupAsync(leg, ct);
+    }
+
+    async Task LegGoneAsync(Incoming call, string leg, CancellationToken ct)
+    {
+        call.Legs.Remove(leg);
+        legs.Remove(leg);
+        if (call.Finished) return;
+        if (call.AnsweredLeg == leg)
+        {
+            // 内線が切った。外線も切る
+            await ari.HangupAsync(call.Id, ct);
+            return;
+        }
+        // 全部の内線が断った (話し中・登録なし) なら、待たずに留守電へ
+        if (call.Legs.Count == 0 && call.AnsweredLeg is null && !call.Voicemail && !call.LeftStasis) await VoicemailAsync(call, ct);
+    }
+
+    async Task VoicemailAsync(Incoming call, CancellationToken ct)
+    {
+        call.Voicemail = true;
+        await call.Timer.CancelAsync();
+        foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
+        await ari.AnswerAsync(call.Id, ct);
+        // ARI は 1 つの channel への指図を順に流すので、録音は案内が終わってから始まる
+        await ari.PlayAsync(call.Id, config.Greeting, ct);
+        await ari.RecordAsync(call.Id, Path.ChangeExtension(VoicemailFile(call.Id), null), config.VoicemailMaxSeconds, ct);
+    }
+
+    /// <summary>Stasis を出た着信の channel が無くなるのを待つ (FAX を受けている間は残る)</summary>
+    async Task WaitGoneAsync(Incoming call, CancellationToken ct)
+    {
+        try
+        {
+            while (!call.Finished && await ari.ExistsAsync(call.Id, ct)) await Task.Delay(config.PollInterval, ct);
+            await gate.WaitAsync(ct);
+            try
+            {
+                await FinishAsync(call, ct);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "着信 {Id} の終わりを確かめられませんでした", call.Id);
+        }
+    }
+
+    /// <summary>着信が終わった。残った内線と bridge を片付け、ファイルで結果を決める</summary>
+    async Task FinishAsync(Incoming call, CancellationToken ct)
+    {
+        if (call.Finished) return;
+        call.Finished = true;
+        await call.Timer.CancelAsync();
+        incoming.Remove(call.Id);
+        foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
+        if (call.Bridge is { } bridge) await ari.DestroyBridgeAsync(bridge, ct);
+
+        calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        if (call.Voicemail)
+        {
+            var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
+            var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
+            if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
+            else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
+            else if (voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
+            else calls.SetOutcome(call.Id, Outcomes.Missed);
+        }
+        // 知らせ (Web Push) は待たない (次のイベントを止めない)
+        if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+    }
+
+    async Task NotifyAsync(Func<Call, Task> handler, Call row)
+    {
+        try
+        {
+            await handler(row);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "着信 {Id} の知らせに失敗しました", row.Id);
+        }
+    }
+}

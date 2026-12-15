@@ -1,0 +1,74 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+
+namespace Koukan.Ari;
+
+/// <summary>ARI の接続先。</summary>
+/// <param name="Url">Asterisk の HTTP の口 (http://127.0.0.1:8088)</param>
+/// <param name="App">Stasis のアプリの名前 (dialplan の <c>Stasis(koukan,...)</c> と同じ)</param>
+public sealed record AriConfig(Uri Url, string User, string Password, string App);
+
+/// <summary>ARI の REST のうち、段階 1 で使うものだけ。失敗は <see cref="HttpRequestException"/> で投げる (404 を返すものは除く)。</summary>
+public sealed class AriClient(HttpClient http, AriConfig config)
+{
+    /// <summary>ARI の REST に向けた HttpClient (アプリで 1 つ)</summary>
+    public static HttpClient Http(AriConfig config) => new()
+    {
+        BaseAddress = new Uri(config.Url, "ari/"),
+        DefaultRequestHeaders = { Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{config.User}:{config.Password}"))) },
+        Timeout = TimeSpan.FromSeconds(10),
+    };
+
+    static string Q(params (string Key, string Value)[] query) =>
+        "?" + string.Join("&", query.Select(q => $"{q.Key}={Uri.EscapeDataString(q.Value)}"));
+
+    static string Id(string id) => Uri.EscapeDataString(id);
+
+    async Task<HttpResponseMessage> Send(HttpMethod method, string path, CancellationToken ct, bool allowNotFound = false)
+    {
+        var res = await http.SendAsync(new HttpRequestMessage(method, path), ct);
+        if (!(allowNotFound && res.StatusCode == HttpStatusCode.NotFound)) res.EnsureSuccessStatusCode();
+        return res;
+    }
+
+    /// <summary>内線を呼ぶ。出たら <paramref name="appArgs"/> を付けて Stasis に入る (StasisStart)</summary>
+    public async Task<Channel> OriginateAsync(string endpoint, string appArgs, string callerId, int timeoutSeconds, CancellationToken ct)
+    {
+        using var res = await Send(HttpMethod.Post, "channels" + Q(("endpoint", endpoint), ("app", config.App), ("appArgs", appArgs), ("callerId", callerId), ("timeout", timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))), ct);
+        return await res.Content.ReadFromJsonAsync(AriJson.Default.Channel, ct) ?? throw new HttpRequestException("ARI が channel を返しませんでした");
+    }
+
+    public async Task RingAsync(string channel, CancellationToken ct) => (await Send(HttpMethod.Post, $"channels/{Id(channel)}/ring", ct)).Dispose();
+
+    public async Task AnswerAsync(string channel, CancellationToken ct) => (await Send(HttpMethod.Post, $"channels/{Id(channel)}/answer", ct)).Dispose();
+
+    /// <summary>切る。もう無い channel (404) は切れたものとする</summary>
+    public async Task HangupAsync(string channel, CancellationToken ct) => (await Send(HttpMethod.Delete, $"channels/{Id(channel)}", ct, allowNotFound: true)).Dispose();
+
+    /// <summary>channel がまだあるか</summary>
+    public async Task<bool> ExistsAsync(string channel, CancellationToken ct)
+    {
+        using var res = await Send(HttpMethod.Get, $"channels/{Id(channel)}", ct, allowNotFound: true);
+        return res.StatusCode != HttpStatusCode.NotFound;
+    }
+
+    public async Task<Bridge> CreateBridgeAsync(CancellationToken ct)
+    {
+        using var res = await Send(HttpMethod.Post, "bridges" + Q(("type", "mixing")), ct);
+        return await res.Content.ReadFromJsonAsync(AriJson.Default.Bridge, ct) ?? throw new HttpRequestException("ARI が bridge を返しませんでした");
+    }
+
+    public async Task AddToBridgeAsync(string bridge, IEnumerable<string> channels, CancellationToken ct) =>
+        (await Send(HttpMethod.Post, $"bridges/{Id(bridge)}/addChannel" + Q(("channel", string.Join(",", channels))), ct)).Dispose();
+
+    public async Task DestroyBridgeAsync(string bridge, CancellationToken ct) => (await Send(HttpMethod.Delete, $"bridges/{Id(bridge)}", ct, allowNotFound: true)).Dispose();
+
+    /// <summary>音を流す (sound:vm-intro など)。終わるのを待たない</summary>
+    public async Task PlayAsync(string channel, string media, CancellationToken ct) =>
+        (await Send(HttpMethod.Post, $"channels/{Id(channel)}/play" + Q(("media", media)), ct)).Dispose();
+
+    /// <summary>録音を始める。ファイルは Asterisk の録音のフォルダの <c>&lt;name&gt;.wav</c>。終わると RecordingFinished が届く</summary>
+    public async Task RecordAsync(string channel, string name, int maxSeconds, CancellationToken ct) =>
+        (await Send(HttpMethod.Post, $"channels/{Id(channel)}/record" + Q(("name", name), ("format", "wav"), ("maxDurationSeconds", maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("maxSilenceSeconds", "10"), ("beep", "true"), ("terminateOn", "#"), ("ifExists", "overwrite")), ct)).Dispose();
+}

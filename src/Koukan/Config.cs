@@ -1,3 +1,7 @@
+using System.Globalization;
+using Koukan.Ari;
+using Koukan.Calls;
+
 namespace Koukan;
 
 /// <summary>ログインの設定 (Entra ID などの OIDC)。</summary>
@@ -19,6 +23,11 @@ public sealed record Config
 
     public required OidcConfig Oidc { get; init; }
 
+    /// <summary>ARI の接続先。無ければ着信の流れを動かさない (画面だけ)</summary>
+    public AriConfig? Ari { get; init; }
+
+    public required CallFlowConfig Calls { get; init; }
+
     public string Origin => PublicUrl.GetLeftPart(UriPartial.Authority);
 
     public static Config FromEnvironment() => From(Environment.GetEnvironmentVariable);
@@ -26,17 +35,38 @@ public sealed record Config
     public static Config From(Func<string, string?> env)
     {
         string? Get(string name) => env(name) is { Length: > 0 } v ? v : null;
-        var missing = new[] { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" }.Where(n => Get(n) is null).ToList();
+        int Int(string name, int fallback) => Get(name) is { } v
+            ? int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : throw new InvalidOperationException($"{name} が正の整数ではありません: {v}")
+            : fallback;
+        var required = new List<string> { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" };
+        // ARI は 3 つ揃えるか、どれも入れない
+        if (Get("ARI_URL") is not null) required.AddRange(["ARI_USER", "ARI_PASSWORD"]);
+        var missing = required.Where(n => Get(n) is null).ToList();
         if (missing.Count > 0)
             throw new InvalidOperationException($"環境変数が足りません: {string.Join(", ", missing)}");
         if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https") || publicUrl.AbsolutePath != "/")
             throw new InvalidOperationException($"PUBLIC_URL が http(s) の origin (パスなし) ではありません: {Get("PUBLIC_URL")}");
+        AriConfig? ari = null;
+        if (Get("ARI_URL") is { } ariUrl)
+        {
+            if (!Uri.TryCreate(ariUrl.TrimEnd('/') + "/", UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+                throw new InvalidOperationException($"ARI_URL が http(s) の URL ではありません: {ariUrl}");
+            ari = new AriConfig(url, Get("ARI_USER")!, Get("ARI_PASSWORD")!, Get("ARI_APP") ?? "koukan");
+        }
         return new Config
         {
             Urls = $"http://{Get("HOST") ?? "0.0.0.0"}:{Get("PORT") ?? "8080"}",
             PublicUrl = publicUrl,
             DbPath = Get("DB_PATH") ?? "data/koukan.db",
             Oidc = new(Get("OIDC_ISSUER")!.TrimEnd('/'), Get("OIDC_CLIENT_ID")!, Get("OIDC_CLIENT_SECRET")!, Get("OIDC_ROLE") ?? "user"),
+            Ari = ari,
+            Calls = new CallFlowConfig(
+                Extensions: (Get("EXTENSIONS") ?? "201,202,203,204").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(e => $"PJSIP/{e}").ToList(),
+                RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 25)),
+                SpoolDir: Get("SPOOL_DIR") ?? "spool",
+                Greeting: Get("GREETING") ?? "sound:vm-intro",
+                VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180),
+                PollInterval: TimeSpan.FromSeconds(2)),
         };
     }
 }
