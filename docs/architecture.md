@@ -45,7 +45,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
 5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、出た内線があれば応答、どれでもなければ不在
 
-Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既定 `koukan`)、録音のフォルダ (Asterisk の `astspooldir/recording`) を koukan の `SPOOL_DIR` と同じ PVC にすること、FAX のファイルの名前。
+Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
 
 ## 外からの接続
 
@@ -53,7 +53,7 @@ Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既
 
 - 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す (段階 0〜2 は Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl に書いて読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す (段階 0〜2 は Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl (`ban`。`/var/spool/asterisk/koukan/ban.conf` に `deny = <住所>` を書く) に足して読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
 - 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
 
@@ -66,6 +66,8 @@ Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既
 | 0 か 1 から始まる番号 | HGW から外へ |
 
 内線は 2 から始める。1 から始めると、110・119 などの特番とぶつかる。
+
+留守電の箱は家で 1 つ (200。かける番号ではない)。700 は暗証番号を聞かない (内線は登録で認証済み)。
 
 緊急通報 (110・118・119) は必ず外へ通し、自動で掛け直す動きは入れない (端末設備等規則。[法律と認証](legal.md))。
 
@@ -99,7 +101,7 @@ Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既
 
 ## Asterisk のイメージ
 
-`asterisk/Dockerfile` で Asterisk をソースから組み、`ghcr.io/danything/koukan-asterisk` に置く。
+`asterisk/Dockerfile` で Asterisk をソースから組み、`ghcr.io/danything/koukan-asterisk` に置く。設定は `asterisk/config/` で、家ごとの値とパスワードは Git の外 (`/run/secrets/koukan/`) から `#include` で読む。使い方は [asterisk.md](asterisk.md)。
 
 - 入れるモジュールは要るものだけ (pjsip・SRTP・Opus・G.722・FAX・留守電・ARI・AMI)。chan_sip は無い
 - spandsp と libsrtp もソースから組む。Debian の libsrtp2 は NSS を使い、NSS が実行時に読む部品を distroless に写しきれないので、OpenSSL で組む

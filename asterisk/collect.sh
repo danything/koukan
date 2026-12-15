@@ -5,7 +5,7 @@ out=$1
 lib=/usr/lib/x86_64-linux-gnu
 
 mkdir -p "$out/usr/sbin" "$out$lib" "$out/usr/lib/asterisk" \
-  "$out/etc/asterisk" "$out/var/lib/asterisk" "$out/var/spool/asterisk/fax" \
+  "$out/etc/asterisk" "$out/var/lib/asterisk" "$out/var/spool/asterisk/recording/fax" \
   "$out/var/log/asterisk" "$out/var/run/asterisk"
 
 cp /usr/sbin/asterisk "$out/usr/sbin/"
