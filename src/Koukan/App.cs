@@ -3,6 +3,7 @@ using System.Text.Unicode;
 using Koukan.Ari;
 using Koukan.Calls;
 using Koukan.Data;
+using Koukan.Media;
 using Koukan.Push;
 using Koukan.Services;
 using Microsoft.AspNetCore.DataProtection;
@@ -72,7 +73,10 @@ public static class App
         app.MapLogout();
         app.MapPush();
         app.MapGet("/logged-out", IResult () => Slices.Pages.LoggedOut.Create()).AllowAnonymous();
-        app.MapGet("/", IResult () => Slices.Pages.Home.Create());
+        app.MapGet("/", IResult (CallLog calls) => Slices.Pages.Home.Create(calls.List()));
+        app.MapGet("/voicemail", IResult (CallLog calls) => Slices.Pages.Voicemail.Create(calls.List(outcome: Outcomes.Voicemail)));
+        app.MapGet("/fax", IResult (CallLog calls) => Slices.Pages.FaxList.Create(calls.List(outcome: Outcomes.Fax)));
+        app.MapMedia(config);
         return app;
     }
 }

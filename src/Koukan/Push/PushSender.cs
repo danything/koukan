@@ -31,8 +31,8 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
         if (who == "") who = "番号非通知";
         return call.Outcome switch
         {
-            Outcomes.Voicemail => SendAsync(new PushMessage("留守電", who, "/"), ct),
-            Outcomes.Fax => SendAsync(new PushMessage("FAX", who, "/"), ct),
+            Outcomes.Voicemail => SendAsync(new PushMessage("留守電", who, "/voicemail"), ct),
+            Outcomes.Fax => SendAsync(new PushMessage("FAX", who, "/fax"), ct),
             _ => Task.CompletedTask,
         };
     }

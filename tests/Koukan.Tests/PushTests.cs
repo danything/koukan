@@ -126,7 +126,7 @@ public sealed class PushTests
         Assert.StartsWith("vapid t=", first.Headers.GetValues("Authorization").Single());
         Assert.AreEqual("86400", first.Headers.GetValues("TTL").Single());
         // 頭 (salt 16・rs 4・idlen 1・鍵 65) と、本文 + 区切り + タグ 16
-        Assert.HasCount(86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PushMessage("留守電", "ヤマダ (0312345678)", "/"), PushJson.Default.PushMessage).Length + 1 + 16, push.Bodies[push.Sent.IndexOf(first)]);
+        Assert.HasCount(86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PushMessage("留守電", "ヤマダ (0312345678)", "/voicemail"), PushJson.Default.PushMessage).Length + 1 + 16, push.Bodies[push.Sent.IndexOf(first)]);
 
         // 410 の購読は消えた
         var store = host.App.Services.GetRequiredService<PushStore>();

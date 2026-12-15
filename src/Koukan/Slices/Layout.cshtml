@@ -18,8 +18,11 @@
     <a class="logo" href="/">koukan</a>
     @if (Model.Path is not null)
     {
-        <a href="/" aria-current="@(Model.Path == "/" ? "page" : null)">ホーム</a>
+        <a href="/" aria-current="@(Model.Path == "/" ? "page" : null)">履歴</a>
+        <a href="/voicemail" aria-current="@(Model.Path == "/voicemail" ? "page" : null)">留守電</a>
+        <a href="/fax" aria-current="@(Model.Path == "/fax" ? "page" : null)">FAX</a>
         <span class="grow"></span>
+        <span class="muted">@HttpContext!.User.Identity?.Name</span>
         <form method="post" action="/logout">
             <button type="submit">ログアウト</button>
         </form>

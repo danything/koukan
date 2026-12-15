@@ -1,0 +1,89 @@
+using System.Net;
+using System.Net.Http.Headers;
+using Koukan.Data;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Koukan.Tests;
+
+/// <summary>履歴・留守電・FAX の画面と、WAV と PDF の口</summary>
+[TestClass]
+public sealed class ScreensTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    CancellationToken Ct => TestContext.CancellationToken;
+
+    static async Task<AppHost> StartAsync(CancellationToken ct)
+    {
+        var host = await AppHost.StartAsync(ct);
+        var log = host.App.Services.GetRequiredService<CallLog>();
+        var spool = host.Config.Calls.SpoolDir;
+        Directory.CreateDirectory(Path.Combine(spool, "voicemail"));
+        Directory.CreateDirectory(Path.Combine(spool, "fax"));
+        // 2026-12-15 10:05 (日本時間)
+        var at = DateTimeOffset.Parse("2026-12-15T10:05:00+09:00", System.Globalization.CultureInfo.InvariantCulture).ToUnixTimeMilliseconds();
+        log.Start("vm.1", "0312345678", "<b>ヤマダ</b>", at);
+        log.SetOutcome("vm.1", Outcomes.Voicemail, "voicemail/vm.1.wav");
+        await File.WriteAllBytesAsync(Path.Combine(spool, "voicemail", "vm.1.wav"), Enumerable.Range(0, 100).Select(i => (byte)i).ToArray(), ct);
+        log.Start("fax.1", "0451234567", "", at + 60_000);
+        log.SetOutcome("fax.1", Outcomes.Fax, "fax/fax.1.tif");
+        await File.WriteAllBytesAsync(Path.Combine(spool, "fax", "fax.1.tif"), FaxPdfTests.SmallTiff(), ct);
+        log.Start("evil.1", "", "", at);
+        log.SetOutcome("evil.1", Outcomes.Voicemail, "../koukan.db");
+        await host.FollowAsync("/", ct);
+        return host;
+    }
+
+    [TestMethod]
+    public async Task 履歴と留守電とFAXの一覧を出す()
+    {
+        await using var host = await StartAsync(Ct);
+        var home = await host.Http.GetStringAsync("/", Ct);
+        // 外から来た表示名は逃がす
+        Assert.Contains("&lt;b&gt;ヤマダ&lt;/b&gt; (0312345678)", home);
+        Assert.Contains("12/15 (火) 10:05・留守電", home);
+        Assert.Contains("0451234567", home);
+
+        var voicemail = await host.Http.GetStringAsync("/voicemail", Ct);
+        Assert.Contains("<audio controls preload=\"none\" src=\"/voicemail/vm.1.wav\"></audio>", voicemail);
+        Assert.DoesNotContain("0451234567", voicemail);
+
+        var fax = await host.Http.GetStringAsync("/fax", Ct);
+        Assert.Contains("<a href=\"/fax/fax.1.pdf\">0451234567</a>", fax);
+    }
+
+    [TestMethod]
+    public async Task 留守電のWAVは途中からも読める()
+    {
+        await using var host = await StartAsync(Ct);
+        var req = new HttpRequestMessage(HttpMethod.Get, "/voicemail/vm.1.wav");
+        req.Headers.Range = new RangeHeaderValue(10, 19);
+        var res = await host.Http.SendAsync(req, Ct);
+        Assert.AreEqual(HttpStatusCode.PartialContent, res.StatusCode);
+        Assert.AreEqual("audio/wav", res.Content.Headers.ContentType!.MediaType);
+        CollectionEqual(Enumerable.Range(10, 10).Select(i => (byte)i).ToArray(), await res.Content.ReadAsByteArrayAsync(Ct));
+    }
+
+    static void CollectionEqual(byte[] expected, byte[] actual) => Assert.AreEqual(Convert.ToHexString(expected), Convert.ToHexString(actual));
+
+    [TestMethod]
+    public async Task FAXはPDFにして出す()
+    {
+        await using var host = await StartAsync(Ct);
+        var res = await host.Http.GetAsync("/fax/fax.1.pdf", Ct);
+        Assert.AreEqual(HttpStatusCode.OK, res.StatusCode);
+        Assert.AreEqual("application/pdf", res.Content.Headers.ContentType!.MediaType);
+        Assert.StartsWith("%PDF-1.4", System.Text.Encoding.Latin1.GetString(await res.Content.ReadAsByteArrayAsync(Ct)));
+    }
+
+    [TestMethod]
+    [DataRow("/voicemail/none.wav")]
+    [DataRow("/voicemail/fax.1.wav")]
+    [DataRow("/voicemail/evil.1.wav")]
+    [DataRow("/fax/vm.1.pdf")]
+    public async Task 履歴に無いものとSPOOL_DIRの外は出さない(string path)
+    {
+        await using var host = await StartAsync(Ct);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await host.Http.GetAsync(path, Ct)).StatusCode);
+    }
+}
