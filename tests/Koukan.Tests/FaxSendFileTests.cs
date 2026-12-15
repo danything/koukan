@@ -25,7 +25,6 @@ public sealed class FaxSendFileTests
     [TestMethod]
     [DataRow((byte)0xC0, 3, "/DeviceRGB")]
     [DataRow((byte)0xC2, 1, "/DeviceGray")]
-    [DataRow((byte)0xC1, 4, "/DeviceCMYK")]
     public void JPEGは描き直さずにDCTDecodeで包む(byte sof, int components, string space)
     {
         var jpeg = Jpeg(sof, 1200, 1600, components);
@@ -58,6 +57,8 @@ public sealed class FaxSendFileTests
         // マーカーの長さが外へ出る
         Assert.ThrowsExactly<InvalidDataException>(() => JpegPdf.Size([0xFF, 0xD8, 0xFF, 0xE0, 0x10, 0x00]));
         Assert.ThrowsExactly<InvalidDataException>(() => JpegPdf.Size(Jpeg(0xC0, 0, 10, 3)));
+        // CMYK
+        Assert.ThrowsExactly<InvalidDataException>(() => JpegPdf.Size(Jpeg(0xC0, 10, 10, 4)));
     }
 
     [TestMethod]

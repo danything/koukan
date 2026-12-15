@@ -16,9 +16,6 @@ internal static partial class Pdfium
     [LibraryImport(Lib, EntryPoint = "FPDF_InitLibrary")]
     public static partial void InitLibrary();
 
-    [LibraryImport(Lib, EntryPoint = "FPDF_DestroyLibrary")]
-    public static partial void DestroyLibrary();
-
     [LibraryImport(Lib, EntryPoint = "FPDF_LoadDocument", StringMarshalling = StringMarshalling.Utf8)]
     public static partial nint LoadDocument(string path, string? password);
 

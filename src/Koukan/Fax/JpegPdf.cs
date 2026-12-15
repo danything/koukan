@@ -44,7 +44,8 @@ public static class JpegPdf
                 int width = BinaryPrimitives.ReadUInt16BigEndian(sof[3..]);
                 int components = sof[5];
                 if (width == 0 || height == 0) throw new InvalidDataException("JPEG の大きさが 0 です");
-                if (components is not (1 or 3 or 4)) throw new InvalidDataException($"JPEG の色の数が読めません ({components})");
+                // CMYK は断る (画面の canvas が作る JPEG は灰色か RGB)
+                if (components is not (1 or 3)) throw new InvalidDataException($"JPEG の色の数が読めません ({components})");
                 return (width, height, components);
             }
             // 絵のデータ (SOS) に着く前に SOF があるはず
@@ -59,9 +60,7 @@ public static class JpegPdf
         var (width, height, components) = Size(jpeg);
         const double PageWidth = 595;
         var pageHeight = PageWidth * height / width;
-        var space = components switch { 1 => "/DeviceGray", 3 => "/DeviceRGB", _ => "/DeviceCMYK" };
-        // Adobe の CMYK の JPEG は値が反転している (Photoshop などが書く形)
-        var decode = components == 4 ? " /Decode [1 0 1 0 1 0 1 0]" : "";
+        var space = components == 1 ? "/DeviceGray" : "/DeviceRGB";
         static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
 
         using var pdf = new MemoryStream();
@@ -84,7 +83,7 @@ public static class JpegPdf
         Begin();
         Text($"<< /Length {content.Length} >>\nstream\n{content}endstream\nendobj\n");
         Begin();
-        Text($"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace {space} /BitsPerComponent 8{decode} /Filter /DCTDecode /Length {jpeg.Length} >>\nstream\n");
+        Text($"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace {space} /BitsPerComponent 8 /Filter /DCTDecode /Length {jpeg.Length} >>\nstream\n");
         pdf.Write(jpeg);
         Text("\nendstream\nendobj\n");
 
