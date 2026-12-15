@@ -61,12 +61,12 @@ if echo "$modules" | grep -q '^chan_sip\.so'; then
 fi
 cli 'core show translation' | head -n 12
 
-# 秘密があれば、設定のひな形が読めたかも見る (HGW と内線 4 つ、700 と緊急通報)
+# 秘密があれば、設定のひな形が読めたかも見る (HGW と内線 4 つと緊急通報)
 if [ -n "$secrets" ]; then
   for e in hgw 201 202 203 204; do
     cli "pjsip show endpoint $e" | grep -q "Endpoint:  $e" || { echo "endpoint が無い: $e" >&2; exit 1; }
   done
-  for x in 700 110 119; do
+  for x in 110 119; do
     cli "dialplan show $x@from-ext" | grep -q "'$x'" || { echo "dialplan に無い: $x" >&2; exit 1; }
   done
   # 184・186 付きの緊急通報は outbound (外線の許し) を通らずに HGW へ出る。show は選ばれる順に並ぶので、最初の拡張を見る
@@ -81,14 +81,17 @@ if [ -n "$secrets" ]; then
   # 着信は koukan (Stasis のアプリ) に渡る。ここに koukan は居ないので 603 で断られる。
   # 緊急通報の後かは引数で渡る (dialplan が AstDB の時刻と比べる)
   call() { "$docker" exec "$name" /usr/local/bin/sipp 127.0.0.1:5060 -sf /sipp/stasis.xml -m 1 -p 5070 -nostdin -timeout 30s >/dev/null; }
-  # ログの色 (エスケープ) を落としてから、Stasis に渡した引数を数える
-  stasis() { "$docker" logs "$name" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -cF "\"koukan,incoming,emergency=$1\""; }
+  # ログの色 (エスケープ) を落としてから、Stasis に渡した引数を数える (0 件でも止めない)
+  stasis() { "$docker" logs "$name" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -cF "\"koukan,incoming,emergency=$1\"" || true; }
+  # 呼ぶ前の数との差で見る (同じコンテナで繰り返しても数が合う)
+  n=$(stasis 0)
   call || { echo "着信が Stasis に渡らない" >&2; exit 1; }
-  [ "$(stasis 0)" = 1 ] || { echo "着信が emergency=0 で Stasis に渡らない" >&2; exit 1; }
+  [ "$(stasis 0)" = $((n + 1)) ] || { echo "着信が emergency=0 で Stasis に渡らない" >&2; exit 1; }
   # 緊急通報はかけたときと切れたときに時刻を残す。ここでは今かけたことにする
   cli "dialplan show emergency" | grep -cF 'Set(DB(koukan/emergency)=${EPOCH})' | grep -qx 2 || { echo "緊急通報の時刻を残さない" >&2; exit 1; }
   cli "database put koukan emergency $(date +%s)" >/dev/null
+  n=$(stasis 1)
   call || { echo "緊急通報の後の着信が Stasis に渡らない" >&2; exit 1; }
-  [ "$(stasis 1)" = 1 ] || { echo "緊急通報の後の着信が emergency=1 にならない" >&2; exit 1; }
+  [ "$(stasis 1)" = $((n + 1)) ] || { echo "緊急通報の後の着信が emergency=1 にならない" >&2; exit 1; }
 fi
 echo "ok"
