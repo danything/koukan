@@ -1,7 +1,6 @@
 # koukan の chart の既定値。使い方は README.md
 
-# digest は CI が chart を出すときに、その時点の latest のものを書く (.github/workflows/chart.yml)。
-# 出した chart の版ごとにイメージが決まるので、上げるのは chart の版だけでよい
+# digest は chart を出すときに CI が書く (.github/workflows/chart.yml)
 image:
   koukan:
     repository: ghcr.io/danything/koukan
