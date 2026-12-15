@@ -5,7 +5,7 @@
 ## 目的
 
 - ひかり電話の着信を、スマホの内線 (Groundwire) で受けて、かける
-- 留守電を WAV で、FAX を PDF でメールに届ける
+- 留守電と FAX は koukan の画面 (PWA) で聞いて読む。届いたら Web Push で知らせる
 - 設定は全部 Git に置く (gitops)。画面は見るためだけにし、ログインは OIDC
 - 1 回線・内線 3〜4 台の規模。業務用の機能 (キュー・会議・課金) は作らない
 
@@ -28,9 +28,8 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
                           ▼  │
                     koukan (.NET)
                      ├ 着信の流れを決める
-                     ├ 留守電 → WAV をメール
-                     ├ FAX → PDF をメール
-                     └ 画面 (履歴・留守電・FAX の一覧、OIDC)
+                     ├ 留守電・FAX を受けて PWA に通知 (Web Push)
+                     └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
 ```
 
 - Asterisk と koukan は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
@@ -60,7 +59,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 | 段階 | Asterisk | koukan (.NET) |
 |---|---|---|
 | 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
-| 1 | SIP・RTP・FAX | ARI で着信の流れを決める。留守電と FAX のメール、画面、OIDC |
+| 1 | SIP・RTP・FAX | ARI で着信の流れを決める。画面、OIDC、Web Push |
 | 2 | SIP・RTP・FAX | 音声 (ARI の外部メディアで RTP を受ける)。案内、録音 |
 | 3 | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
 | 4 | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
@@ -71,7 +70,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 - aizuchi と同じ形: `Directory.Build.props`、Native AOT、distroless (chiseled)、テストは TUnit
 - 画面は noren と同じ Blazor の静的 SSR。ログインは Microsoft の OpenIdConnect で Entra ID
-- メールはクラスタの smtp-relay に SMTP で渡す
+- 画面は PWA にし、通知は Web Push (VAPID) で自前で送る。メールは使わない
 - ARI のクライアントは自前で書く (`HttpClient` と `ClientWebSocket`)。既存の .NET の ARI クライアント (AsterNET.ARI) は 2020 年から更新が無い
 - SIP と RTP のライブラリは段階 3 で決める。SIPSorcery は追加の利用制限があり AGPL と両立しないので使わない
 - 依存を足すときは、候補を 4〜5 個比べてから
