@@ -1,0 +1,11 @@
+<Project Sdk="MSTest.Sdk">
+  <!-- MSTest.Sdk の版は global.json の msbuild-sdks。Microsoft.Testing.Platform で動く (dotnet run で動かす) -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Koukan.Sip.Tests</RootNamespace>
+    <MSTestAnalysisMode>All</MSTestAnalysisMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Koukan.Sip/Koukan.Sip.csproj" />
+  </ItemGroup>
+</Project>

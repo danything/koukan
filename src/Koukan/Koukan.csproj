@@ -17,6 +17,14 @@
     <PackageReference Include="RazorSlices" Version="0.12.2" />
   </ItemGroup>
   <ItemGroup>
+    <!-- 段階 3〜4 の部品 (docs/architecture.md の「段階 3〜4 の作り」)。部品どうしは下へだけ依る -->
+    <ProjectReference Include="../Koukan.Sip/Koukan.Sip.csproj" />
+    <ProjectReference Include="../Koukan.Sdp/Koukan.Sdp.csproj" />
+    <ProjectReference Include="../Koukan.Media.Rtp/Koukan.Media.Rtp.csproj" />
+    <ProjectReference Include="../Koukan.Codecs/Koukan.Codecs.csproj" />
+    <ProjectReference Include="../Koukan.Fax/Koukan.Fax.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Koukan.Tests" />
   </ItemGroup>
 </Project>

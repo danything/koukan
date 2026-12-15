@@ -130,6 +130,24 @@ RTP と音の扱い:
 
 段階は順に進め、それぞれ手元で通して確かめてから出す。前の段階のための設定やコードは残さない (戻すときは git revert)。
 
+### 段階 3〜4 の作り
+
+部品をプロジェクトに分け、依存は下へだけ向ける。部品の間の約束 (interface と record) はコードのコメントに書く。
+
+| プロジェクト | 持つもの | 依る先 |
+|---|---|---|
+| Koukan.Codecs | 音の 1 枚 (`AudioFrame`。8 kHz・16 bit・mono・20 ms = 160 標本)、`IAudioCodec`、μ-law・Opus・G.722 | なし |
+| Koukan.Sdp | SDP の読み書きと申し出・答え | なし |
+| Koukan.Sip | `ISipTransport` (UDP・TLS)、`SipMessage`、`IRegistrar`、`ISipUserAgent` と `ISipDialog`。SDP は文字列で渡す | なし |
+| Koukan.Media.Rtp | `IRtpSession` (RTP・SRTP・揺らぎ・DTMF) | Codecs |
+| Koukan.Fax | `IFaxSession`・`IFaxToneDetector` (spandsp の T.30) | Codecs |
+| Koukan | 通話の制御 (上をつなぐ)、ARI、画面 | 全部 |
+
+- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読む Codecs と Fax のテストは Dockerfile の `test` の段で流す (CI は check.yml の `native`)
+- Dockerfile・`Koukan.slnx`・csproj・check.yml は Codecs を持つ者が直す。ほかの部品の者は、要るものを PR に書いて頼む
+
+段階 3 の Asterisk とのつなぎ: koukan は内線の SIP (TLS の 5061・SRTP) と登録を持ち、Asterisk は HGW・FAX・ARI の着信の流れを持ったままにする。間は localhost の SIP トランク (UDP・G.711 μ-law・認証なし、127.0.0.1 からだけ受ける。2 つの Pod は同じノードの `hostNetwork`) にする。着信は ARI が内線を `PJSIP/<内線>@koukan` で呼び、koukan が登録先へ INVITE を出して音を変換する。内線からの発信は、koukan が Asterisk の `from-ext` へ INVITE を出す (010 などを断る決まりはそのまま)。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。Asterisk は 5061 を手放し、RTP のポートの範囲は koukan と重ねない。
+
 ### 段階 5: ひかり電話に直接つなぐ
 
 段階 4 で koukan が持つ SIP の UA を、HGW ではなく NTT の網に登録する。網との約束は NTT 東の技術参考資料 ([ひかり電話のインタフェース 9.2 版](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf)、[NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf)) にある。
@@ -203,7 +221,7 @@ RTP と音の扱い:
 
 T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
-spandsp と libopus は koukan の Dockerfile の build の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libtiff などを実行のイメージに写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus と、ldd で拾ったもの (libtiff とその依存) は著作権の表示を `licenses/` に入れ、GPL・LGPL のものはソースも入れる。
+spandsp・libopus と、spandsp が要る libtiff 4.7.2 は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。
 
 ## 使わないもの
 
@@ -217,4 +235,4 @@ spandsp と libopus は koukan の Dockerfile の build の段 (sdk の resolute
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
 - chart は koukan と Asterisk の `fsGroup` をそろえ (`fax/` を両方が書く)、koukan を `Recreate` で 1 つだけ動かす (ARI のアプリと回線は 1 つ。新しいほうが古いほうの送っている途中の FAX を失敗にする)
-- PDFium の版 (Dockerfile の `PDFIUM_RELEASE` と 2 つの sha256) は Renovate が上げないので、手で上げる
+- PDFium・libopus・libtiff・spandsp の版 (Dockerfile の ARG の版と sha256) は Renovate が上げないので、手で上げる
