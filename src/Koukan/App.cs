@@ -53,7 +53,7 @@ public static class App
         configure?.Invoke(builder);
 
         var app = builder.Build();
-        CreateFaxDirs(config.Calls.SpoolDir);
+        CreateSpoolDirs(config.Calls.SpoolDir);
         app.Services.GetRequiredService<CallLog>().FailUnfinishedFaxes(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (config.Ari is null) app.Logger.LogWarning("ARI_URL が空です。着信の流れは動かしません (画面だけ)");
         else
@@ -89,19 +89,18 @@ public static class App
     }
 
     /// <summary>
-    /// FAX の置き場 (SPOOL_DIR の fax/ と、送るものの fax/out/)。空の PVC には無く、無いと Asterisk が FAX を受けられない。
-    /// fax/ には Asterisk (別の uid) が書くので、作ったときはグループも書けるようにし、グループを引き継がせる (PVC の fsGroup)
+    /// SPOOL_DIR の fax/・fax/out/ (送るもの)・voicemail/ を作る。空の PVC には無く、無いと Asterisk が FAX を受けられない (段階 2 は koukan が留守電を書く)。
+    /// fax/ と voicemail/ には Asterisk (別の uid) も書くので、作ったときはグループも書けるようにし、グループを引き継がせる (PVC の fsGroup)
     /// </summary>
-    static void CreateFaxDirs(string spool)
+    static void CreateSpoolDirs(string spool)
     {
-        var fax = Path.Combine(spool, "fax");
-        if (!Directory.Exists(fax))
+        foreach (var dir in new[] { "fax", "voicemail" }.Select(d => Path.Combine(spool, d)).Where(d => !Directory.Exists(d)))
         {
-            Directory.CreateDirectory(fax);
+            Directory.CreateDirectory(dir);
             if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(fax, UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                File.SetUnixFileMode(dir, UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
                     UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         }
-        Directory.CreateDirectory(Path.Combine(fax, "out"));
+        Directory.CreateDirectory(Path.Combine(spool, "fax", "out"));
     }
 }

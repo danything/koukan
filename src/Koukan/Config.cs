@@ -66,7 +66,16 @@ public sealed record Config
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sound:vm-intro",
                 VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180),
-                PollInterval: TimeSpan.FromSeconds(2)),
+                PollInterval: TimeSpan.FromSeconds(2))
+            {
+                KoukanAudio = (Get("AUDIO") ?? "asterisk") switch
+                {
+                    "asterisk" => false,
+                    "koukan" => true,
+                    var v => throw new InvalidOperationException($"AUDIO は asterisk か koukan です: {v}"),
+                },
+                GreetingFile = Get("GREETING_FILE") ?? "sounds/vm-intro.ulaw",
+            },
         };
     }
 }

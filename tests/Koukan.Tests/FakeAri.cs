@@ -10,7 +10,8 @@ namespace Koukan.Tests;
 
 /// <summary>
 /// テストの中で立てる偽の Asterisk (ARI)。REST の要求を <see cref="Requests"/> に残し、イベントは <see cref="SendAsync"/> で WebSocket に流す。
-/// originate は <c>leg-&lt;内線&gt;</c> の channel を返す。<see cref="Gone"/> に入れた channel は GET で 404
+/// originate は <c>leg-&lt;内線&gt;</c> の channel を返す。<see cref="Gone"/> に入れた channel は GET で 404。
+/// 外部メディアは <c>media-1</c> の channel を返し、<c>/media/conn1</c> の WebSocket (chan_websocket の代わり) でつながったら MEDIA_START を送る
 /// </summary>
 internal sealed class FakeAri : IAsyncDisposable
 {
@@ -27,6 +28,11 @@ internal sealed class FakeAri : IAsyncDisposable
     public ConcurrentDictionary<string, bool> Unreachable { get; } = new();
     /// <summary>500 を返す要求 ("POST /channels/in1/ring" など、前方一致)</summary>
     public ConcurrentDictionary<string, bool> Failing { get; } = new();
+    /// <summary>外部メディアの WebSocket に koukan が送った音 (μ-law) と知らせ</summary>
+    public MemoryStream MediaAudio { get; } = new();
+    public ConcurrentQueue<string> MediaCommands { get; } = new();
+    WebSocket? media;
+    readonly TaskCompletionSource mediaConnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     FakeAri(int port)
     {
@@ -38,7 +44,8 @@ internal sealed class FakeAri : IAsyncDisposable
         app.UseWebSockets();
         app.Use(async (http, next) =>
         {
-            if (http.Request.Headers.Authorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("ari:secret")))
+            // 外部メディアの WebSocket は Asterisk でも認証が無い (つなぐ先の id が鍵)
+            if (!http.Request.Path.StartsWithSegments("/media") && http.Request.Headers.Authorization != "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("ari:secret")))
             {
                 http.Response.StatusCode = 401;
                 return;
@@ -67,6 +74,32 @@ internal sealed class FakeAri : IAsyncDisposable
             {
             }
         });
+        app.Map("/media/{id}", async (HttpContext http, string id) =>
+        {
+            if (id != "conn1" || !http.WebSockets.IsWebSocketRequest)
+            {
+                http.Response.StatusCode = 404;
+                return;
+            }
+            using var ws = await http.WebSockets.AcceptWebSocketAsync();
+            media = ws;
+            await ws.SendAsync("""{"event":"MEDIA_START","connection_id":"conn1","channel_id":"media-1","format":"ulaw","optimal_frame_size":160,"ptime":20}"""u8.ToArray(), WebSocketMessageType.Text, true, http.RequestAborted);
+            mediaConnected.TrySetResult();
+            var buffer = new byte[65536];
+            try
+            {
+                while (ws.State == WebSocketState.Open)
+                {
+                    var r = await ws.ReceiveAsync(buffer, http.RequestAborted);
+                    if (r.MessageType == WebSocketMessageType.Close) break;
+                    if (r.MessageType == WebSocketMessageType.Binary) lock (MediaAudio) MediaAudio.Write(buffer, 0, r.Count);
+                    else MediaCommands.Enqueue(Encoding.UTF8.GetString(buffer, 0, r.Count));
+                }
+            }
+            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+            {
+            }
+        });
         app.Map("/ari/{**path}", async (HttpContext http, string path) =>
         {
             var request = $"{http.Request.Method} /{path}{http.Request.QueryString}";
@@ -78,6 +111,8 @@ internal sealed class FakeAri : IAsyncDisposable
                 var endpoint = http.Request.Query["endpoint"].ToString();
                 return Unreachable.ContainsKey(endpoint) ? Results.StatusCode(500) : Results.Json(new { id = "leg-" + endpoint.Split('/')[^1] });
             }
+            if (http.Request.Method == "POST" && path == "channels/externalMedia")
+                return Results.Json(new { id = "media-1", channelvars = new Dictionary<string, string> { ["MEDIA_WEBSOCKET_CONNECTION_ID"] = "conn1" } });
             if (http.Request.Method == "POST" && path == "bridges") return Results.Json(new { id = "b1" });
             if (http.Request.Method == "GET" && path.StartsWith("channels/", StringComparison.Ordinal))
                 return Gone.ContainsKey(path["channels/".Length..]) ? Results.NotFound() : Results.Json(new { id = path["channels/".Length..] });
@@ -93,6 +128,23 @@ internal sealed class FakeAri : IAsyncDisposable
     }
 
     public Task WaitConnectedAsync(CancellationToken ct) => connected.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+    public Task WaitMediaConnectedAsync(CancellationToken ct) => mediaConnected.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+    public long MediaAudioLength
+    {
+        get
+        {
+            lock (MediaAudio) return MediaAudio.Length;
+        }
+    }
+
+    /// <summary>外部メディアの WebSocket で知らせ (JSON) を送る</summary>
+    public Task SendMediaEventAsync(string json, CancellationToken ct) =>
+        media!.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);
+
+    /// <summary>外部メディアの WebSocket で音 (μ-law) を送る (相手の声)</summary>
+    public Task SendMediaAudioAsync(byte[] ulaw, CancellationToken ct) => media!.SendAsync(ulaw, WebSocketMessageType.Binary, true, ct);
 
     public Task SendAsync(string json, CancellationToken ct) =>
         socket!.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, ct);

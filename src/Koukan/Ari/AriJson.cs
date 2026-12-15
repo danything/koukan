@@ -11,7 +11,8 @@ public sealed record CallerId(string Name = "", string Number = "");
 /// <summary>dialplan のいまの場所。FAX を聞き分けた Asterisk は exten を fax にして Stasis から出す</summary>
 public sealed record Dialplan(string Context = "", string Exten = "");
 
-public sealed record Channel(string Id, string Name = "", string State = "", CallerId? Caller = null, Dialplan? Dialplan = null);
+/// <summary>channel。外部メディアを作った返事には channelvars (MEDIA_WEBSOCKET_CONNECTION_ID など) が付く</summary>
+public sealed record Channel(string Id, string Name = "", string State = "", CallerId? Caller = null, Dialplan? Dialplan = null, IReadOnlyDictionary<string, string>? Channelvars = null);
 
 public sealed record Bridge(string Id);
 
