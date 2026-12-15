@@ -31,6 +31,10 @@ public sealed class ScreensTests
         log.Start("fax.bad", "", "", at);
         log.SetOutcome("fax.bad", Outcomes.Fax, "fax/fax.bad.tif");
         await File.WriteAllBytesAsync(Path.Combine(spool, "fax", "fax.bad.tif"), "II*\0garbage"u8.ToArray(), ct);
+        log.StartFax("out.1", "0312345678", "fax/out/out.1.pdf", at + 120_000);
+        log.FinishFax("out.1", Outcomes.FaxSent, 2, null, at + 180_000);
+        log.StartFax("out.2", "0451234567", "fax/out/out.2.pdf", at + 240_000);
+        log.FinishFax("out.2", Outcomes.FaxSendFailed, 1, "remote channel hungup", at + 300_000);
         log.Start("evil.1", "", "", at);
         log.SetOutcome("evil.1", Outcomes.Voicemail, "../koukan.db");
         await host.FollowAsync("/", ct);
@@ -53,6 +57,15 @@ public sealed class ScreensTests
 
         var fax = await host.Http.GetStringAsync("/fax", Ct);
         Assert.Contains("<a href=\"/fax/fax.1.pdf\">0451234567</a>", fax);
+        // 送った FAX も状態と並べる
+        Assert.Contains("<a href=\"/fax/out.1.pdf\">0312345678 へ</a>", fax);
+        Assert.Contains("10:07・FAX を送った (2 枚)", fax);
+        Assert.Contains("FAX を送れず (remote channel hungup)", fax);
+        Assert.Contains("<a href=\"/fax/send\">FAX を送る</a>", fax);
+
+        var send = await host.Http.GetStringAsync("/fax/send", Ct);
+        Assert.Contains("<form id=\"fax-send\" class=\"form\" method=\"post\" action=\"/fax/send\" enctype=\"multipart/form-data\">", send);
+        Assert.Contains("accept=\"application/pdf,image/*\"", send);
     }
 
     [TestMethod]
