@@ -35,6 +35,8 @@ public sealed class AriEvents(AriConfig config, CallFlow flow, ILogger<AriEvents
                 await ws.ConnectAsync(EventsUri, stoppingToken);
                 log.LogInformation("ARI につながりました");
                 backoff = TimeSpan.FromSeconds(1);
+                // 切れている間に終わった着信を片付ける
+                await flow.ResyncAsync(stoppingToken);
                 await ReadAsync(ws, stoppingToken);
                 log.LogWarning("ARI の WebSocket が閉じました");
             }
@@ -42,7 +44,7 @@ public sealed class AriEvents(AriConfig config, CallFlow flow, ILogger<AriEvents
             {
                 return;
             }
-            catch (Exception ex) when (ex is WebSocketException or HttpRequestException or IOException)
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 log.LogWarning("ARI につながりません ({Seconds} 秒後に試します): {Message}", backoff.TotalSeconds, ex.Message);
             }
@@ -73,9 +75,9 @@ public sealed class AriEvents(AriConfig config, CallFlow flow, ILogger<AriEvents
                 {
                     await flow.HandleAsync(e, ct);
                 }
-                catch (HttpRequestException ex)
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    // 1 つの指図の失敗で、つなぎ直さない (その着信は相手か Asterisk が切る)
+                    // 1 つの指図の失敗 (ARI の遅れ・エラー、DB) で、つなぎ直さない (その着信は相手か Asterisk が切る)
                     log.LogWarning("ARI のイベント {Type} を扱えませんでした: {Message}", e.Type, ex.Message);
                 }
             }

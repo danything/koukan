@@ -23,6 +23,8 @@ internal sealed class FakeAri : IAsyncDisposable
     public ConcurrentDictionary<string, bool> Gone { get; } = new();
     /// <summary>originate を断る内線 (PJSIP/201 など)</summary>
     public ConcurrentDictionary<string, bool> Unreachable { get; } = new();
+    /// <summary>500 を返す要求 ("POST /channels/in1/ring" など、前方一致)</summary>
+    public ConcurrentDictionary<string, bool> Failing { get; } = new();
 
     FakeAri(int port)
     {
@@ -65,7 +67,9 @@ internal sealed class FakeAri : IAsyncDisposable
         });
         app.Map("/ari/{**path}", (HttpContext http, string path) =>
         {
-            Requests.Enqueue($"{http.Request.Method} /{path}{http.Request.QueryString}");
+            var request = $"{http.Request.Method} /{path}{http.Request.QueryString}";
+            Requests.Enqueue(request);
+            if (Failing.Keys.Any(f => request.StartsWith(f, StringComparison.Ordinal))) return Results.StatusCode(500);
             if (http.Request.Method == "POST" && path == "channels")
             {
                 var endpoint = http.Request.Query["endpoint"].ToString();

@@ -188,6 +188,30 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task ARIの指図が失敗しても次の着信を扱う()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Failing["POST /channels/in1/ring"] = true;
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/ring", Ct);
+        await rig.Ari.SendAsync(Incoming("in2"), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in2/ring", Ct);
+    }
+
+    [TestMethod]
+    public async Task つなぎ直したら切れている間に終わった着信を片付ける()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        rig.Ari.Gone["in1"] = true;
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
+    }
+
+    [TestMethod]
     public void ARIのイベントを読む()
     {
         var e = AriJson.Event("""{"type":"StasisStart","timestamp":"2026-12-15T10:00:00.000+0900","args":["incoming"],"channel":{"id":"1765760400.1","name":"PJSIP/hgw-00000001","state":"Ring","caller":{"name":"","number":"0312345678"},"connected":{"name":"","number":""},"accountcode":"","dialplan":{"context":"from-hgw","exten":"s","priority":2,"app_name":"Stasis","app_data":"koukan,incoming"},"creationtime":"2026-12-15T10:00:00.000+0900","language":"ja"},"asterisk_id":"00:00:00:00:00:00","application":"koukan"}"""u8);

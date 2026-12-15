@@ -102,6 +102,21 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
     }
 
+    /// <summary>WebSocket が切れている間に無くなった着信を片付ける (つなぎ直したとき)</summary>
+    public async Task ResyncAsync(CancellationToken ct)
+    {
+        await gate.WaitAsync(ct);
+        try
+        {
+            foreach (var call in incoming.Values.ToList())
+                if (!await ari.ExistsAsync(call.Id, ct)) await FinishAsync(call, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     async Task StartAsync(Channel ch, CancellationToken ct)
     {
         var call = new Incoming(ch.Id);
@@ -109,7 +124,10 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         var caller = ch.Caller ?? new CallerId();
         calls.Start(ch.Id, caller.Number, caller.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         await ari.RingAsync(ch.Id, ct);
-        var callerId = caller.Name == "" ? caller.Number : $"\"{caller.Name.Replace("\"", "", StringComparison.Ordinal)}\" <{caller.Number}>";
+        // 表示名は外 (HGW) から来るので、callerId の区切りになる文字と制御文字を落とす
+        var name = new string(caller.Name.Where(c => !char.IsControl(c) && c is not ('"' or '<' or '>')).ToArray());
+        var number = new string(caller.Number.Where(c => char.IsAsciiDigit(c) || c is '+' or '*' or '#').ToArray());
+        var callerId = name == "" ? number : $"\"{name}\" <{number}>";
         foreach (var endpoint in config.Extensions)
         {
             try
@@ -118,7 +136,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 call.Legs[leg.Id] = endpoint[(endpoint.LastIndexOf('/') + 1)..];
                 legs[leg.Id] = call;
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {
                 log.LogWarning("{Endpoint} を呼べませんでした: {Message}", endpoint, ex.Message);
             }
