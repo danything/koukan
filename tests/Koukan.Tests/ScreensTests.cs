@@ -28,6 +28,9 @@ public sealed class ScreensTests
         log.Start("fax.1", "0451234567", "", at + 60_000);
         log.SetOutcome("fax.1", Outcomes.Fax, "fax/fax.1.tif");
         await File.WriteAllBytesAsync(Path.Combine(spool, "fax", "fax.1.tif"), FaxPdfTests.SmallTiff(), ct);
+        log.Start("fax.bad", "", "", at);
+        log.SetOutcome("fax.bad", Outcomes.Fax, "fax/fax.bad.tif");
+        await File.WriteAllBytesAsync(Path.Combine(spool, "fax", "fax.bad.tif"), "II*\0garbage"u8.ToArray(), ct);
         log.Start("evil.1", "", "", at);
         log.SetOutcome("evil.1", Outcomes.Voicemail, "../koukan.db");
         await host.FollowAsync("/", ct);
@@ -74,6 +77,13 @@ public sealed class ScreensTests
         Assert.AreEqual(HttpStatusCode.OK, res.StatusCode);
         Assert.AreEqual("application/pdf", res.Content.Headers.ContentType!.MediaType);
         Assert.StartsWith("%PDF-1.4", System.Text.Encoding.Latin1.GetString(await res.Content.ReadAsByteArrayAsync(Ct)));
+    }
+
+    [TestMethod]
+    public async Task 読めないFAXは500()
+    {
+        await using var host = await StartAsync(Ct);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, (await host.Http.GetAsync("/fax/fax.bad.pdf", Ct)).StatusCode);
     }
 
     [TestMethod]

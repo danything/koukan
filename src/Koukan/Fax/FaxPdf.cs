@@ -18,6 +18,10 @@ public static class FaxPdf
     /// <summary>TIFF を PDF にする。読めない TIFF は <see cref="InvalidDataException"/></summary>
     public static byte[] Convert(ReadOnlySpan<byte> tiff) => Write(Read(tiff));
 
+    // 壊れた TIFF で膨らませない (IFD どうしで同じストリップを指せる)。FAX は 1 ページ数十 KB
+    const int MaxStrips = 10_000;
+    const long MaxBytes = 64 << 20;
+
     static List<Page> Read(ReadOnlySpan<byte> t)
     {
         if (t.Length < 8) throw new InvalidDataException("TIFF が短すぎます");
@@ -29,6 +33,8 @@ public static class FaxPdf
 
         var pages = new List<Page>();
         var seen = new HashSet<uint>();
+        var strips = 0;
+        long total = 0;
         for (var ifd = U32(t, 4); ifd != 0;)
         {
             if (!seen.Add(ifd) || pages.Count >= 1000 || ifd > t.Length - 2) throw new InvalidDataException("TIFF の IFD が壊れています");
@@ -53,7 +59,11 @@ public static class FaxPdf
                     values[j] = type == 3 ? U16(t, (int)at + j * 2) : U32(t, (int)at + j * 4);
                 tags[tag] = values;
             }
-            pages.Add(ReadPage(t, tags));
+            var page = ReadPage(t, tags);
+            strips += page.Strips.Count;
+            total += page.Strips.Sum(s => (long)s.Data.Length);
+            if (strips > MaxStrips || total > MaxBytes) throw new InvalidDataException("TIFF が大きすぎます");
+            pages.Add(page);
             ifd = U32(t, end);
         }
         if (pages.Count == 0) throw new InvalidDataException("TIFF にページがありません");
@@ -87,6 +97,7 @@ public static class FaxPdf
         var counts = tags.GetValueOrDefault((ushort)279) ?? throw new InvalidDataException("TIFF に StripByteCounts がありません");
         if (offsets.Length != counts.Length) throw new InvalidDataException("TIFF のストリップの数が合いません");
         var rowsPerStrip = (int)Math.Min(One(278, uint.MaxValue), (uint)height);
+        if (rowsPerStrip <= 0 || offsets.Length > MaxStrips) throw new InvalidDataException("TIFF のストリップがおかしいです");
 
         var strips = new List<Strip>();
         for (var i = 0; i < offsets.Length; i++)
@@ -99,6 +110,7 @@ public static class FaxPdf
                 for (var j = 0; j < data.Length; j++) data[j] = Reverse(data[j]);
             strips.Add(new Strip(data, rows));
         }
+        if (strips.Count == 0) throw new InvalidDataException("TIFF のページに絵がありません");
         // PhotometricInterpretation 1 (BlackIsZero) は、符号の「白」が黒になる
         return new Page(width, height, Dpi(282), Dpi(283), k, One(262, 0) == 1, compression == 3 && (t4 & 4) != 0, strips);
     }

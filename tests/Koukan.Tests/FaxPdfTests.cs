@@ -115,6 +115,10 @@ public sealed partial class FaxPdfTests
         var count = BinaryPrimitives.ReadUInt16LittleEndian(loop.AsSpan(ifd));
         BinaryPrimitives.WriteUInt32LittleEndian(loop.AsSpan(ifd + 2 + count * 12), (uint)ifd);
         Assert.ThrowsExactly<InvalidDataException>(() => FaxPdf.Convert(loop));
+        // RowsPerStrip 0・ストリップ無し
+        var zero = Tags(3, 0, 1);
+        zero[278] = [0];
+        Assert.ThrowsExactly<InvalidDataException>(() => FaxPdf.Convert(Tiff((zero, G3))));
     }
 
     [GeneratedRegex("/Type /Page /")]
