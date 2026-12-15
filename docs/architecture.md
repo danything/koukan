@@ -40,8 +40,10 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 スマホは外からも使い、SIPIS は Acrobits のサーバーから PBX (段階 3 からは koukan) に登録する。なので HGW でポートを開ける。
 
 - 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
-- IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 は使えない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す
+- IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す
+- SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
+- 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す
 
 ## 番号
 
@@ -57,7 +59,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 スマホと PBX の間は Opus、だめなら G.722、最後に G.711 μ-law。HGW との間は G.711 μ-law なので、外線は PBX で変換する。
 
-| コーデック | 帯域 | Groundwire | 決め手 |
+| コーデック | 標本化 | Groundwire | 決め手 |
 |---|---|---|---|
 | Opus | 8〜48 kHz | ○ | 新しい。携帯の網でも欠けに強い (FEC・PLC)。ビットレートを下げられる |
 | G.722 | 16 kHz | ○ | 広帯域で軽い。欠けに弱い |
@@ -65,8 +67,8 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と Asterisk が持たない |
 | G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
 
-- Asterisk の Opus の変換は、オープンソース版のモジュールを使う (Digium の配布物は EULA で、イメージに入れられない)
-- Opus 1.5 からの機械学習の機能 (DRED など) は、両端が対応しないと効かない。段階 3 で koukan が音声を持つときに考える
+- Asterisk の Opus の変換は、オープンソース版 (traud/asterisk-opus) を使う。いまの Asterisk で動くかは段階 0 で確かめる (Digium の配布物は EULA で、公開するイメージに入れて配れない)
+- Opus 1.5 の DRED は両端が対応しないと効かない。段階 3 で koukan が音声を持つときに考える
 
 ## 置き換えの段階
 
@@ -92,9 +94,9 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 | 用途 | 決めたもの | 比べたもの |
 |---|---|---|
-| ARI (Asterisk の REST と WebSocket) | 自前 (`HttpClient`・`ClientWebSocket`・System.Text.Json のソース生成) | AsterNET.ARI (MIT、NuGet の最後は 2018 年、Native AOT に対応しない)・AsterNET (MIT、AMI だけ、2023 年から止まっている)・Sufficit.Asterisk (使う人が少ない)。使う API は 10 個ほど |
-| Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。どちらも中身は 200 行ほどで、自前と変わらない |
-| FAX の PDF | 自前 (TIFF の G3/G4 の圧縮をそのまま PDF の CCITTFaxDecode に入れる。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp (MIT、大きい)・QuestPDF (商用は有料)・ImageSharp (Six Labors の独自ライセンス) |
+| ARI (Asterisk の REST と WebSocket) | 自前 (`HttpClient`・`ClientWebSocket`・System.Text.Json のソース生成) | AsterNET.ARI (MIT、NuGet の最後は 2018 年、Native AOT に対応しない)・AsterNET (MIT、AMI だけ、2023 年から止まっている)・Sufficit.Asterisk.* (AMI と FastAGI だけ)。使う API は 10 個ほど |
+| Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
+| FAX の PDF | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
 | 画面のテンプレート | RazorSlices | noren で比べた (5ym/noren#199) |
 | ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
