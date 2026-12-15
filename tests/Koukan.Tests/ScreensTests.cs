@@ -61,8 +61,10 @@ public sealed class ScreensTests
         // 送った FAX も状態と並べる
         Assert.Contains("<a class=\"item\" href=\"/fax/out.1.pdf\">", fax);
         Assert.Contains("<span>0312345678 へ</span>", fax);
-        Assert.Contains("10:07・FAX を送った (2 枚)", fax);
-        Assert.Contains("FAX を送れず (remote channel hungup)", fax);
+        Assert.Contains("10:07・送信 (2 枚)", fax);
+        // Asterisk の英語は出さず、短い日本語にする
+        Assert.Contains("送れず (途中で切れた)", fax);
+        Assert.DoesNotContain("remote channel hungup", fax);
         Assert.Contains("<a class=\"button\" href=\"/fax/send\">FAX を送る</a>", fax);
 
         var send = await host.Http.GetStringAsync("/fax/send", Ct);
@@ -86,6 +88,18 @@ public sealed class ScreensTests
     }
 
     static void CollectionEqual(byte[] expected, byte[] actual) => Assert.AreEqual(Convert.ToHexString(expected), Convert.ToHexString(actual));
+
+    [TestMethod]
+    [DataRow("remote channel hungup", "途中で切れた")]
+    [DataRow("The call dropped prematurely", "途中で切れた")]
+    [DataRow("送っている途中で koukan が止まりました", "途中で切れた")]
+    [DataRow("Timed out waiting for initial communication", "相手が FAX でない")]
+    [DataRow("相手が出ませんでした", "相手が出ない")]
+    [DataRow("発信を断られました", "断られた")]
+    [DataRow("Far end is not compatible", null)]
+    [DataRow("つながりませんでした (cause 34)", null)]
+    [DataRow(null, null)]
+    public void FAXを送れなかったわけは短い日本語にする(string? error, string? reason) => Assert.AreEqual(reason, Koukan.Slices.Format.FaxReason(error));
 
     [TestMethod]
     public async Task FAXはPDFにして出す()

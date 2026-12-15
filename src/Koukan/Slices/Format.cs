@@ -31,10 +31,32 @@ public static class Format
         Outcomes.FaxReceiving => "FAX を受信中",
         Outcomes.Fax => "FAX",
         Outcomes.FaxFailed => "FAX (受けられず)",
-        Outcomes.FaxSending => "FAX を送信中",
-        Outcomes.FaxSent => $"FAX を送った ({c.Pages} 枚)",
-        Outcomes.FaxBusy => "FAX を送れず (話し中)",
-        Outcomes.FaxSendFailed => $"FAX を送れず ({c.Error})",
+        Outcomes.FaxSending or Outcomes.FaxSent or Outcomes.FaxBusy or Outcomes.FaxSendFailed => $"FAX {Sent(c)}",
         var o => o,
+    };
+
+    /// <summary>送った FAX の状態 (FAX の一覧は「FAX」を付けずに出す)</summary>
+    public static string Sent(Call c) => c.Outcome switch
+    {
+        Outcomes.FaxSending => "送信中",
+        Outcomes.FaxSent => $"送信 ({c.Pages} 枚)",
+        Outcomes.FaxBusy => "送れず (話し中)",
+        _ => FaxReason(c.Error) is { } why ? $"送れず ({why})" : "送れず",
+    };
+
+    /// <summary>
+    /// FAX を送れなかったわけを短い日本語に。Asterisk の FAXSTATUSSTRING (spandsp の英語) と、FaxSender が切れた理由から書いた文を読む。
+    /// 当てはまらなければ null (画面は「送れず」だけ。元の文はログと DB に残る)
+    /// </summary>
+    public static string? FaxReason(string? error) => error?.ToLowerInvariant() switch
+    {
+        null => null,
+        var e when e.Contains("busy", StringComparison.Ordinal) => "話し中",
+        var e when e.Contains("相手が出ません", StringComparison.Ordinal) => "相手が出ない",
+        var e when e.Contains("断られ", StringComparison.Ordinal) => "断られた",
+        // T0・T1 の時間切れ: 相手が FAX の信号を返さない (人や留守電が出た)
+        var e when e.Contains("waiting for initial communication", StringComparison.Ordinal) || e.Contains("waiting for the first message", StringComparison.Ordinal) => "相手が FAX でない",
+        var e when e.Contains("hungup", StringComparison.Ordinal) || e.Contains("hang up", StringComparison.Ordinal) || e.Contains("dropped", StringComparison.Ordinal) || e.Contains("途中で", StringComparison.Ordinal) => "途中で切れた",
+        _ => null,
     };
 }

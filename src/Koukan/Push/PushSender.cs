@@ -35,7 +35,7 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
             Outcomes.Fax => SendAsync(new PushMessage("FAX", who, "/fax"), ct),
             Outcomes.FaxSent => SendAsync(new PushMessage("FAX を送りました", $"{call.Number} へ {call.Pages} 枚", "/fax"), ct),
             Outcomes.FaxBusy => SendAsync(new PushMessage("FAX を送れませんでした", $"{call.Number} は話し中でした", "/fax"), ct),
-            Outcomes.FaxSendFailed => SendAsync(new PushMessage("FAX を送れませんでした", $"{call.Number}: {call.Error}", "/fax"), ct),
+            Outcomes.FaxSendFailed => SendAsync(new PushMessage("FAX を送れませんでした", Slices.Format.FaxReason(call.Error) is { } why ? $"{call.Number}: {why}" : call.Number, "/fax"), ct),
             _ => Task.CompletedTask,
         };
     }

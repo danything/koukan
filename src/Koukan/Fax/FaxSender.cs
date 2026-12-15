@@ -174,6 +174,8 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
         lock (gate)
             if (!sending.Remove(id)) return;
         line.Release();
+        // 画面と知らせは短い日本語にするので、元の文はここに残す
+        if (error is not null) log.LogInformation("FAX {Id} を送れませんでした: {Error}", id, error);
         calls.FinishFax(id, outcome, pages, error, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         // TIFF は送るためだけのもの。見るのは PDF
         File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));

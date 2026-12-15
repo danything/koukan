@@ -49,7 +49,9 @@ async function start() {
       }
       await show(reg);
     } catch (e) {
-      state.textContent = `うまくいきませんでした: ${e.message}`;
+      // ブラウザの英語は出さない (コンソールにだけ残す)
+      console.error(e);
+      state.textContent = Notification.permission === "denied" ? "端末の設定で通知を許可してください。" : "うまくいきませんでした。";
       // スイッチを実際の購読に戻す
       toggle.checked = Boolean(await reg.pushManager.getSubscription());
       toggle.disabled = false;
@@ -57,11 +59,17 @@ async function start() {
   });
 }
 
-start();
+start().catch((e) => {
+  console.error(e);
+  if (state) state.textContent = "通知の準備ができませんでした。";
+});
 
 // FAX を送るフォーム。画像は canvas で JPEG にして送る (透けたところは白)。長い辺は 2400 点まで (FAX の幅は 1728 点)
 const faxForm = document.querySelector("#fax-send");
 const MAX_BYTES = 20 * 1024 * 1024;
+
+// 画面にそのまま出せる日本語の失敗 (ブラウザの英語の例外と分ける)
+class Shown extends Error {}
 
 async function toJpeg(file) {
   const bitmap = await createImageBitmap(file);
@@ -75,7 +83,7 @@ async function toJpeg(file) {
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("画像を JPEG にできませんでした"))), "image/jpeg", 0.9),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Shown("画像を JPEG にできませんでした"))), "image/jpeg", 0.9),
   );
 }
 
@@ -91,13 +99,17 @@ faxForm?.addEventListener("submit", async (event) => {
       state.textContent = "画像を JPEG にしています…";
       data.set("file", await toJpeg(file), "image.jpg");
     }
-    if (data.get("file").size > MAX_BYTES) throw new Error("ファイルが大きすぎます (20 MB まで)");
+    if (data.get("file").size > MAX_BYTES) throw new Shown("ファイルが大きすぎます (20 MB まで)");
     state.textContent = "送る準備をしています…";
     const res = await fetch(faxForm.action, { method: "POST", body: data });
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) {
+      const text = await res.text();
+      throw text ? new Shown(text) : new Error(`${res.status}`);
+    }
     location.href = "/fax";
   } catch (e) {
-    state.textContent = `送れませんでした: ${e.message}`;
+    console.error(e);
+    state.textContent = e instanceof Shown ? `送れませんでした: ${e.message}` : "送れませんでした。";
     // 戻すのは失敗のときだけ (うまくいったら一覧へ移るまで押させない)
     submit.disabled = false;
   }
