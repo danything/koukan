@@ -1,17 +1,17 @@
 # 設計
 
-家の 1 回線 (NTT のひかり電話) を受ける PBX。最初は Asterisk に全部任せ、.NET の自前の実装に少しずつ置き換える。
+家の 1 回線 (光コラボの光電話。中身は NTT のひかり電話) を受ける PBX。最初は Asterisk に全部任せ、.NET の自前の実装に少しずつ置き換える。
 
 ## 目的
 
 - ひかり電話の着信を、スマホの内線 (Groundwire) で受けて、かける
 - 留守電を WAV で、FAX を PDF でメールに届ける
 - 設定は全部 Git に置く (gitops)。画面は見るためだけにし、ログインは OIDC
-- 1 回線・内線 2〜3 台の規模。業務用の機能 (キュー・会議・課金) は作らない
+- 1 回線・内線 3〜4 台の規模。業務用の機能 (キュー・会議・課金) は作らない
 
 ## ひかり電話のホームゲートウェイとの接続
 
-外線はホームゲートウェイ (HGW、いまは XG-100NE) だけ。NTT の網に直接はつながない。
+外線は NTT のホームゲートウェイ (HGW) だけ。NTT の網に直接はつながない。動かし始めるのは、引っ越し先の回線 (en光) が開通して HGW が来てから。
 
 - PBX は HGW の **内線の IP 電話** として登録する。HGW が SIP の登録先で、PBX は HGW から見ると電話機の 1 台
 - HGW は LAN の中からしか登録を受けない。**PBX は HGW と同じ LAN に置く**
@@ -51,6 +51,8 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 ## .NET の決まり
 
 - aizuchi と同じ形: `Directory.Build.props`、Native AOT、distroless (chiseled)、テストは TUnit
+- 画面は noren と同じ Blazor の静的 SSR。ログインは Microsoft の OpenIdConnect で Entra ID
+- メールはクラスタの smtp-relay に SMTP で渡す (Rallly と同じ)
 - ARI のクライアントは自前で書く (`HttpClient` と `ClientWebSocket`)。既存の .NET の ARI クライアント (AsterNET.ARI) は 2020 年から更新が無い
 - SIP と RTP のライブラリは段階 3 で決める。SIPSorcery は追加の利用制限があり AGPL と両立しないので使わない
 - 依存を足すときは、候補を 4〜5 個比べてから
@@ -64,6 +66,5 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 ## 決めていないこと
 
 - 外 (SIPIS とスマホ) から PBX への届け方 (HGW のポート開放か、ほかの道か)
-- 画面を SvelteKit で別に作るか、.NET に入れるか
-- メールの送り方 (SMTP の中継)
-- 内線番号と、Groundwire の台数
+- HGW と同じ LAN に置くノード (いまのサーバーを移すか、2 台目を置くか)
+- 内線番号
