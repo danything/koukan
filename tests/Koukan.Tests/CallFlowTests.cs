@@ -328,7 +328,8 @@ public sealed class CallFlowTests
         await rig.Ari.DropAsync(Ct);
         await rig.Ari.WaitConnectedAsync(Ct);
         await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
-        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
+        // 履歴を閉じてから片付けるので、待つ
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-201", Ct);
     }
 
     [TestMethod]
