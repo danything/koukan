@@ -20,11 +20,9 @@ oidc:
   clientId: ""
   role: user
 
-# chart は Secret を作らない。名前だけを渡す
+# chart は Secret を作らない。名前だけを渡す (キーは README.md)
 secrets:
-  # キー: oidc-client-secret・ari-password (ari.conf の password と同じ値)
   koukan: koukan
-  # キー: pjsip.conf・ari.conf・manager.conf (asterisk/config/secrets.example)。全部が /run/secrets/koukan/ に出る
   asterisk: koukan-asterisk
 
 # SIP の TLS (5061) の証明書の Secret (kubernetes.io/tls)。無いうちは 5061 を開かずに動く

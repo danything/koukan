@@ -32,7 +32,7 @@ SIP・RTP・FAX を受け持つ。外線の着信は koukan (ARI の Stasis) に
 ## koukan とつなぐ
 
 - HGW からの着信は `Stasis(koukan,incoming,emergency=0|1)` に入る (緊急通報の後 30 分 (`EMERGENCY_SECONDS`) は 1。koukan は留守電に回さず鳴らし続ける)。FAX を聞き分けると、Stasis の中でも `fax` へ移って同じ名前で受ける
-- koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じボリューム)。`ARI_URL` は `http://127.0.0.1:8088`、`ARI_USER` は `koukan`、`ARI_PASSWORD` は秘密の `ari.conf` と同じ値 (Asterisk の設定は環境変数を読めないので、同じ Secret からファイルと環境変数の両方に出す)
+- koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じボリューム)。`ARI_URL` は `http://127.0.0.1:8088`、`ARI_USER` は `koukan`、`ARI_PASSWORD` は秘密の `ari.conf` と同じ値 (Asterisk の設定は環境変数を読めないので、同じ値をファイルと環境変数の両方に置く)
 - FAX を送るとき、koukan は ARI で `Local/<番号>@from-ext` を `app=koukan` で呼ぶ。channel の変数 `KOUKAN_OUTBOUND=yes` は Local の両側に写るので、`from-ext` を通る `;2` の側も内線と同じ決まり (010・0570・0990 は 184・186 付きも断る) で外へ出る。相手が出て Stasis に入った `;1` の側を koukan が `sendfax` へ continue し、`SendFAX` が `recording/fax/out/<KOUKAN_FAX>.tif` を送る
 - 送った結果は、res_fax が `;1` の channel の変数 (`FAXSTATUS`・`FAXPAGES`・`FAXERROR`) に書く。originate した app は Stasis を出た後もその channel のイベントを受けるので、koukan は ChannelVarset で最後の値を覚え、ChannelDestroyed で決める。相手が出なかったときは ChannelDestroyed の cause (17 は話し中、21 は断られた) で分かる。`FAXERROR` は送れたときも `HANGUP` になることがあるので、送れたかは `FAXSTATUS` (`SUCCESS`) で見る
 - 留守電の案内と録音は koukan が ARI の外部メディア (`chan_websocket`) で持つ。koukan は ARI と同じ HTTP の口の `/media/<id>` につなぐ。Asterisk のイメージに案内の音のファイルは入れない

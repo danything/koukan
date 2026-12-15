@@ -43,6 +43,8 @@ jobs:
             --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gw' > out/full.yaml
           # 要る値が無ければ描かずに止まる
           if helm template koukan charts/koukan >/dev/null 2>&1; then exit 1; fi
+          if helm template koukan charts/koukan $req --set httpRoute.enabled=true >/dev/null 2>&1; then exit 1; fi
+          if helm template koukan charts/koukan $req --set tls.certificate.enabled=true >/dev/null 2>&1; then exit 1; fi
 
       - uses: docker://ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
         with:
@@ -53,10 +55,11 @@ jobs:
             out/min.yaml out/full.yaml
 
   chart-publish:
-    # 手で回すのは main だけ。workflow_run はイメージを出し終えたときだけ
+    # 手で回すのは main だけ。workflow_run は main への push でイメージを出し終えたときだけ
     if: >-
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     concurrency:
       group: chart-publish

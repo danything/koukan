@@ -1,5 +1,7 @@
 {{- if .Values.httpRoute.enabled }}
-# koukan の画面。証明書は Gateway のリスナーが持つ
+{{- if not .Values.httpRoute.parentRefs }}{{ fail "httpRoute.parentRefs が要ります" }}{{ end }}
+# koukan の画面。証明書は Gateway のリスナーが持つ。
+# API サーバーが足す既定値 (group・kind・weight・matches) も書く (省くと Argo CD の ServerSideApply で OutOfSync のままになる)
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -13,13 +15,30 @@ metadata:
   {{- end }}
 spec:
   parentRefs:
-    {{- required "httpRoute.parentRefs が要ります" .Values.httpRoute.parentRefs | toYaml | nindent 4 }}
+    {{- range .Values.httpRoute.parentRefs }}
+    - group: {{ .group | default "gateway.networking.k8s.io" }}
+      kind: {{ .kind | default "Gateway" }}
+      name: {{ .name }}
+      {{- with .namespace }}
+      namespace: {{ . }}
+      {{- end }}
+      {{- with .sectionName }}
+      sectionName: {{ . }}
+      {{- end }}
+    {{- end }}
   {{- with .Values.httpRoute.hostnames }}
   hostnames:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    - backendRefs:
-        - name: {{ .Release.Name }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ .Release.Name }}
           port: {{ .Values.port }}
+          weight: 1
 {{- end }}
