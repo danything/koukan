@@ -22,7 +22,7 @@ env:
   IMAGE: ghcr.io/danything/koukan-asterisk
 
 jobs:
-  check:
+  asterisk-check:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -49,7 +49,7 @@ jobs:
           printf '[general]\n' > "$config/voicemail.conf"
           sh asterisk/smoke-test.sh koukan-asterisk:check "$config"
 
-  publish:
+  asterisk-publish:
     # 手で回すのは main だけ (レビューしていないブランチのイメージを置かない)
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
