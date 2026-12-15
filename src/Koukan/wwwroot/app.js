@@ -97,7 +97,7 @@ faxForm?.addEventListener("submit", async (event) => {
     location.href = "/fax";
   } catch (e) {
     state.textContent = `送れませんでした: ${e.message}`;
-  } finally {
+    // 戻すのは失敗のときだけ (うまくいったら一覧へ移るまで押させない)
     submit.disabled = false;
   }
 });
