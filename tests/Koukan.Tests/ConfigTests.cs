@@ -22,6 +22,7 @@ public sealed class ConfigTests
         Assert.AreEqual("user", config.Oidc.Role);
         Assert.IsNull(config.Ari);
         CollectionAssertSequence(["PJSIP/201", "PJSIP/202", "PJSIP/203", "PJSIP/204"], config.Calls.Extensions);
+        Assert.AreEqual(TimeSpan.FromSeconds(20), config.Calls.RingTimeout);
     }
 
     [TestMethod]

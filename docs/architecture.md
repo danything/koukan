@@ -41,11 +41,21 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (originate。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
-3. `RING_SECONDS` (既定 25 秒) で誰も出ないか、全部の内線が断ったら、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
+3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
 5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、出た内線があれば応答、どれでもなければ不在
 
 Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
+
+`fax/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。段階 1 に切り替えるのは、`extensions.conf` の `KOUKAN_STASIS` を 1 にする Git のコミット。鳴らす秒数は段階 0 と同じ 20 秒 (FAX の送り手が諦める前に留守電に出る)。
+
+### FAX を送る
+
+1. 画面で PDF か画像を選び (1 ファイル 20 MB・50 ページまで)、宛先の番号を入れる。画像はブラウザの canvas で JPEG にして送る (サーバーは画像を読まない)
+2. koukan は JPEG を 1 枚の PDF に包み (DCTDecode。描き直さない)、PDF を PDFium で 1 ページずつ絵にする (204×196 dpi、幅 1728 点、灰色)。イメージにフォントは入れないので、フォントを埋め込んでいない PDF は字が出ない。PDFium は koukan 自身を別のプロセスとして起こして動かし、壊れた PDF で落ちても、時間 (1 ページ 10 秒) を超えても、koukan は落ちない
+3. しきい値で白黒にし (文字がにじまない)、圧縮しない TIFF を書く (幅 1728、XResolution 204、YResolution 196、ResolutionUnit inch)。符号は spandsp が相手と決めた方式で付け直す
+4. ARI で `Local/<番号>@from-ext` へ発信し (channel に `KOUKAN_OUTBOUND=yes` を付ける)、内線と同じ決まり (010 などを断る) を通して、つながったら `sendfax` で `SendFAX` する。結果 (送れた・話し中・失敗、ページ数) を履歴に残し、Web Push で知らせる
+5. 宛先は 0 で始まる番号だけ受け付ける (緊急通報・内線・700 には送らない)
 
 ## 外からの接続
 
@@ -53,7 +63,7 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 
 - 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す (段階 0〜2 は Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl (`ban`。`/var/spool/asterisk/koukan/ban.conf` に `deny = <住所>` を書く) に足して読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、締め出し、010・0570・0990 を 184・186 付きも断ること)。登録に続けて失敗したアドレスは締め出す (段階 0〜2 は Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl (`ban`。`/var/spool/asterisk/koukan/ban.conf` に `deny = <住所>` を書く) に足して読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
 - 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
 
@@ -126,7 +136,8 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 |---|---|---|
 | ARI (Asterisk の REST と WebSocket) | 自前 (`HttpClient`・`ClientWebSocket`・System.Text.Json のソース生成) | AsterNET.ARI (MIT、NuGet の最後は 2018 年、Native AOT に対応しない)・AsterNET (MIT、AMI だけ、2023 年から止まっている)・Sufficit.Asterisk.* (AMI と FastAGI だけ)。使う API は 10 個ほど |
 | Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
-| FAX の PDF | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
+| FAX の PDF (受けた FAX を見る) | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
+| PDF を絵にする (FAX を送る) | PDFium (bblanchon/pdfium-binaries の Linux 用、9 MB ほど。同梱のライセンスもイメージに入れる) を自前の P/Invoke (`LibraryImport`。使う関数は 10 個ほど) | Docnet.Core (MIT、PDFium の包み、2023 年から止まっている)・PDFtoImage (MIT、PDFium に SkiaSharp を足すので大きい)・MuPDF.NET (Artifex 公式、AGPL。SkiaSharp や ONNX Runtime まで引き込み大きい)・Ghostscript (AGPL、コマンドをイメージに足す、大きい)・pdf.js (ブラウザで描く、画面に 1.7 MB の JS が要る)。自前で PDF を描くのは重すぎる |
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
 | ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
@@ -143,3 +154,8 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 - FreePBX: 設定がデータベースにあり、Git に置けない
 - MikoPBX: OIDC が無い。FAX は標準に無く、dialplan を手で足す
 - rustpbx: 留守電が有料版 (Commerce) だけ
+
+## 出すときにすること
+
+- Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
+- iPhone のホーム画面のアイコンは、`icon.svg` から 180×180 の PNG を resvg (コンテナの中) で作って置く
