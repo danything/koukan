@@ -34,9 +34,11 @@ public sealed class ConfigTests
     }
 
     [TestMethod]
-    public void PUBLIC_URLはhttpかhttpsだけ()
+    [DataRow("ftp://koukan.example")]
+    [DataRow("https://koukan.example/sub")]
+    public void PUBLIC_URLはパスの無いhttpかhttpsだけ(string url)
     {
-        var env = new Dictionary<string, string>(Full) { ["PUBLIC_URL"] = "ftp://koukan.example" };
+        var env = new Dictionary<string, string>(Full) { ["PUBLIC_URL"] = url };
         Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault));
     }
 }

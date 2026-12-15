@@ -29,8 +29,8 @@ public sealed record Config
         var missing = new[] { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" }.Where(n => Get(n) is null).ToList();
         if (missing.Count > 0)
             throw new InvalidOperationException($"環境変数が足りません: {string.Join(", ", missing)}");
-        if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https"))
-            throw new InvalidOperationException($"PUBLIC_URL が http(s) の URL ではありません: {Get("PUBLIC_URL")}");
+        if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https") || publicUrl.AbsolutePath != "/")
+            throw new InvalidOperationException($"PUBLIC_URL が http(s) の origin (パスなし) ではありません: {Get("PUBLIC_URL")}");
         return new Config
         {
             Urls = $"http://{Get("HOST") ?? "0.0.0.0"}:{Get("PORT") ?? "8080"}",
