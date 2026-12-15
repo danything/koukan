@@ -115,6 +115,8 @@ COPY --from=build /rootfs/licenses /licenses
 COPY --from=build /rootfs/usr /usr
 COPY --from=build --chown=65532:65532 /rootfs/var /var
 COPY --from=build /rootfs/etc /etc
+# 設定のひな形 (家ごとの値と秘密は /run/secrets/koukan/ から #include で読む)
+COPY config/*.conf /etc/asterisk/
 USER 65532:65532
 # SIP (HGW は UDP 5060、内線は TLS 5061)。RTP は rtp.conf の範囲。ARI は localhost だけ
 EXPOSE 5060/udp 5061/tcp

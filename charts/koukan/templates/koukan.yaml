@@ -1,0 +1,119 @@
+{{- $sel := dict "root" . "component" "koukan" }}
+# koukan (.NET)。ARI は Asterisk の Pod の 127.0.0.1:8088 なので、同じノードの hostNetwork で動かす (docs/architecture.md)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "koukan.labels" . | nindent 4 }}
+  {{- with .Values.deploymentAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  # 2 つ同時に動かさない (ARI のアプリと回線は 1 つ。新しいほうが古いほうの送っている途中の FAX を失敗にする)
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "koukan.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "koukan.selector" $sel | nindent 8 }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: {{ .Values.fsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+      # 127.0.0.1 の ARI と、RWO の spool を Asterisk と分け合うので、同じノードに置く
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "koukan.selector" (dict "root" . "component" "asterisk") | nindent 18 }}
+      containers:
+        - name: koukan
+          image: {{ include "koukan.image" .Values.image.koukan | quote }}
+          securityContext:
+            {{- include "koukan.containerSecurity" 1000 | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.port | quote }}
+            - name: PUBLIC_URL
+              value: {{ required "publicUrl が要ります" .Values.publicUrl | quote }}
+            - name: OIDC_ISSUER
+              value: {{ required "oidc.issuer が要ります" .Values.oidc.issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "oidc.clientId が要ります" .Values.oidc.clientId | quote }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.koukan }}
+                  key: oidc-client-secret
+            - name: OIDC_ROLE
+              value: {{ .Values.oidc.role | quote }}
+            - name: ARI_URL
+              value: http://127.0.0.1:8088
+            - name: ARI_USER
+              value: koukan
+            - name: ARI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.koukan }}
+                  key: ari-password
+            - name: SPOOL_DIR
+              value: /var/spool/asterisk/recording
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources.koukan | nindent 12 }}
+          # 書けるのは DB (data)・spool (Asterisk と同じ PVC)・/tmp (画面から受けたファイル) だけ
+          volumeMounts:
+            - name: data
+              mountPath: /usr/src/app/data
+            - name: spool
+              mountPath: /var/spool/asterisk
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+        - name: spool
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-spool
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "koukan.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "koukan.selector" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.port }}
+      targetPort: http

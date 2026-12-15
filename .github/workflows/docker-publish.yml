@@ -1,7 +1,7 @@
 name: Build and Push Docker Image
 
 # main に入ったらイメージ (Dockerfile) を組み、ghcr.io/danything/koukan に置く。
-# タグは latest と、コミットの sha (本番はこちらを固定して使う)
+# タグは latest とコミットの sha。本番は chart が latest の digest で固定する (chart.yml)
 on:
   push:
     branches: [main]
@@ -11,6 +11,8 @@ on:
       - "tests/**"
       # Asterisk のイメージは asterisk.yml が組む
       - "asterisk/**"
+      # chart は chart.yml が出す
+      - "charts/**"
       - "*.md"
       - "LICENSE"
       - ".github/**"

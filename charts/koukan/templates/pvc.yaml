@@ -1,0 +1,27 @@
+{{- range $key := list "data" "spool" }}
+{{- $p := index $.Values.persistence $key }}
+---
+# 消すと履歴・留守電・FAX が消えるので、Helm にも Argo CD にも消させない
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $.Release.Name }}-{{ $key }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "koukan.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $.Values.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+  {{- with $p.dataSourceRef }}
+  dataSourceRef:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
