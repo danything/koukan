@@ -57,7 +57,6 @@ RUN curl -fsSL -o asterisk-opus.tar.gz "https://github.com/traud/asterisk-opus/a
 
 # 入れるモジュール。ここに無いものは組まない (chan_sip は 21 で消えている)。
 # OPTIONAL_API はコンパイルの設定。無いと、組まない任意のモジュール (res_statsd など) が必須になる。
-# ARI の mailboxes は res_mwi_external に依り、app_voicemail とぶつかるので入れない
 ARG MODULES="\
  OPTIONAL_API \
  chan_pjsip chan_bridge_media chan_websocket res_websocket_client \
@@ -66,21 +65,18 @@ ARG MODULES="\
  res_pjsip_registrar res_pjsip_endpoint_identifier_ip res_pjsip_endpoint_identifier_user \
  res_pjsip_caller_id res_pjsip_diversion res_pjsip_rfc3326 res_pjsip_dtmf_info res_pjsip_empty_info \
  res_pjsip_nat res_pjsip_acl res_pjsip_logger res_pjsip_refer res_pjsip_path res_pjsip_header_funcs \
- res_pjsip_mwi res_pjsip_mwi_body_generator \
  res_sorcery_config res_sorcery_memory res_sorcery_astdb \
  res_rtp_asterisk res_srtp res_timing_timerfd res_security_log res_format_attr_opus \
  res_http_websocket res_ari res_ari_model res_ari_applications res_ari_asterisk res_ari_bridges \
  res_ari_channels res_ari_device_states res_ari_endpoints res_ari_events \
- res_ari_playbacks res_ari_recordings res_ari_sounds \
  res_stasis res_stasis_answer res_stasis_device_state res_stasis_playback \
  res_stasis_recording res_stasis_snoop \
  res_fax res_fax_spandsp \
- app_dial app_voicemail app_playback app_echo app_stasis app_verbose \
+ app_dial app_echo app_stasis app_verbose \
  func_callerid func_channel func_logic func_strings func_global func_db \
  func_pjsip_endpoint func_pjsip_contact func_pjsip_aor \
  pbx_config \
  codec_ulaw codec_g722 codec_resample codec_opus_open_source \
- format_pcm format_wav format_sln \
  bridge_simple bridge_native_rtp bridge_softmix bridge_holding \
  bridge_builtin_features bridge_builtin_interval_features"
 
@@ -93,14 +89,6 @@ RUN ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
  && make third-party \
  && make -j"$(nproc)" \
  && make install
-
-# 日本語の案内 (留守電の案内など)
-ARG SOUNDS_VERSION=1.6.1
-ARG SOUNDS_SHA1=ce00afea0e7e7310a7bc5096f23162efcd437a48
-RUN curl -fsSL -o sounds.tar.gz "https://downloads.asterisk.org/pub/telephony/sounds/releases/asterisk-core-sounds-ja-ulaw-${SOUNDS_VERSION}.tar.gz" \
- && echo "${SOUNDS_SHA1}  sounds.tar.gz" | sha1sum -c - \
- && mkdir -p /var/lib/asterisk/sounds/ja \
- && tar xzf sounds.tar.gz -C /var/lib/asterisk/sounds/ja
 
 # 実行に要るものだけを /rootfs に集める。共有ライブラリは ldd で拾い、glibc と libstdc++
 # (土台にある) は除く。置き場所は土台の ld.so が探す multiarch の場所にそろえる

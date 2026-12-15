@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- smoke-test.sh: HGW の代わりに着信をかけ、10 秒のうちに出る (留守電) ことを確かめる -->
-<scenario name="answered">
+<!-- smoke-test.sh: HGW の代わりに着信をかける。koukan が居ないので、Stasis に入れず 603 で断られる -->
+<scenario name="stasis">
   <send retrans="500"><![CDATA[
 INVITE sip:koukan@[remote_ip]:[remote_port] SIP/2.0
 Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
@@ -23,11 +23,9 @@ a=rtpmap:0 PCMU/8000
 
 ]]></send>
   <recv response="100" optional="true"/>
-  <recv response="180" optional="true"/>
-  <recv response="183" optional="true"/>
-  <recv response="200" timeout="10000"/>
+  <recv response="603" timeout="10000"/>
   <send><![CDATA[
-ACK [next_url] SIP/2.0
+ACK sip:koukan@[remote_ip]:[remote_port] SIP/2.0
 Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
 From: <sip:0312345678@[local_ip]>;tag=[call_number]
 To: <sip:koukan@[remote_ip]>[peer_tag_param]
@@ -37,17 +35,4 @@ Max-Forwards: 70
 Content-Length: 0
 
 ]]></send>
-  <pause milliseconds="500"/>
-  <send retrans="500"><![CDATA[
-BYE [next_url] SIP/2.0
-Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
-From: <sip:0312345678@[local_ip]>;tag=[call_number]
-To: <sip:koukan@[remote_ip]>[peer_tag_param]
-Call-ID: [call_id]
-CSeq: 2 BYE
-Max-Forwards: 70
-Content-Length: 0
-
-]]></send>
-  <recv response="200" timeout="5000"/>
 </scenario>
