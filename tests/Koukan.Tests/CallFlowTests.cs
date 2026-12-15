@@ -262,7 +262,7 @@ public sealed class CallFlowTests
     [TestMethod]
     public async Task 留守電で相手の音が止まっても時間で切る()
     {
-        // 案内 0.3 秒・ピーと余裕 1 秒・録る 1 秒
+        // 案内 0.3 秒・ピーと準備の分 2 秒・録る 1 秒
         await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100), voicemailMaxSeconds: 1);
         await rig.Ari.SendAsync(Incoming(), Ct);
         await rig.Ari.WaitMediaConnectedAsync(Ct);

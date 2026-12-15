@@ -315,8 +315,8 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             var media = await VoicemailMedia.ConnectAsync(ari.MediaUri(connection), greeting, Path.Combine(config.SpoolDir, VoicemailFile(call.Id)),
                 config.VoicemailMaxSeconds, SilenceTimeout, MediaTimeout, ct);
             call.Media = media;
-            // 案内とピーと録る長さ。相手の RTP が止まると音が届かず長さも無音も数えられないので、時計でも切る
-            var limit = TimeSpan.FromSeconds((double)greeting.Length / Ulaw.Rate + 1 + config.VoicemailMaxSeconds);
+            // 案内・ピーと準備の分 (2 秒)・録る長さ。相手の RTP が止まると音が届かず長さも無音も数えられないので、時計でも切る
+            var limit = TimeSpan.FromSeconds((double)greeting.Length / Ulaw.Rate + 2 + config.VoicemailMaxSeconds);
             _ = WaitRecordedAsync(call, media, limit, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

@@ -58,7 +58,7 @@ Asterisk との決まり (アプリの名前・ファイルの置き場所・FAX
 
 `GREETING` は 8 kHz の μ-law の生のファイル (Asterisk の `.ulaw`)。既定はイメージに入れた `vm-intro.ulaw` (core-sounds-ja。CC BY-SA 3.0 の表示もイメージに入れる)。
 
-Asterisk の `chan_websocket` (と、それが要る `res_websocket_client`) を使う。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。着信と WebSocket の 2 つだけの bridge は相手の音をそのまま渡すので、相手の RTP が止まると何も届かず、長さも無音も数えられない。なので koukan は時計でも切る (案内の長さ + 1 秒 + `VOICEMAIL_MAX_SECONDS`)。
+Asterisk の `chan_websocket` (と、それが要る `res_websocket_client`) を使う。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。着信と WebSocket の 2 つだけの bridge は相手の音をそのまま渡すので、相手の RTP が止まると何も届かず、長さも無音も数えられない。なので koukan は時計でも切る (案内の長さ + 2 秒 + `VOICEMAIL_MAX_SECONDS`)。
 
 RTP と音の扱い:
 
@@ -82,11 +82,11 @@ RTP と音の扱い:
 
 ## 外からの接続
 
-スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW でポートを開ける。
+スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので段階 3 から HGW でポートを開ける。
 
 - 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、締め出し、010・0570・0990 を 184・186 付きも断ること)。登録に続けて失敗したアドレスの締め出しは、koukan が登録を受け持つ段階 3 で作る。それまで 5061/TCP はインターネットに開けない
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、010・0570・0990 を 184・186 付きも断ること)。登録に続けて失敗したアドレスの締め出しは、koukan が登録を受け持つ段階 3 で作る。それまで 5061/TCP はインターネットに開けない
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
 - 段階 3 から、内線の TLS はクライアント証明書 (自前の CA で内線ごとに出す) も求め、無いものはパスワードを試す前に切る。digest は残す。Groundwire へはアカウントの XML の `clientCertificates` (PEM の証明書と鍵) で入れ、SIPIS も同じ証明書でつなぐので鍵は Acrobits にも渡る ([Acrobits の説明](https://doc.acrobits.net/cloudsoftphone/account/))。.NET は `SslStream` の `ClientCertificateRequired` と、自前の CA だけを信じる `X509Chain` で足りる。Groundwire で通るかは実機で確かめる
 - 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
