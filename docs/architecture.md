@@ -47,7 +47,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
 
-`fax/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。段階 1 に切り替えるのは、`extensions.conf` の `KOUKAN_STASIS` を 1 にする Git のコミット。鳴らす秒数は段階 0 と同じ 20 秒 (FAX の送り手が諦める前に留守電に出る)。
+`fax/` と `fax/out/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。`fax/` には Asterisk (別の uid) が書くので、作るときにグループも書けるようにする (2775。Pod の fsGroup をそろえる)。段階 1 に切り替えるのは、`extensions.conf` の `KOUKAN_STASIS` を 1 にする Git のコミット。鳴らす秒数は段階 0 と同じ 20 秒 (FAX の送り手が諦める前に留守電に出る)。
 
 ### FAX を送る
 
@@ -55,7 +55,8 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 2. koukan は JPEG を 1 枚の PDF に包み (DCTDecode。描き直さない)、PDF を PDFium で 1 ページずつ絵にする (204×196 dpi、幅 1728 点、灰色。横長のページは 90° 回して縦にする)。イメージにフォントは入れないので、フォントを埋め込んでいない PDF は字が出ない。PDFium は koukan 自身を別のプロセスとして起こして動かし、壊れた PDF で落ちても、時間 (1 ページ 10 秒) を超えても、koukan は落ちない
 3. しきい値で白黒にし (文字がにじまない)、圧縮しない TIFF を書く (幅 1728、XResolution 204、YResolution 196、ResolutionUnit inch)。符号は spandsp が相手と決めた方式で付け直す
 4. ARI で `Local/<番号>@from-ext` へ発信し (channel に `KOUKAN_OUTBOUND=yes` を付ける)、内線と同じ決まり (010 などを断る) を通して、つながったら `sendfax` で `SendFAX` する。結果 (送れた・話し中・失敗、ページ数) は channel の変数と切れた理由を ARI のイベントで受け ([asterisk.md](asterisk.md))、履歴に残し、Web Push で知らせる
-5. 宛先は 0 で始まる番号だけ受け付ける (緊急通報・内線・700 には送らない)
+5. 宛先は 0 で始まる 10 桁か 11 桁の番号だけ受け付ける (緊急通報・内線・700 には送らない)
+6. 回線は 1 つなので、1 通ずつ送る。ファイルの失敗 (PDF でない・ページが多い・時間切れ) はその場で画面に返し、履歴には残さない。送った PDF は `fax/out/<id>.pdf` に残して画面から開け、TIFF は送り終えたら消す。送っている途中で koukan が止まったものは、次の起動で失敗にする
 
 ## 外からの接続
 

@@ -31,6 +31,10 @@ public static class Format
         Outcomes.FaxReceiving => "FAX を受信中",
         Outcomes.Fax => "FAX",
         Outcomes.FaxFailed => "FAX (受けられず)",
+        Outcomes.FaxSending => "FAX を送信中",
+        Outcomes.FaxSent => $"FAX を送った ({c.Pages} 枚)",
+        Outcomes.FaxBusy => "FAX を送れず (話し中)",
+        Outcomes.FaxSendFailed => $"FAX を送れず ({c.Error})",
         var o => o,
     };
 }

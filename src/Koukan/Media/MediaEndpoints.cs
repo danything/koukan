@@ -25,7 +25,10 @@ public static class MediaEndpoints
 
         app.MapGet("/fax/{id}.pdf", async Task<IResult> (string id, CallLog calls, ILoggerFactory log, CancellationToken ct) =>
         {
-            if (calls.Get(id) is not { Outcome: Outcomes.Fax } call || SpoolPath(config.Calls, call) is not { } path) return Results.NotFound();
+            if (calls.Get(id) is not { } call || SpoolPath(config.Calls, call) is not { } path) return Results.NotFound();
+            // 送った FAX は、送った PDF をそのまま出す
+            if (call.Outcome is Outcomes.FaxSending or Outcomes.FaxSent or Outcomes.FaxBusy or Outcomes.FaxSendFailed) return Results.File(path, "application/pdf");
+            if (call.Outcome != Outcomes.Fax) return Results.NotFound();
             try
             {
                 var pdf = FaxPdf.Convert(await File.ReadAllBytesAsync(path, ct));

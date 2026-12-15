@@ -9,7 +9,7 @@ namespace Koukan.Tests;
 public sealed class FaxSendFileTests
 {
     /// <summary>SOF を持つ JPEG の頭 (APP0・SOF・SOS)。絵のデータは偽物でよい (包むだけで読まない)</summary>
-    static byte[] Jpeg(byte sof, int width, int height, int components)
+    internal static byte[] Jpeg(byte sof, int width, int height, int components)
     {
         var b = new List<byte> { 0xFF, 0xD8 };
         b.AddRange([0xFF, 0xE0, 0x00, 0x10, .. "JFIF\0"u8, 1, 1, 0, 0, 1, 0, 1, 0, 0]);
