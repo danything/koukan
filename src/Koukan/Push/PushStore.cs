@@ -40,6 +40,14 @@ public sealed class PushStore(Db db)
             """, new { s.Endpoint, s.P256dh, s.Auth, subject, at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
     }
 
+    /// <summary>購読した人が自分の購読をやめる</summary>
+    public void Delete(string endpoint, string subject)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM push_subscription WHERE endpoint = @endpoint AND subject = @subject", new { endpoint, subject });
+    }
+
+    /// <summary>Push のサービスがもう無いと答えた購読を消す</summary>
     public void Delete(string endpoint)
     {
         using var c = db.Open();

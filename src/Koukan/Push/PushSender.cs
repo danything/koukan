@@ -60,7 +60,8 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
                 if (res.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) store.Delete(s.Endpoint);
                 else if (!res.IsSuccessStatusCode) log.LogWarning("Push を送れませんでした ({Status}): {Host}", (int)res.StatusCode, endpoint.Host);
             }
-            catch (Exception ex) when (ex is HttpRequestException or FormatException or ArgumentException or UriFormatException)
+            // 1 台が遅い・壊れていても、残りの端末には送る
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 log.LogWarning("Push を送れませんでした: {Message}", ex.Message);
             }

@@ -34,7 +34,7 @@ public static class App
         builder.Services.AddKoukanLogin(config);
         builder.Services.AddSingleton<CallLog>();
         builder.Services.AddSingleton<PushStore>();
-        builder.Services.AddSingleton(sp => new PushSender(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<PushStore>(), config, sp.GetRequiredService<ILogger<PushSender>>()));
+        builder.Services.AddSingleton(sp => new PushSender(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<PushStore>(), config, sp.GetRequiredService<ILogger<PushSender>>()));
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, PushJson.Default));
         builder.Services.AddSingleton(config.Calls);
         if (config.Ari is { } ari)

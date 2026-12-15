@@ -72,6 +72,9 @@ public sealed class PushTests
         Assert.IsNull(PushEndpoints.Validate(good with { Keys = good.Keys! with { Auth = "AAAA" } }));
         Assert.IsNull(PushEndpoints.Validate(good with { Keys = good.Keys! with { P256dh = "!!" } }));
         Assert.IsNull(PushEndpoints.Validate(good with { Keys = null }));
+        Assert.IsNull(PushEndpoints.Validate(good with { Keys = new(null!, null!) }));
+        // 長さは合っていても曲線の上に無い点
+        Assert.IsNull(PushEndpoints.Validate(good with { Keys = good.Keys! with { P256dh = WebPush.Base64Url([0x04, .. Enumerable.Repeat((byte)1, 64)]) } }));
     }
 
     sealed class FakePushService : HttpMessageHandler
@@ -83,6 +86,8 @@ public sealed class PushTests
         {
             Sent.Add(request);
             Bodies.Add(await request.Content!.ReadAsByteArrayAsync(ct));
+            // HttpClient のタイムアウトと同じ例外
+            if (request.RequestUri!.AbsolutePath.EndsWith("/slow", StringComparison.Ordinal)) throw new TaskCanceledException("timeout");
             return new(request.RequestUri!.AbsolutePath.EndsWith("/gone", StringComparison.Ordinal) ? HttpStatusCode.Gone : HttpStatusCode.Created);
         }
     }
@@ -100,7 +105,7 @@ public sealed class PushTests
         await host.FollowAsync("/", Ct);
         var key = await host.Http.GetStringAsync("/push/key", Ct);
         Assert.HasCount(65, B(key));
-        foreach (var endpoint in new[] { "https://push.example/s/1", "https://push.example/s/gone" })
+        foreach (var endpoint in new[] { "https://push.example/s/slow", "https://push.example/s/1", "https://push.example/s/gone" })
         {
             var req = new HttpRequestMessage(HttpMethod.Post, "/push/subscribe") { Content = JsonContent.Create(Request(endpoint)) };
             req.Headers.Add("Origin", host.Url);
@@ -114,16 +119,25 @@ public sealed class PushTests
         await sender.NotifyAsync(new Call { Id = "in1", Number = "0312345678", Name = "ヤマダ", Outcome = Outcomes.Answered }, Ct);
         Assert.IsEmpty(push.Sent);
         await sender.NotifyAsync(new Call { Id = "in1", Number = "0312345678", Name = "ヤマダ", Outcome = Outcomes.Voicemail }, Ct);
-        Assert.HasCount(2, push.Sent);
-        var first = push.Sent[0];
+        // 1 台がタイムアウトしても残りに送る
+        Assert.HasCount(3, push.Sent);
+        var first = push.Sent.First(r => r.RequestUri!.AbsolutePath == "/s/1");
         Assert.AreEqual("aes128gcm", first.Content!.Headers.ContentEncoding.Single());
         Assert.StartsWith("vapid t=", first.Headers.GetValues("Authorization").Single());
         Assert.AreEqual("86400", first.Headers.GetValues("TTL").Single());
         // 頭 (salt 16・rs 4・idlen 1・鍵 65) と、本文 + 区切り + タグ 16
-        Assert.HasCount(86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PushMessage("留守電", "ヤマダ (0312345678)", "/"), PushJson.Default.PushMessage).Length + 1 + 16, push.Bodies[0]);
+        Assert.HasCount(86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PushMessage("留守電", "ヤマダ (0312345678)", "/"), PushJson.Default.PushMessage).Length + 1 + 16, push.Bodies[push.Sent.IndexOf(first)]);
 
         // 410 の購読は消えた
         var store = host.App.Services.GetRequiredService<PushStore>();
-        Assert.AreEqual("https://push.example/s/1", store.All().Single().Endpoint);
+        Assert.HasCount(2, store.All());
+
+        // 消せるのは自分の購読だけ
+        store.Delete("https://push.example/s/1", "someone-else");
+        Assert.HasCount(2, store.All());
+        var unsubscribe = new HttpRequestMessage(HttpMethod.Post, "/push/unsubscribe") { Content = JsonContent.Create(new UnsubscribeRequest("https://push.example/s/1")) };
+        unsubscribe.Headers.Add("Origin", host.Url);
+        Assert.AreEqual(HttpStatusCode.NoContent, (await host.Http.SendAsync(unsubscribe, Ct)).StatusCode);
+        Assert.AreEqual("https://push.example/s/slow", store.All().Single().Endpoint);
     }
 }

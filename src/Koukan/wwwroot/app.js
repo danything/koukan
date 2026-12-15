@@ -14,6 +14,8 @@ async function post(path, body) {
 
 async function show(reg) {
   const sub = await reg.pushManager.getSubscription();
+  // サーバーが購読を失っていても (DB を作り直したときなど) 届くように、開くたびに送り直す (サーバーは上書き)
+  if (sub) await post("/push/subscribe", sub.toJSON()).catch(() => {});
   state.textContent = sub ? "この端末に知らせます。" : "この端末には知らせていません。";
   button.textContent = sub ? "知らせるのをやめる" : "この端末に知らせる";
   button.hidden = false;
@@ -37,7 +39,13 @@ async function start() {
       } else {
         const key = await (await fetch("/push/key")).text();
         const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64url(key) });
-        await post("/push/subscribe", fresh.toJSON());
+        try {
+          await post("/push/subscribe", fresh.toJSON());
+        } catch (e) {
+          // サーバーに残せなければ、ブラウザの購読も残さない (届かないのに「知らせます」と出さない)
+          await fresh.unsubscribe();
+          throw e;
+        }
       }
       await show(reg);
     } catch (e) {

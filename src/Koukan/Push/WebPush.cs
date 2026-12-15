@@ -26,6 +26,20 @@ public static class WebPush
     /// <summary>P-256 の公開鍵を非圧縮の 65 バイト (0x04 || X || Y) にする</summary>
     public static byte[] PublicKey(ECParameters p) => [0x04, .. p.Q.X!, .. p.Q.Y!];
 
+    /// <summary>P-256 の曲線の上の点か (購読を受けるときに確かめる)</summary>
+    public static bool IsPublicKey(ReadOnlySpan<byte> key)
+    {
+        try
+        {
+            using var ecdh = ECDiffieHellman.Create(FromPublicKey(key));
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return false;
+        }
+    }
+
     static ECParameters FromPublicKey(ReadOnlySpan<byte> key)
     {
         if (key.Length != 65 || key[0] != 0x04) throw new ArgumentException("P-256 の非圧縮の公開鍵ではありません");
