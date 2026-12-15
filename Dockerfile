@@ -21,6 +21,21 @@ RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /r
 # 配信用のイメージにはシェルが無いので、DB の置き場もここで作っておく
 RUN mkdir -p /out/data
 
+# FAX を送るときに PDF を絵にする PDFium (bblanchon/pdfium-binaries)。版を上げるときは、版と 2 つの sha256 をまとめて直す
+ARG PDFIUM_RELEASE=chromium/8206
+ARG PDFIUM_SHA256_X64=d9a0530e58ba813240eb699ad47c1c699e4dd6f967941b4a76ca1e9e61f38d89
+ARG PDFIUM_SHA256_ARM64=f45c3e58b3d1a478533ac19fd8a508e19c6bb847a98de6b320c0e51b14628971
+RUN case "$TARGETARCH" in \
+      amd64|"") arch=x64; sha=$PDFIUM_SHA256_X64 ;; \
+      arm64) arch=arm64; sha=$PDFIUM_SHA256_ARM64 ;; \
+    esac \
+ && curl -fsSL -o /tmp/pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE}/pdfium-linux-${arch}.tgz" \
+ && echo "${sha}  /tmp/pdfium.tgz" | sha256sum -c - \
+ && mkdir -p /tmp/pdfium /out/licenses/pdfium \
+ && tar xzf /tmp/pdfium.tgz -C /tmp/pdfium \
+ && cp /tmp/pdfium/lib/libpdfium.so /out/app/ \
+ && cp -r /tmp/pdfium/LICENSE /tmp/pdfium/licenses/. /out/licenses/pdfium/
+
 # 配信用はシェルもパッケージマネージャも無い chiseled。AOT の実行ファイルは .NET の実行環境が要らないので runtime-deps。uid 1000:1000 で動かす
 FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled
 WORKDIR /usr/src/app
@@ -32,6 +47,8 @@ ENV DB_PATH=/usr/src/app/data/koukan.db
 COPY --from=build --chown=1000:1000 /out/data ./data
 # アプリは WORKDIR に直に置く (wwwroot と静的ファイルの目録を、起動したところから読む)
 COPY --from=build /out/app ./
+# 同梱する PDFium と、その中の部品のライセンス
+COPY --from=build /out/licenses ./licenses
 USER 1000:1000
 VOLUME ["/usr/src/app/data"]
 ENTRYPOINT ["./Koukan"]
