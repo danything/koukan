@@ -40,6 +40,11 @@ public static class Migrations
           createdAt INTEGER NOT NULL
         );
         """,
+        // 版 3: 送った FAX の枚数と、送れなかった理由
+        """
+        ALTER TABLE call ADD COLUMN pages INTEGER;
+        ALTER TABLE call ADD COLUMN error TEXT;
+        """,
     ];
 
     public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");

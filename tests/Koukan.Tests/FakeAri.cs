@@ -20,6 +20,8 @@ internal sealed class FakeAri : IAsyncDisposable
 
     public string Url { get; }
     public ConcurrentQueue<string> Requests { get; } = new();
+    /// <summary>本文のある要求の本文 (要求の行 → 本文)</summary>
+    public ConcurrentDictionary<string, string> Bodies { get; } = new();
     public ConcurrentDictionary<string, bool> Gone { get; } = new();
     /// <summary>originate を断る内線 (PJSIP/201 など)</summary>
     public ConcurrentDictionary<string, bool> Unreachable { get; } = new();
@@ -65,9 +67,10 @@ internal sealed class FakeAri : IAsyncDisposable
             {
             }
         });
-        app.Map("/ari/{**path}", (HttpContext http, string path) =>
+        app.Map("/ari/{**path}", async (HttpContext http, string path) =>
         {
             var request = $"{http.Request.Method} /{path}{http.Request.QueryString}";
+            if (http.Request.ContentLength > 0) Bodies[request] = await new StreamReader(http.Request.Body).ReadToEndAsync();
             Requests.Enqueue(request);
             if (Failing.Keys.Any(f => request.StartsWith(f, StringComparison.Ordinal))) return Results.StatusCode(500);
             if (http.Request.Method == "POST" && path == "channels")

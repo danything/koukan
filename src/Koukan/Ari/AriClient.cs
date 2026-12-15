@@ -39,6 +39,24 @@ public sealed class AriClient(HttpClient http, AriConfig config)
         return await res.Content.ReadFromJsonAsync(AriJson.Default.Channel, ct) ?? throw new HttpRequestException("ARI が channel を返しませんでした");
     }
 
+    /// <summary>
+    /// FAX を送る発信。channel の id は <paramref name="channelId"/> にする (イベントが返事より先に届いても分かる)。
+    /// 変数は Local の両側に写る。出たら <c>sendfax,&lt;id&gt;</c> を付けて Stasis に入る
+    /// </summary>
+    public async Task OriginateFaxAsync(string endpoint, string channelId, IReadOnlyDictionary<string, string> variables, int timeoutSeconds, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, "channels" + Q(("endpoint", endpoint), ("app", config.App), ("appArgs", $"sendfax,{channelId}"), ("channelId", channelId), ("timeout", timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture))))
+        {
+            // 長さを付けて送る (chunked にしない)
+            Content = new ByteArrayContent(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new OriginateBody(variables), AriJson.Default.OriginateBody)) { Headers = { ContentType = new("application/json") } },
+        };
+        (await http.SendAsync(req, ct)).EnsureSuccessStatusCode().Dispose();
+    }
+
+    /// <summary>Stasis から出して dialplan の続きへ移す</summary>
+    public async Task ContinueAsync(string channel, string context, string extension, CancellationToken ct) =>
+        (await Send(HttpMethod.Post, $"channels/{Id(channel)}/continue" + Q(("context", context), ("extension", extension), ("priority", "1")), ct)).Dispose();
+
     public async Task RingAsync(string channel, CancellationToken ct) => (await Send(HttpMethod.Post, $"channels/{Id(channel)}/ring", ct)).Dispose();
 
     public async Task AnswerAsync(string channel, CancellationToken ct) => (await Send(HttpMethod.Post, $"channels/{Id(channel)}/answer", ct)).Dispose();

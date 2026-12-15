@@ -15,6 +15,10 @@ public sealed class Call
     public string Outcome { get; set; } = Outcomes.Ringing;
     /// <summary>留守電の WAV か FAX の TIFF の、SPOOL_DIR から見た場所 (voicemail/&lt;id&gt;.wav など)</summary>
     public string? File { get; set; }
+    /// <summary>送った FAX の枚数 (送れた分)</summary>
+    public int? Pages { get; set; }
+    /// <summary>FAX を送れなかった理由</summary>
+    public string? Error { get; set; }
 }
 
 public static class Outcomes
@@ -29,6 +33,12 @@ public static class Outcomes
     public const string Fax = "fax";
     /// <summary>FAX を受けようとしたが、ファイルが残らなかった</summary>
     public const string FaxFailed = "fax-failed";
+
+    // ここからは送る FAX。Number は宛先、File は送った PDF
+    public const string FaxSending = "fax-sending";
+    public const string FaxSent = "fax-sent";
+    public const string FaxBusy = "fax-busy";
+    public const string FaxSendFailed = "fax-send-failed";
 }
 
 /// <summary>着信の履歴 (call の表)</summary>
@@ -65,6 +75,38 @@ public sealed class CallLog(Db db)
     {
         using var c = db.Open();
         return c.Query<Call>("SELECT * FROM call WHERE id = @id", Sql.Args(new { id })).SingleOrDefault();
+    }
+
+    /// <summary>FAX を送り始めた</summary>
+    public void StartFax(string id, string number, string file, long at)
+    {
+        using var c = db.Open();
+        c.Execute("INSERT INTO call (id, number, name, startedAt, outcome, file) VALUES (@id, @number, '', @at, @outcome, @file)",
+            new { id, number, at, file, outcome = Outcomes.FaxSending });
+    }
+
+    /// <summary>送る FAX の結果。もう決まっていれば変えない</summary>
+    public void FinishFax(string id, string outcome, int? pages, string? error, long at)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE call SET outcome = @outcome, pages = @pages, error = @error, endedAt = @at WHERE id = @id AND outcome = @sending",
+            new { id, outcome, pages, error, at, sending = Outcomes.FaxSending });
+    }
+
+    /// <summary>送っている途中で koukan が止まった FAX を、送れなかったことにする (起動のとき)</summary>
+    public void FailUnfinishedFaxes(long at)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE call SET outcome = @failed, error = @error, endedAt = @at WHERE outcome = @sending",
+            new { at, failed = Outcomes.FaxSendFailed, error = "送っている途中で koukan が止まりました", sending = Outcomes.FaxSending });
+    }
+
+    /// <summary>受けた FAX と送った FAX。新しい順</summary>
+    public List<Call> ListFax(int limit = 200)
+    {
+        using var c = db.Open();
+        return c.Query<Call>("SELECT * FROM call WHERE outcome IN (@fax, @sending, @sent, @busy, @failed) ORDER BY startedAt DESC LIMIT @limit",
+            Sql.Args(new { fax = Outcomes.Fax, sending = Outcomes.FaxSending, sent = Outcomes.FaxSent, busy = Outcomes.FaxBusy, failed = Outcomes.FaxSendFailed, limit }));
     }
 
     /// <summary>新しい順</summary>

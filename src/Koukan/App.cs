@@ -3,6 +3,7 @@ using System.Text.Unicode;
 using Koukan.Ari;
 using Koukan.Calls;
 using Koukan.Data;
+using Koukan.Fax;
 using Koukan.Media;
 using Koukan.Push;
 using Koukan.Services;
@@ -43,6 +44,8 @@ public static class App
             builder.Services.AddSingleton(ari);
             builder.Services.AddSingleton(new AriClient(AriClient.Http(ari), ari));
             builder.Services.AddSingleton<CallFlow>();
+            builder.Services.AddSingleton(_ => FaxRenderer.Self());
+            builder.Services.AddSingleton<FaxSender>();
             builder.Services.AddHostedService<AriEvents>();
         }
         // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
@@ -50,11 +53,14 @@ public static class App
         configure?.Invoke(builder);
 
         var app = builder.Build();
+        CreateFaxDirs(config.Calls.SpoolDir);
+        app.Services.GetRequiredService<CallLog>().FailUnfinishedFaxes(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (config.Ari is null) app.Logger.LogWarning("ARI_URL が空です。着信の流れは動かしません (画面だけ)");
         else
         {
             var push = app.Services.GetRequiredService<PushSender>();
             app.Services.GetRequiredService<CallFlow>().Completed += call => push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
+            app.Services.GetRequiredService<FaxSender>().Completed += call => push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
         }
         app.Use((http, next) =>
         {
@@ -72,11 +78,29 @@ public static class App
         app.MapGet("/healthz", () => "ok").AllowAnonymous();
         app.MapLogout();
         app.MapPush();
+        app.MapFaxSend();
         app.MapGet("/logged-out", IResult () => Slices.Pages.LoggedOut.Create()).AllowAnonymous();
         app.MapGet("/", IResult (CallLog calls) => Slices.Pages.Home.Create(calls.List()));
         app.MapGet("/voicemail", IResult (CallLog calls) => Slices.Pages.Voicemail.Create(calls.List(outcome: Outcomes.Voicemail)));
         app.MapGet("/fax", IResult (CallLog calls) => Slices.Pages.FaxList.Create(calls.List(outcome: Outcomes.Fax)));
         app.MapMedia(config);
         return app;
+    }
+
+    /// <summary>
+    /// FAX の置き場 (SPOOL_DIR の fax/ と、送るものの fax/out/)。空の PVC には無く、無いと Asterisk が FAX を受けられない。
+    /// fax/ には Asterisk (別の uid) が書くので、作ったときはグループも書けるようにし、グループを引き継がせる (PVC の fsGroup)
+    /// </summary>
+    static void CreateFaxDirs(string spool)
+    {
+        var fax = Path.Combine(spool, "fax");
+        if (!Directory.Exists(fax))
+        {
+            Directory.CreateDirectory(fax);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(fax, UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+        Directory.CreateDirectory(Path.Combine(fax, "out"));
     }
 }

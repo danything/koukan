@@ -2,14 +2,15 @@ using System.Buffers;
 using System.Net.WebSockets;
 using System.Text;
 using Koukan.Calls;
+using Koukan.Fax;
 
 namespace Koukan.Ari;
 
 /// <summary>
-/// ARI のイベントの WebSocket (/ari/events?app=koukan) につなぎ続け、届いたイベントを <see cref="CallFlow"/> に渡す。
+/// ARI のイベントの WebSocket (/ari/events?app=koukan) につなぎ続け、届いたイベントを <see cref="FaxSender"/> (送る FAX のもの) か <see cref="CallFlow"/> に渡す。
 /// 切れたらつなぎ直す (1 秒から倍々に 30 秒まで待つ。つながったら 1 秒に戻す)
 /// </summary>
-public sealed class AriEvents(AriConfig config, CallFlow flow, ILogger<AriEvents> log) : BackgroundService
+public sealed class AriEvents(AriConfig config, CallFlow flow, FaxSender faxes, ILogger<AriEvents> log) : BackgroundService
 {
     static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
@@ -37,6 +38,7 @@ public sealed class AriEvents(AriConfig config, CallFlow flow, ILogger<AriEvents
                 backoff = TimeSpan.FromSeconds(1);
                 // 切れている間に終わった着信を片付ける
                 await flow.ResyncAsync(stoppingToken);
+                await faxes.ResyncAsync(stoppingToken);
                 await ReadAsync(ws, stoppingToken);
                 log.LogWarning("ARI の WebSocket が閉じました");
             }
@@ -73,7 +75,7 @@ public sealed class AriEvents(AriConfig config, CallFlow flow, ILogger<AriEvents
             {
                 try
                 {
-                    await flow.HandleAsync(e, ct);
+                    if (!await faxes.HandleAsync(e, ct)) await flow.HandleAsync(e, ct);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {

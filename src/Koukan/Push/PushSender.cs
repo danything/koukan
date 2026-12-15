@@ -24,7 +24,7 @@ public sealed partial class PushJson : JsonSerializerContext;
 /// <summary>購読している全部の端末に Web Push を送る。もう無い購読 (404・410) は消す</summary>
 public sealed class PushSender(HttpClient http, PushStore store, Config config, ILogger<PushSender> log)
 {
-    /// <summary>着信の結果が決まったとき。留守電と FAX だけ知らせる</summary>
+    /// <summary>着信の結果が決まったとき。留守電と FAX (受けた・送った) だけ知らせる</summary>
     public Task NotifyAsync(Call call, CancellationToken ct)
     {
         var who = call.Name == "" ? call.Number : $"{call.Name} ({call.Number})";
@@ -33,6 +33,9 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
         {
             Outcomes.Voicemail => SendAsync(new PushMessage("留守電", who, "/voicemail"), ct),
             Outcomes.Fax => SendAsync(new PushMessage("FAX", who, "/fax"), ct),
+            Outcomes.FaxSent => SendAsync(new PushMessage("FAX を送りました", $"{call.Number} へ {call.Pages} 枚", "/fax"), ct),
+            Outcomes.FaxBusy => SendAsync(new PushMessage("FAX を送れませんでした", $"{call.Number} は話し中でした", "/fax"), ct),
+            Outcomes.FaxSendFailed => SendAsync(new PushMessage("FAX を送れませんでした", $"{call.Number}: {call.Error}", "/fax"), ct),
             _ => Task.CompletedTask,
         };
     }

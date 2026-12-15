@@ -19,18 +19,26 @@ public sealed record Recording(string Name, string State = "", [property: JsonPr
 
 /// <summary>
 /// WebSocket で届くイベント。type で中身が変わるので、段階 1 で使う項目を 1 つの型にまとめて読む (使わない項目は null)。
-/// StasisStart・StasisEnd・ChannelDestroyed・RecordingFinished・RecordingFailed を使う
+/// StasisStart・StasisEnd・ChannelDestroyed・ChannelVarset (FAX を送る)・RecordingFinished・RecordingFailed を使う
 /// </summary>
 public sealed record AriEvent(
     string Type,
     Channel? Channel = null,
     IReadOnlyList<string>? Args = null,
-    Recording? Recording = null);
+    Recording? Recording = null,
+    string? Variable = null,
+    string? Value = null,
+    int? Cause = null,
+    string? CauseTxt = null);
+
+/// <summary>originate の本文 (channel の変数)</summary>
+public sealed record OriginateBody(IReadOnlyDictionary<string, string> Variables);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(AriEvent))]
 [JsonSerializable(typeof(Channel))]
 [JsonSerializable(typeof(Bridge))]
+[JsonSerializable(typeof(OriginateBody))]
 public sealed partial class AriJson : JsonSerializerContext
 {
     public static AriEvent? Event(ReadOnlySpan<byte> json)

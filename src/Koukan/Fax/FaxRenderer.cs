@@ -40,7 +40,7 @@ public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, T
                 // パイプの読みが取り消しで止まらなくても待ちは切る (子を殺せばパイプは閉じる)
                 var line = await child.StandardOutput.ReadLineAsync(timer.Token).AsTask().WaitAsync(timer.Token);
                 if (line is null) break;
-                if (line.StartsWith("page ", StringComparison.Ordinal)) pages = int.Parse(line.AsSpan(5), CultureInfo.InvariantCulture);
+                if (line.StartsWith("page ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(5), CultureInfo.InvariantCulture, out var n)) pages = n;
             }
             await child.WaitForExitAsync(timer.Token);
         }
