@@ -1,0 +1,47 @@
+#!/bin/sh
+# 組んだイメージが動き、要るモジュールを読めるかを確かめる。CI と手元 (DOCKER=wslc) で使う
+#   asterisk/smoke-test.sh <イメージ> <設定のディレクトリ> [秘密のディレクトリ]
+set -eu
+image=$1
+config=$2
+secrets=${3:-}
+docker=${DOCKER:-docker}
+name=koukan-asterisk-smoke
+
+# wslc は --security-opt を持たないので、権限を落とすのは --cap-drop だけにする
+set -- --name "$name" --cap-drop ALL -v "$config:/etc/asterisk:ro"
+if [ -n "$secrets" ]; then
+  set -- "$@" -v "$secrets:/run/secrets/koukan:ro"
+fi
+"$docker" run -d "$@" "$image" >/dev/null
+trap '"$docker" logs "$name" 2>&1 | tail -n 50; "$docker" rm -f "$name" >/dev/null' EXIT
+
+cli() { "$docker" exec "$name" asterisk -rx "$1"; }
+
+i=0
+until cli 'core waitfullybooted' >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "$i" -ge 30 ]; then
+    echo "Asterisk が起動しません" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+cli 'core show version'
+modules=$(cli 'module show')
+for m in chan_pjsip res_pjsip res_srtp res_rtp_asterisk codec_opus_open_source codec_g722 codec_ulaw \
+  res_fax res_fax_spandsp app_voicemail app_dial res_ari res_http_websocket res_security_log pbx_config; do
+  # 状態の列は Running か Not Running
+  if ! echo "$modules" | grep -E "^$m\.so " | grep -v 'Not Running' | grep -q 'Running'; then
+    echo "読めていないモジュール: $m" >&2
+    echo "$modules" >&2
+    exit 1
+  fi
+done
+if echo "$modules" | grep -q '^chan_sip\.so'; then
+  echo "chan_sip が入っている" >&2
+  exit 1
+fi
+cli 'core show translation' | head -n 12
+echo "ok"
