@@ -120,12 +120,12 @@ internal sealed class FakeAri : IAsyncDisposable
         });
     }
 
-    public static async Task<FakeAri> StartAsync(CancellationToken ct)
+    public static Task<FakeAri> StartAsync(CancellationToken ct) => FakeIdp.OnFreePortAsync(async port =>
     {
-        var ari = new FakeAri(FakeIdp.FreePort());
-        await ari.app.StartAsync(ct);
+        var ari = new FakeAri(port);
+        await FakeIdp.StartOrDisposeAsync(ari.app, ct);
         return ari;
-    }
+    });
 
     public Task WaitConnectedAsync(CancellationToken ct) => connected.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 

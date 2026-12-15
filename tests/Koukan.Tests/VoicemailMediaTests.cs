@@ -2,7 +2,7 @@ using Koukan.Calls;
 
 namespace Koukan.Tests;
 
-/// <summary>段階 2 の留守電の音 (外部メディアの WebSocket) と μ-law</summary>
+/// <summary>留守電の音 (外部メディアの WebSocket) と μ-law</summary>
 [TestClass]
 public sealed class VoicemailMediaTests
 {
@@ -23,11 +23,11 @@ public sealed class VoicemailMediaTests
         Assert.HasCount(4000, Ulaw.Beep());
     }
 
-    async Task<(FakeAri Ari, VoicemailMedia Media, Temp Temp)> ConnectAsync(int maxSeconds, TimeSpan silence)
+    async Task<(FakeAri Ari, VoicemailMedia Media, Temp Temp)> ConnectAsync(int maxSeconds, TimeSpan silence, string wav = "v.wav")
     {
         var ari = await FakeAri.StartAsync(Ct);
         var temp = new Temp();
-        var media = await VoicemailMedia.ConnectAsync(new Uri(ari.Url.Replace("http", "ws", StringComparison.Ordinal) + "/media/conn1"), new byte[320], temp.Path("v.wav"), maxSeconds, silence, TimeSpan.FromSeconds(5), Ct);
+        var media = await VoicemailMedia.ConnectAsync(new Uri(ari.Url.Replace("http", "ws", StringComparison.Ordinal) + "/media/conn1"), new byte[320], temp.Path(wav), maxSeconds, silence, TimeSpan.FromSeconds(5), Ct);
         await ari.WaitMediaConnectedAsync(Ct);
         media.Start();
         await ari.SendMediaEventAsync("""{"event":"MEDIA_MARK_PROCESSED","correlation_id":"greeting"}""", Ct);
@@ -61,6 +61,22 @@ public sealed class VoicemailMediaTests
             await media.DisposeAsync();
             // 1 秒 (8000 標本) で切る
             Assert.AreEqual(44 + 8000 * 2, new FileInfo(temp.Path("v.wav")).Length);
+        }
+    }
+
+    [TestMethod]
+    public async Task WAVを書けなければ録り終えて例外を残す()
+    {
+        // 置き場のフォルダの名前がファイルなので、WAV を作れない
+        var (ari, media, temp) = await ConnectAsync(180, TimeSpan.FromSeconds(10), "file/v.wav");
+        await using (ari)
+        using (temp)
+        {
+            await File.WriteAllTextAsync(temp.Path("file"), "", Ct);
+            await ari.SendMediaAudioAsync(new byte[160], Ct);
+            await media.Ended.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            await media.DisposeAsync();
+            Assert.IsInstanceOfType<IOException>(media.Error);
         }
     }
 

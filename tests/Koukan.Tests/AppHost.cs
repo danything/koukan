@@ -20,24 +20,26 @@ internal sealed class AppHost : IAsyncDisposable
     {
         var idp = await FakeIdp.StartAsync(ct);
         var temp = new Temp();
-        var port = FakeIdp.FreePort();
-        var config = new Config
+        return await FakeIdp.OnFreePortAsync(async port =>
         {
-            Urls = $"http://127.0.0.1:{port}",
-            PublicUrl = new Uri($"http://127.0.0.1:{port}"),
-            DbPath = temp.Path("koukan.db"),
-            Oidc = new(idp.Issuer, idp.ClientId, "secret", "user"),
-            Calls = new(["PJSIP/201", "PJSIP/202"], TimeSpan.FromSeconds(30), temp.Path("spool"), "sound:vm-intro", 180, TimeSpan.FromMilliseconds(50)),
-        };
-        if (change is not null) config = change(config);
-        var app = Koukan.App.Build(config, b =>
-        {
-            b.Logging.ClearProviders();
-            configure?.Invoke(b);
+            var config = new Config
+            {
+                Urls = $"http://127.0.0.1:{port}",
+                PublicUrl = new Uri($"http://127.0.0.1:{port}"),
+                DbPath = temp.Path("koukan.db"),
+                Oidc = new(idp.Issuer, idp.ClientId, "secret", "user"),
+                Calls = new(["PJSIP/201", "PJSIP/202"], TimeSpan.FromSeconds(30), temp.Path("spool"), "sounds/vm-intro.ulaw", 180, TimeSpan.FromMilliseconds(50)),
+            };
+            if (change is not null) config = change(config);
+            var app = Koukan.App.Build(config, b =>
+            {
+                b.Logging.ClearProviders();
+                configure?.Invoke(b);
+            });
+            await FakeIdp.StartOrDisposeAsync(app, ct);
+            var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(config.Origin) };
+            return new AppHost { Temp = temp, Idp = idp, App = app, Config = config, Http = http };
         });
-        await app.StartAsync(ct);
-        var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(config.Origin) };
-        return new AppHost { Temp = temp, Idp = idp, App = app, Config = config, Http = http };
     }
 
     /// <summary>転送を追って、最後の応答を返す (偽の IdP も通る)</summary>

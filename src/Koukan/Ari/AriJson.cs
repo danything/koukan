@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Koukan.Ari;
 
-// ARI (Asterisk REST Interface) の JSON のうち、段階 1 で読むものだけ。名前は ARI の snake_case のまま読む
+// ARI (Asterisk REST Interface) の JSON のうち、koukan が読むものだけ。名前は ARI の snake_case のまま読む
 // (https://docs.asterisk.org/Latest_API/API_Documentation/Asterisk_REST_Interface/)
 
 public sealed record CallerId(string Name = "", string Number = "");
@@ -16,17 +16,14 @@ public sealed record Channel(string Id, string Name = "", string State = "", Cal
 
 public sealed record Bridge(string Id);
 
-public sealed record Recording(string Name, string State = "", [property: JsonPropertyName("target_uri")] string TargetUri = "");
-
 /// <summary>
-/// WebSocket で届くイベント。type で中身が変わるので、段階 1 で使う項目を 1 つの型にまとめて読む (使わない項目は null)。
-/// StasisStart・StasisEnd・ChannelDestroyed・ChannelVarset (FAX を送る)・RecordingFinished・RecordingFailed を使う
+/// WebSocket で届くイベント。type で中身が変わるので、使う項目を 1 つの型にまとめて読む (使わない項目は null)。
+/// StasisStart・StasisEnd・ChannelDestroyed・ChannelVarset (FAX を送る) を使う
 /// </summary>
 public sealed record AriEvent(
     string Type,
     Channel? Channel = null,
     IReadOnlyList<string>? Args = null,
-    Recording? Recording = null,
     string? Variable = null,
     string? Value = null,
     int? Cause = null,

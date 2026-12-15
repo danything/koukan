@@ -36,7 +36,7 @@ RUN case "$TARGETARCH" in \
  && cp /tmp/pdfium/lib/libpdfium.so /out/app/ \
  && cp -r /tmp/pdfium/LICENSE /tmp/pdfium/licenses/. /out/licenses/pdfium/
 
-# 段階 2 の留守電の案内 (GREETING_FILE の既定)。Asterisk のイメージ (asterisk/Dockerfile) と同じ版と sha1 の core-sounds-ja (CC BY-SA 3.0)
+# 留守電の案内 (GREETING の既定)。Asterisk のイメージ (asterisk/Dockerfile) と同じ版と sha1 の core-sounds-ja (CC BY-SA 3.0)
 ARG SOUNDS_VERSION=1.6.1
 ARG SOUNDS_SHA1=ce00afea0e7e7310a7bc5096f23162efcd437a48
 RUN curl -fsSL -o /tmp/sounds.tgz "https://downloads.asterisk.org/pub/telephony/sounds/releases/asterisk-core-sounds-ja-ulaw-${SOUNDS_VERSION}.tar.gz" \

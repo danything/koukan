@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Koukan.Calls;
 
 /// <summary>
-/// 段階 2 の留守電の音 (docs/architecture.md の「着信の流れ (段階 2)」)。Asterisk の外部メディア (chan_websocket) の WebSocket で、
+/// 留守電の音 (docs/architecture.md の「留守電」)。Asterisk の外部メディア (chan_websocket) の WebSocket で、
 /// 案内と「ピー」を送り、流し終えてから届く音を WAV に録る。録り終えたら (時間・無音・#・<see cref="End"/>) <see cref="Ended"/> が終わる。
 /// 音の間合い (20 ms ごと) は Asterisk が持つので、ここは送って受けるだけ
 /// </summary>
@@ -50,7 +50,10 @@ public sealed class VoicemailMedia : IAsyncDisposable
         return tcs;
     }
 
-    /// <summary>録り終えた (時間・無音・<see cref="End"/>・WebSocket が閉じた)</summary>
+    /// <summary>WAV を書けなかったとき、その例外 (書けたところまでは残す)</summary>
+    public Exception? Error { get; private set; }
+
+    /// <summary>録り終えた (時間・無音・#・<see cref="End"/>・WebSocket が閉じた・WAV を書けない)</summary>
     public Task Ended => ended.Task;
 
     /// <summary>
@@ -138,6 +141,10 @@ public sealed class VoicemailMedia : IAsyncDisposable
         catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
         {
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Error = ex;
+        }
         finally
         {
             recording = false;
@@ -172,7 +179,7 @@ public sealed class VoicemailMedia : IAsyncDisposable
             case "MEDIA_MARK_PROCESSED":
                 recording = true;
                 break;
-            // # で録り終える (段階 1 は Asterisk の record の terminateOn)
+            // # で録り終える
             case "DTMF_END" when digit == "#" && recording:
                 End();
                 break;
@@ -229,8 +236,15 @@ public sealed class VoicemailMedia : IAsyncDisposable
         await reading;
         if (wav is not null)
         {
-            wav.Position = 0;
-            await wav.WriteAsync(Ulaw.WavHeader(written * 2));
+            try
+            {
+                wav.Position = 0;
+                await wav.WriteAsync(Ulaw.WavHeader(written * 2));
+            }
+            catch (IOException ex)
+            {
+                Error ??= ex;
+            }
             await wav.DisposeAsync();
         }
         ws.Dispose();

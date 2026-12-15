@@ -57,11 +57,39 @@ internal sealed class FakeIdp : IAsyncDisposable
         app.MapPost("/token", () => Results.Json(new { access_token = "a", token_type = "Bearer", expires_in = 300, id_token = IdToken() }));
     }
 
-    public static async Task<FakeIdp> StartAsync(CancellationToken ct)
+    public static Task<FakeIdp> StartAsync(CancellationToken ct) => OnFreePortAsync(async port =>
     {
-        var idp = new FakeIdp(FreePort());
-        await idp.app.StartAsync(ct);
+        var idp = new FakeIdp(port);
+        await StartOrDisposeAsync(idp.app, ct);
         return idp;
+    });
+
+    /// <summary>空いたポートで立てる。調べてから立てるまでに、並べて動くほかのテストに取られたら選び直す</summary>
+    public static async Task<T> OnFreePortAsync<T>(Func<int, Task<T>> start)
+    {
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                return await start(FreePort());
+            }
+            catch (IOException ex) when (i < 4 && ex.InnerException is Microsoft.AspNetCore.Connections.AddressInUseException)
+            {
+            }
+        }
+    }
+
+    public static async Task StartOrDisposeAsync(WebApplication app, CancellationToken ct)
+    {
+        try
+        {
+            await app.StartAsync(ct);
+        }
+        catch
+        {
+            await app.DisposeAsync();
+            throw;
+        }
     }
 
     static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');

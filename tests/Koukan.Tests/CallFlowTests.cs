@@ -28,10 +28,10 @@ public sealed class CallFlowTests
         }
     }
 
-    /// <summary>段階 2 の案内 (μ-law で 0.3 秒)</summary>
+    /// <summary>留守電の案内 (μ-law で 0.3 秒)</summary>
     const int GreetingBytes = 2400;
 
-    async Task<Rig> StartAsync(TimeSpan? ring = null, bool koukanAudio = false)
+    async Task<Rig> StartAsync(TimeSpan? ring = null)
     {
         var ari = await FakeAri.StartAsync(Ct);
         var host = await AppHost.StartAsync(Ct, c => c with
@@ -40,12 +40,11 @@ public sealed class CallFlowTests
             Calls = c.Calls with
             {
                 RingTimeout = ring ?? TimeSpan.FromSeconds(30),
-                KoukanAudio = koukanAudio,
-                GreetingFile = Path.Combine(c.Calls.SpoolDir, "greeting.ulaw"),
+                Greeting = Path.Combine(c.Calls.SpoolDir, "greeting.ulaw"),
             },
         });
         Directory.CreateDirectory(host.Config.Calls.SpoolDir);
-        await File.WriteAllBytesAsync(host.Config.Calls.GreetingFile, Enumerable.Repeat((byte)0x10, GreetingBytes).ToArray(), Ct);
+        await File.WriteAllBytesAsync(host.Config.Calls.Greeting, Enumerable.Repeat((byte)0x10, GreetingBytes).ToArray(), Ct);
         var rig = new Rig { Ari = ari, Host = host };
         host.App.Services.GetRequiredService<CallFlow>().Completed += call =>
         {
@@ -128,31 +127,9 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
-    public async Task 誰も出なければ留守電を録る()
+    public async Task 誰も出なければ案内を流してから録る()
     {
-        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(200));
-        await rig.Ari.SendAsync(Incoming(), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/record?name=voicemail%2Fin1&format=wav", Ct);
-        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
-        Assert.Contains("POST /channels/in1/answer", rig.Ari.Requests);
-        Assert.Contains("POST /channels/in1/play?media=sound%3Avm-intro", rig.Ari.Requests);
-
-        // Asterisk が録り終えたら切る。channel が無くなったら WAV を見て留守電にする
-        Directory.CreateDirectory(Path.Combine(rig.Spool, "voicemail"));
-        await File.WriteAllBytesAsync(Path.Combine(rig.Spool, "voicemail", "in1.wav"), new byte[20_000], Ct);
-        await rig.Ari.SendAsync("""{"type":"RecordingFinished","recording":{"name":"voicemail/in1","state":"done","target_uri":"channel:in1"}}""", Ct);
-        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
-        rig.Ari.Gone["in1"] = true;
-        await rig.Ari.SendAsync(Event("StasisEnd", "in1"), Ct);
-        var call = await WaitOutcomeAsync(rig, Outcomes.Voicemail, Ct);
-        Assert.AreEqual("voicemail/in1.wav", call.File);
-        await WaitCompletedAsync(rig);
-    }
-
-    [TestMethod]
-    public async Task 段階2は案内を流してからkoukanが録る()
-    {
-        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100), koukanAudio: true);
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
         await rig.Ari.SendAsync(Incoming(), Ct);
         await rig.Ari.WaitForAsync("POST /channels/externalMedia?app=koukan&data=media%2Cin1&external_host=INCOMING&transport=websocket&encapsulation=none&connection_type=server&format=ulaw&transport_data=f%28json%29", Ct);
         await rig.Ari.WaitMediaConnectedAsync(Ct);
@@ -187,19 +164,37 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
-    public async Task 段階2で外部メディアが作れなければAsteriskで録る()
+    public async Task 外部メディアが作れなければ切って不在にする()
     {
-        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100), koukanAudio: true);
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
         rig.Ari.Failing["POST /channels/externalMedia"] = true;
         await rig.Ari.SendAsync(Incoming(), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/record?name=voicemail%2Fin1", Ct);
-        Assert.Contains("POST /channels/in1/play?media=sound%3Avm-intro", rig.Ari.Requests);
+        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
+        rig.Ari.Gone["in1"] = true;
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
     }
 
     [TestMethod]
-    public async Task 段階2で案内の間に切れたら不在着信()
+    public async Task 外部メディアをbridgeに入れられなければ切って不在にする()
     {
-        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100), koukanAudio: true);
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
+        rig.Ari.Failing["POST /bridges"] = true;
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitMediaConnectedAsync(Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["media","in1"],"channel":{"id":"media-1","state":"Up"}}""", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/media-1", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
+        rig.Ari.Gone["in1"] = true;
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+        Assert.AreEqual(0, rig.Ari.MediaAudioLength);
+    }
+
+    [TestMethod]
+    public async Task 案内の間に切れたら不在着信()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
         await rig.Ari.SendAsync(Incoming(), Ct);
         await rig.Ari.WaitMediaConnectedAsync(Ct);
         await rig.Ari.SendAsync("""{"type":"StasisStart","args":["media","in1"],"channel":{"id":"media-1","state":"Up"}}""", Ct);
@@ -223,23 +218,11 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
-    public async Task 案内の間に切れたら不在着信()
-    {
-        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
-        await rig.Ari.SendAsync(Incoming(), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
-        rig.Ari.Gone["in1"] = true;
-        await rig.Ari.SendAsync(Event("StasisEnd", "in1"), Ct);
-        var call = await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
-        Assert.IsNull(call.File);
-    }
-
-    [TestMethod]
     public async Task FAXはdialplanで受け終わるのを待つ()
     {
         await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
         await rig.Ari.SendAsync(Incoming(), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+        await rig.Ari.WaitForAsync("POST /channels/externalMedia", Ct);
         // Asterisk が FAX の音を聞き分け、dialplan の fax へ移した
         await rig.Ari.SendAsync(Event("StasisEnd", "in1", exten: "fax"), Ct);
         await WaitOutcomeAsync(rig, Outcomes.FaxReceiving, Ct);
@@ -262,7 +245,7 @@ public sealed class CallFlowTests
         await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
         // 202 は呼べたが断った (話し中・登録なし)
         await rig.Ari.SendAsync(Event("ChannelDestroyed", "leg-202"), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+        await rig.Ari.WaitForAsync("POST /channels/externalMedia", Ct);
     }
 
     [TestMethod]
@@ -288,7 +271,7 @@ public sealed class CallFlowTests
     {
         await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
         await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=0"]""", StringComparison.Ordinal), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+        await rig.Ari.WaitForAsync("POST /channels/externalMedia", Ct);
     }
 
     async Task WaitRequestCountAsync(Rig rig, string request, int count)
