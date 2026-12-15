@@ -171,6 +171,19 @@ public sealed class FaxSendTests
     }
 
     [TestMethod]
+    public async Task 発信が失敗しても回線を返して次を送る()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Unreachable["Local/0312345678@from-ext"] = true;
+        using (var res = await SendAsync(rig, "0312345678", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+        var id = rig.Log.ListFax().Single().Id;
+        Assert.AreEqual("発信できませんでした", (await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct)).Error);
+
+        using (var res = await SendAsync(rig, "0451234567", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0451234567", Ct);
+    }
+
+    [TestMethod]
     public async Task 送れないファイルと番号はその場で断る()
     {
         await using var rig = await StartAsync("""echo "ページが多すぎます (51 ページ。50 ページまで)" >&2; exit 2""");

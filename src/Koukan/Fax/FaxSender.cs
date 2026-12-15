@@ -93,7 +93,8 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
             await ari.OriginateFaxAsync($"Local/{number}@from-ext", id, variables, RingSeconds, ct);
             s.Originated = true;
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        // どんな失敗でも回線を返す (返さないと次の FAX が送れない)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             log.LogWarning("FAX {Id} を発信できませんでした: {Message}", id, ex.Message);
             Finish(id, Outcomes.FaxSendFailed, null, "発信できませんでした");
