@@ -82,12 +82,29 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 ## .NET の決まり
 
-- aizuchi と同じ形: `Directory.Build.props`、Native AOT、distroless (chiseled)、テストは TUnit
-- 画面は noren と同じ Blazor の静的 SSR。ログインは Microsoft の OpenIdConnect で Entra ID
-- 画面は PWA にし、通知は Web Push (VAPID) で自前で送る。メールは使わない
-- ARI のクライアントは自前で書く (`HttpClient` と `ClientWebSocket`)。既存の .NET の ARI クライアント (AsterNET.ARI) は 2020 年から更新が無い
-- SIP と RTP のライブラリは段階 3 で決める。SIPSorcery は追加の利用制限があり AGPL と両立しないので使わない
-- 依存を足すときは、候補を 4〜5 個比べてから
+- aizuchi・noren と同じ形: `Directory.Build.props`、Native AOT (警告 0)、distroless (chiseled)、テストは TUnit
+- 画面は noren と同じく RazorSlices と最小 API (Blazor は Native AOT に対応しない)。PWA にする
+- ログインは Microsoft の OpenIdConnect で Entra ID
+
+## 依存
+
+標準のライブラリと短い自前のコードで足りるものは、ライブラリを入れない。入れるときは、自前で書く場合と、同じ種類のライブラリ 4〜5 個を比べる。
+
+| 用途 | 決めたもの | 比べたもの |
+|---|---|---|
+| ARI (Asterisk の REST と WebSocket) | 自前 (`HttpClient`・`ClientWebSocket`・System.Text.Json のソース生成) | AsterNET.ARI (MIT、NuGet の最後は 2018 年、Native AOT に対応しない)・AsterNET (MIT、AMI だけ、2023 年から止まっている)・Sufficit.Asterisk (使う人が少ない)。使う API は 10 個ほど |
+| Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。どちらも中身は 200 行ほどで、自前と変わらない |
+| FAX の PDF | 自前 (TIFF の G3/G4 の圧縮をそのまま PDF の CCITTFaxDecode に入れる。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp (MIT、大きい)・QuestPDF (商用は有料)・ImageSharp (Six Labors の独自ライセンス) |
+| 画面のテンプレート | RazorSlices | noren で比べた (5ym/noren#199) |
+| ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
+| 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
+| テスト | TUnit | 配るイメージには入らない |
+
+段階 3〜4 で決めるもの (そのときに比べる):
+
+- SIP と RTP: 自前・pjsua2 (pjproject、GPL と商用の二重ライセンス、C)・SIPSorcery (BSD-3 に追加の利用制限があり AGPL と両立しないので候補から外す)
+- Opus: Concentus (C# だけで書いた移植、BSD-3)・libopus を P/Invoke (DRED はこちらだけ)
+- FAX の信号処理: spandsp を P/Invoke (LGPL-2.1)・自前 (T.30 と V.17 などのモデムで重い)
 
 ## 使わないもの
 
