@@ -30,7 +30,7 @@ public static class Format
         Outcomes.Voicemail => "留守電",
         Outcomes.FaxReceiving => "FAX を受信中",
         Outcomes.Fax => "FAX",
-        Outcomes.FaxFailed => "FAX (受けられず)",
+        Outcomes.FaxFailed => "FAX 受けられず",
         Outcomes.FaxSending or Outcomes.FaxSent or Outcomes.FaxBusy or Outcomes.FaxSendFailed => $"FAX {Sent(c)}",
         var o => o,
     };
@@ -51,12 +51,11 @@ public static class Format
     public static string? FaxReason(string? error) => error?.ToLowerInvariant() switch
     {
         null => null,
-        var e when e.Contains("busy", StringComparison.Ordinal) => "話し中",
         var e when e.Contains("相手が出ません", StringComparison.Ordinal) => "相手が出ない",
         var e when e.Contains("断られ", StringComparison.Ordinal) => "断られた",
         // T0・T1 の時間切れ: 相手が FAX の信号を返さない (人や留守電が出た)
         var e when e.Contains("waiting for initial communication", StringComparison.Ordinal) || e.Contains("waiting for the first message", StringComparison.Ordinal) => "相手が FAX でない",
-        var e when e.Contains("hungup", StringComparison.Ordinal) || e.Contains("hang up", StringComparison.Ordinal) || e.Contains("dropped", StringComparison.Ordinal) || e.Contains("途中で", StringComparison.Ordinal) => "途中で切れた",
+        var e when e.Contains("hungup", StringComparison.Ordinal) || e.Contains("dropped", StringComparison.Ordinal) || e.Contains("途中で", StringComparison.Ordinal) => "途中で切れた",
         _ => null,
     };
 }

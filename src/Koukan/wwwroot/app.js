@@ -23,7 +23,7 @@ async function show(reg) {
 
 async function start() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-    if (state) state.textContent = "このブラウザは通知を受けられません (iPhone はホーム画面に追加してから開きます)。";
+    if (state) state.textContent = "このブラウザは通知を受けられません (iPhone はホーム画面に追加すると使えます)。";
     return;
   }
   const reg = await navigator.serviceWorker.register("/sw.js");
@@ -104,7 +104,9 @@ faxForm?.addEventListener("submit", async (event) => {
     const res = await fetch(faxForm.action, { method: "POST", body: data });
     if (!res.ok) {
       const text = await res.text();
-      throw text ? new Shown(text) : new Error(`${res.status}`);
+      // 本文を出すのは koukan が返す 400 だけ (前に置いたプロキシの英語や HTML を出さない)
+      if (res.status === 413) throw new Shown("ファイルが大きすぎます (20 MB まで)");
+      throw res.status === 400 && text ? new Shown(text) : new Error(`${res.status}`);
     }
     location.href = "/fax";
   } catch (e) {

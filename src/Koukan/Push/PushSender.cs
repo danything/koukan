@@ -27,15 +27,13 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
     /// <summary>着信の結果が決まったとき。留守電と FAX (受けた・送った) だけ知らせる</summary>
     public Task NotifyAsync(Call call, CancellationToken ct)
     {
-        var who = call.Name == "" ? call.Number : $"{call.Name} ({call.Number})";
-        if (who == "") who = "番号非通知";
+        var who = Slices.Format.Who(call);
         return call.Outcome switch
         {
             Outcomes.Voicemail => SendAsync(new PushMessage("留守電", who, "/voicemail"), ct),
             Outcomes.Fax => SendAsync(new PushMessage("FAX", who, "/fax"), ct),
             Outcomes.FaxSent => SendAsync(new PushMessage("FAX を送りました", $"{call.Number} へ {call.Pages} 枚", "/fax"), ct),
-            Outcomes.FaxBusy => SendAsync(new PushMessage("FAX を送れませんでした", $"{call.Number} は話し中でした", "/fax"), ct),
-            Outcomes.FaxSendFailed => SendAsync(new PushMessage("FAX を送れませんでした", Slices.Format.FaxReason(call.Error) is { } why ? $"{call.Number}: {why}" : call.Number, "/fax"), ct),
+            Outcomes.FaxBusy or Outcomes.FaxSendFailed => SendAsync(new PushMessage("FAX を送れませんでした", $"{call.Number} へ {Slices.Format.Sent(call)}", "/fax"), ct),
             _ => Task.CompletedTask,
         };
     }
