@@ -26,7 +26,7 @@
 どちらも `/var/spool/asterisk` (koukan と共有するボリューム) に置く。メールは送らない。
 
 - 留守電: `voicemail/koukan/200/INBOX/msgNNNN.wav` と `msgNNNN.txt` (相手の番号と時刻)。家で 1 つの箱 (200)。段階 1 からは koukan が `recording/voicemail/` に録る
-- FAX: `recording/fax/<channel の id>.tif` (段階 1 の koukan と同じ名前)。受け終わると `FAX <状態> <枚数>` をログに出す
+- FAX: `recording/fax/<channel の id>.tif` (段階 1 の koukan と同じ名前)。受け終わると `FAX <状態> <枚数>` をログに出す。送るものは koukan が `recording/fax/out/` に置く
 - `recording/fax/` が無いと FAX を受けられない。イメージには作ってあるが、空の PVC を重ねるときは先に作る
 
 ## 着信の流れ (段階 0)
@@ -39,6 +39,8 @@
 
 - `extensions.conf` の `KOUKAN_STASIS` を 1 にすると、HGW からの着信は `Stasis(koukan,incoming)` に入る。FAX を聞き分けると、Stasis の中でも `fax` へ移って同じ名前で受ける
 - koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じボリューム)。`ARI_URL` は `http://127.0.0.1:8088`、`ARI_USER` は `koukan`、`ARI_PASSWORD` は秘密の `ari.conf` と同じ値 (Asterisk の設定は環境変数を読めないので、同じ Secret からファイルと環境変数の両方に出す)
+- FAX を送るとき (段階 1)、koukan は ARI で `Local/<番号>@from-ext` を `app=koukan` で呼ぶ。channel の変数 `KOUKAN_OUTBOUND=yes` は Local の両側に写るので、`from-ext` を通る `;2` の側も内線と同じ決まり (010・0570・0990 は 184・186 付きも断る) で外へ出る。相手が出て Stasis に入った `;1` の側を koukan が `sendfax` へ continue し、`SendFAX` が `recording/fax/out/<KOUKAN_FAX>.tif` を送る
+- 送った結果は、res_fax が `;1` の channel の変数 (`FAXSTATUS`・`FAXPAGES`・`FAXERROR`) に書く。originate した app は Stasis を出た後もその channel のイベントを受けるので、koukan は ChannelVarset で最後の値を覚え、ChannelDestroyed で決める。相手が出なかったときは ChannelDestroyed の cause (17 は話し中、21 は断られた) で分かる。`FAXERROR` は送れたときも `HANGUP` になることがあるので、送れたかは `FAXSTATUS` (`SUCCESS`) で見る
 - 留守電の案内 (koukan の `GREETING`、既定 `sound:vm-intro`) は、イメージに入れた日本語の案内 (Asterisk の core-sounds-ja、CC BY-SA 3.0) から鳴る。HGW の endpoint の言葉が `ja` なので、`vm-intro` は日本語になる
 
 ## 手元で動かす (wslc)
@@ -83,6 +85,7 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 - [ ] 内線から 0 で始まる番号と 1 で始まる番号 (117 など) にかけられる。相手に家の番号が出る
 - [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
 - [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `recording/fax/` に tif が残り、枚数が合う。spandsp の TIFF は白が 0 (PhotometricInterpretation = WhiteIsZero) なので、koukan の PDF で白黒が逆になっていないかを目で見る
+- [ ] koukan の画面から FAX を送れる。相手の FAX 機に全部のページが届き、履歴が「送った」と枚数になる。話し中の番号へは「話し中」になる (手元では偽の HGW (ReceiveFAX をする 2 台目の Asterisk) へ送れることまで確かめた)
 - [ ] 外 (携帯の網) の Groundwire から SIPIS 経由で登録でき、着信のプッシュが届く。音が両方向に出る
 - [ ] SRTP の無い呼び (Groundwire の設定で SRTP を切る) は断られる
 - [ ] 間違ったパスワードの登録が `/var/log/asterisk/security` に残る

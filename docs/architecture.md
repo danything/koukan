@@ -54,7 +54,7 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 1. 画面で PDF か画像を選び (1 ファイル 20 MB・50 ページまで)、宛先の番号を入れる。画像はブラウザの canvas で JPEG にして送る (サーバーは画像を読まない)
 2. koukan は JPEG を 1 枚の PDF に包み (DCTDecode。描き直さない)、PDF を PDFium で 1 ページずつ絵にする (204×196 dpi、幅 1728 点、灰色)。イメージにフォントは入れないので、フォントを埋め込んでいない PDF は字が出ない。PDFium は koukan 自身を別のプロセスとして起こして動かし、壊れた PDF で落ちても、時間 (1 ページ 10 秒) を超えても、koukan は落ちない
 3. しきい値で白黒にし (文字がにじまない)、圧縮しない TIFF を書く (幅 1728、XResolution 204、YResolution 196、ResolutionUnit inch)。符号は spandsp が相手と決めた方式で付け直す
-4. ARI で `Local/<番号>@from-ext` へ発信し (channel に `KOUKAN_OUTBOUND=yes` を付ける)、内線と同じ決まり (010 などを断る) を通して、つながったら `sendfax` で `SendFAX` する。結果 (送れた・話し中・失敗、ページ数) を履歴に残し、Web Push で知らせる
+4. ARI で `Local/<番号>@from-ext` へ発信し (channel に `KOUKAN_OUTBOUND=yes` を付ける)、内線と同じ決まり (010 などを断る) を通して、つながったら `sendfax` で `SendFAX` する。結果 (送れた・話し中・失敗、ページ数) は channel の変数と切れた理由を ARI のイベントで受け ([asterisk.md](asterisk.md))、履歴に残し、Web Push で知らせる
 5. 宛先は 0 で始まる番号だけ受け付ける (緊急通報・内線・700 には送らない)
 
 ## 外からの接続
