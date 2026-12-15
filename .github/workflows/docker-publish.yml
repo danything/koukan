@@ -9,6 +9,8 @@ on:
     paths-ignore:
       - "docs/**"
       - "tests/**"
+      # Asterisk のイメージは asterisk.yml が組む
+      - "asterisk/**"
       - "*.md"
       - "LICENSE"
       - ".github/**"
