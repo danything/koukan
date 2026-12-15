@@ -19,7 +19,7 @@
 - FAX も G.711 のまま音声として届く前提にする (HGW の LAN 側の T.38 は当てにしない)
 - HGW 側の内線番号とパスワードは HGW の画面で作り、Git には暗号化して置く (sops)
 
-## 構成 (段階 1〜2)
+## 構成 (段階 2)
 
 ```
 HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
@@ -27,7 +27,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
                      ARI  │  │
                           ▼  │
                     koukan (.NET)
-                     ├ 着信の流れを決める
+                     ├ 着信の流れを決める。留守電の案内と録音 (外部メディアの WebSocket)
                      ├ 留守電・FAX を受けて PWA に通知 (Web Push)
                      └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
 ```
@@ -35,33 +35,30 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 - Asterisk と koukan は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
 - 録音と FAX のファイルは同じ PVC に置く
 
-### 着信の流れ (段階 1)
+### 着信の流れ
 
-音は全部 Asterisk が扱い、koukan は ARI で指図するだけ。
+SIP・RTP・FAX は Asterisk が扱い、koukan は ARI で指図する。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
 
 1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (originate。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
-3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
-4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
+3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て留守電にする ([下](#留守電))
+4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`。留守電の bridge の中でも効く)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
 5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする)
 
 Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
 
-`fax/`・`fax/out/`・`voicemail/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。`fax/` と `voicemail/` には Asterisk (別の uid) が書くので、作るときにグループも書けるようにする (2775。Pod の fsGroup をそろえる)。段階 1 に切り替えるのは、`extensions.conf` の `KOUKAN_STASIS` を 1 にする Git のコミット。鳴らす秒数は段階 0 と同じ 20 秒 (FAX の送り手が諦める前に留守電に出る)。
+`fax/`・`fax/out/`・`voicemail/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。`fax/` には Asterisk (別の uid) が書くので、作るときにグループも書けるようにする (2775。Pod の fsGroup をそろえる)。鳴らす秒数は 20 秒 (FAX の送り手が諦める前に留守電に出る)。
 
-### 着信の流れ (段階 2)
+### 留守電
 
-留守電の音 (案内と録音) を koukan が持つ。内線を呼ぶ・つなぐ・FAX は段階 1 のまま Asterisk。設定 `AUDIO=koukan` で切り替え、既定の `asterisk` は段階 1 と同じ動き。
+1. 着信に出て、ARI の外部メディア (`POST /channels/externalMedia`) で WebSocket の channel を作る (`transport=websocket`・`encapsulation=none`・`connection_type=server`・`format=ulaw`・`transport_data=f(json)`、`data=media,<着信の id>` が Stasis の引数になる)。koukan は返事の `MEDIA_WEBSOCKET_CONNECTION_ID` で Asterisk の `/media/<id>` (ARI と同じ HTTP の口) につなぐ。その channel が Stasis に入ったら、着信と同じ bridge に入れる
+2. bridge に入れ終えたら (その前に送った音は流れない)、案内 (`GREETING`) と「ピー」(1 kHz・0.5 秒。コードで作る) を送り、`{"command":"MARK_MEDIA"}` を送る。`MEDIA_MARK_PROCESSED` (流し終えた) から届く音を録る。μ-law を 16 bit の PCM に直し、`voicemail/<id>.wav` (8 kHz・mono) に書く
+3. 録り終えるのは、`VOICEMAIL_MAX_SECONDS`・無音 10 秒 (μ-law を直した値の平均の大きさが 256 未満)・`#` (WebSocket の `DTMF_END`)。終えたら着信を切る。着信が Stasis を出たら (相手が切った・FAX) WebSocket の channel を切る。着信の channel が無くなったら、WAV を閉じ終える (書くのを止めて頭に大きさを書く) のを待ってから、ファイルで結果を決める
+4. 外部メディアが作れない・つながらない (5 秒)・bridge に入れられないときは、両方を切る (不在)
 
-1. 留守電に回すとき、着信に出て、ARI の外部メディア (`POST /channels/externalMedia`) で WebSocket の channel を作る (`transport=websocket`・`encapsulation=none`・`connection_type=server`・`format=ulaw`・`transport_data=f(json)`、`data=media,<着信の id>` が Stasis の引数になる)。koukan は返事の `MEDIA_WEBSOCKET_CONNECTION_ID` で Asterisk の `/media/<id>` (ARI と同じ HTTP の口) につなぐ。その channel が Stasis に入ったら、着信と同じ mixing の bridge に入れる
-2. bridge に入れ終えたら (その前に送った音は流れない)、案内 (`GREETING_FILE`) と「ピー」(1 kHz・0.5 秒。コードで作る) を送り、`{"command":"MARK_MEDIA"}` を送る。`MEDIA_MARK_PROCESSED` (流し終えた) から届く音を録る。μ-law を 16 bit の PCM に直し、`voicemail/<id>.wav` (8 kHz・mono。段階 1 と同じ形) に書く
-3. 録り終えるのは、`VOICEMAIL_MAX_SECONDS`・無音 10 秒 (μ-law を直した値の平均の大きさが 256 未満)・`#` (WebSocket の `DTMF_END`)。終えたら着信を切る。着信が Stasis を出たら (相手が切った・FAX) WebSocket の channel を切る。着信の channel が無くなったら、WAV を閉じ終える (書くのを止めて頭に大きさを書く) のを待ってから、段階 1 と同じくファイルで結果を決める
-4. FAX は段階 1 と同じく Asterisk が着信の channel の `faxdetect` で聞き分ける
-5. 外部メディアが作れない・つながらない (5 秒) ときは、作りかけの channel を切り、段階 1 の流し方 (ARI の play と record) に落とす
+`GREETING` は 8 kHz の μ-law の生のファイル (Asterisk の `.ulaw`)。既定はイメージに入れた `vm-intro.ulaw` (core-sounds-ja。CC BY-SA 3.0 の表示もイメージに入れる)。
 
-`GREETING_FILE` は 8 kHz の μ-law の生のファイル (Asterisk の `.ulaw`)。既定はイメージに入れた `vm-intro.ulaw` (core-sounds-ja。Asterisk のイメージと同じ版と sha1。CC BY-SA 3.0 の表示もイメージに入れる)。
-
-Asterisk は `chan_websocket` (と、それが要る `res_websocket_client`) を足す。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。
+Asterisk の `chan_websocket` (と、それが要る `res_websocket_client`) を使う。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。着信と WebSocket の 2 つだけの bridge は相手の音をそのまま渡すので、相手の RTP が止まっている間は何も届かない (無音の 10 秒は数えない。上限か相手が切れば終わる)。
 
 RTP と音の扱い:
 
@@ -105,7 +102,7 @@ RTP と音の扱い:
 
 留守電の箱は家で 1 つ (200。かける番号ではない)。700 は暗証番号を聞かない (内線は登録で認証済み)。
 
-緊急通報 (110・118・119。184・186 付きも) は必ず外へ通し、自動で掛け直す動きは入れない (端末設備等規則。[法律と認証](legal.md))。かけた後 30 分 (切れたときから数える) は、緊急機関からの呼び返しに出るため、着信を留守電に回さず、相手が切るまで内線を鳴らし続ける。時刻は dialplan が AstDB の `koukan/emergency` に残し、段階 1 では `Stasis(koukan,incoming,emergency=1)` で koukan に伝える (Asterisk を起動し直すと消える)。
+緊急通報 (110・118・119。184・186 付きも) は必ず外へ通し、自動で掛け直す動きは入れない (端末設備等規則。[法律と認証](legal.md))。かけた後 30 分 (切れたときから数える) は、緊急機関からの呼び返しに出るため、着信を留守電に回さず、相手が切るまで内線を鳴らし続ける。時刻は dialplan が AstDB の `koukan/emergency` に残し、`Stasis(koukan,incoming,emergency=1)` で koukan に伝える (Asterisk を起動し直すと消える)。
 
 ## 音声のコーデック
 
@@ -128,12 +125,12 @@ RTP と音の扱い:
 |---|---|---|
 | 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
 | 1 | SIP・RTP・FAX | ARI で着信の流れを決める。画面、OIDC、Web Push |
-| 2 | SIP・RTP・FAX | 留守電の音 (ARI の外部メディアの WebSocket で受けて送る)。案内、録音 ([上](#着信の流れ-段階-2)) |
+| 2 | SIP・RTP・FAX | 留守電の音 (ARI の外部メディアの WebSocket で受けて送る)。案内、録音 ([上](#留守電)) |
 | 3 | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
 | 4 | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
 | 5 | なし | HGW を通さず、ひかり電話に直接つなぐ (ONU の先で NTT の技術的条件に合わせる)。NTT の適合検査を受ける ([下](#段階-5-ひかり電話に直接つなぐ)) |
 
-各段階は、前の段階で毎日使えてから始める。戻せるように、段階ごとに Asterisk の設定を残す。
+段階は順に進め、それぞれ手元で通して確かめてから出す。前の段階のための設定やコードは残さない (戻すときは git revert)。
 
 ### 段階 5: ひかり電話に直接つなぐ
 
@@ -159,7 +156,7 @@ RTP と音の扱い:
 
 進め方:
 
-1. 段階 3・4 を HGW の内線のまま毎日使う
+1. 段階 3・4 を HGW の内線のまま動かす
 2. NTT に事前相談し、適合検査を申し込む ([法律と認証](legal.md#ひかり電話に直接つなぐとき))。合格してから HGW を外す。インターネットの側も、HGW の代わりのルーターが要る
 3. 回線でしか確かめられないこと: HGW 以外の機械にも DHCP が番号を返すか、REGISTER と INVITE の実物、ふくそうの信号 (記入要領の例では Warning 399) と緊急の呼び返しの見分け方
 
@@ -196,7 +193,7 @@ RTP と音の扱い:
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
 | ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
-| 留守電の音 (段階 2) | 自前 (外部メディアの WebSocket、μ-law と WAV) | 外部メディアの RTP・AudioSocket・SIPSorcery・NAudio・GroovyG711。比べた表は[段階 2](#着信の流れ-段階-2) |
+| 留守電の音 | 自前 (外部メディアの WebSocket、μ-law と WAV) | 外部メディアの RTP・AudioSocket・SIPSorcery・NAudio・GroovyG711。比べた表は[留守電](#留守電) |
 | テスト | MSTest (MSTest.Sdk) | TUnit。Microsoft が保守し、4.4 から Native AOT に対応し、同じ Microsoft.Testing.Platform で動く。配るイメージには入らない |
 
 段階 3〜4 で決めるもの (そのときに比べる):
@@ -216,4 +213,3 @@ RTP と音の扱い:
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
 - koukan と Asterisk の Pod は `fsGroup` を同じにする (`fax/` を両方が書く)。koukan は 2 つ同時に動かさない (`Recreate`。新しいほうが起動のときに、古いほうが送っている途中の FAX を失敗にしてしまう。ARI のアプリと回線も 1 つ)
 - PDFium の版 (Dockerfile の `PDFIUM_RELEASE` と 2 つの sha256) は Renovate が上げないので、手で上げる
-- `AUDIO=koukan` にする前に、PVC の `voicemail/` が 2775 か確かめる (koukan より先に Asterisk の record が作っていると、koukan が書けない)

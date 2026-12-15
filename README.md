@@ -19,7 +19,7 @@
 | `ARI_APP` | `koukan` | Stasis のアプリの名前 |
 | `EXTENSIONS` | `201,202,203,204` | 着信で鳴らす内線 (PJSIP) |
 | `RING_SECONDS` | `20` | 留守電に回すまで |
-| `GREETING` | `sound:vm-intro` | 留守電の案内 (ARI の media) |
+| `GREETING` | `sounds/vm-intro.ulaw` | 留守電の案内。8 kHz の μ-law の生のファイル (イメージに日本語の案内が入っている) |
 | `VOICEMAIL_MAX_SECONDS` | `180` | 留守電の長さの上限 |
 | `SPOOL_DIR` | `spool` | Asterisk の録音のフォルダ (同じ PVC)。留守電は `voicemail/`、FAX は `fax/` (送るものは `fax/out/`) |
 

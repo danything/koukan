@@ -64,7 +64,7 @@ public sealed record Config
                 Extensions: (Get("EXTENSIONS") ?? "201,202,203,204").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(e => $"PJSIP/{e}").ToList(),
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
-                Greeting: Get("GREETING") ?? "sound:vm-intro",
+                Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",
                 VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180),
                 PollInterval: TimeSpan.FromSeconds(2)),
         };

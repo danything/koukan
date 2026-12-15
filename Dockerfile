@@ -36,6 +36,15 @@ RUN case "$TARGETARCH" in \
  && cp /tmp/pdfium/lib/libpdfium.so /out/app/ \
  && cp -r /tmp/pdfium/LICENSE /tmp/pdfium/licenses/. /out/licenses/pdfium/
 
+# 留守電の案内 (GREETING の既定)。Asterisk のイメージ (asterisk/Dockerfile) と同じ版と sha1 の core-sounds-ja (CC BY-SA 3.0)
+ARG SOUNDS_VERSION=1.6.1
+ARG SOUNDS_SHA1=ce00afea0e7e7310a7bc5096f23162efcd437a48
+RUN curl -fsSL -o /tmp/sounds.tgz "https://downloads.asterisk.org/pub/telephony/sounds/releases/asterisk-core-sounds-ja-ulaw-${SOUNDS_VERSION}.tar.gz" \
+ && echo "${SOUNDS_SHA1}  /tmp/sounds.tgz" | sha1sum -c - \
+ && mkdir -p /out/app/sounds /out/licenses/asterisk-core-sounds-ja \
+ && tar xzf /tmp/sounds.tgz -C /out/app/sounds vm-intro.ulaw \
+ && tar xzf /tmp/sounds.tgz -C /out/licenses/asterisk-core-sounds-ja "LICENSE-asterisk-core-ja-${SOUNDS_VERSION}" "CREDITS-asterisk-core-ja-${SOUNDS_VERSION}"
+
 # 配信用はシェルもパッケージマネージャも無い chiseled。AOT の実行ファイルは .NET の実行環境が要らないので runtime-deps。uid 1000:1000 で動かす
 FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled
 WORKDIR /usr/src/app

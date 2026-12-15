@@ -6,7 +6,7 @@ namespace Koukan.Calls;
 /// <summary>着信の流れの設定。</summary>
 /// <param name="Extensions">鳴らす内線の endpoint (PJSIP/201 など)</param>
 /// <param name="SpoolDir">Asterisk の録音のフォルダ (留守電の voicemail/ と FAX の fax/ がある。Asterisk と同じ PVC)</param>
-/// <param name="Greeting">留守電の案内 (ARI の media。sound:vm-intro など)</param>
+/// <param name="Greeting">留守電の案内。8 kHz の μ-law の生のファイル (Asterisk の .ulaw)</param>
 public sealed record CallFlowConfig(
     IReadOnlyList<string> Extensions,
     TimeSpan RingTimeout,
@@ -16,7 +16,7 @@ public sealed record CallFlowConfig(
     TimeSpan PollInterval);
 
 /// <summary>
-/// 段階 1 の着信の流れ (docs/architecture.md の「着信の流れ」)。音は全部 Asterisk が扱い、ここは ARI で指図するだけ。
+/// 着信の流れ (docs/architecture.md の「着信の流れ」)。SIP・RTP・FAX は Asterisk が扱い、ここは ARI で指図し、留守電の音 (案内と録音) を外部メディアの WebSocket で持つ。
 /// <list type="number">
 /// <item>HGW からの着信 (<c>Stasis(koukan,incoming)</c>) で、内線を全部同時に呼ぶ</item>
 /// <item>最初に出た内線と bridge でつなぎ、ほかの内線は切る</item>
@@ -32,8 +32,14 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
     /// <summary>留守電を残したとみなす WAV の大きさ (8 kHz・16 bit で 1 秒と頭)</summary>
     const long MinVoicemailBytes = 16_044;
 
-    /// <summary>緊急通報の後に、呼べる内線が無くなってから呼び直すまで (段階 0 の dialplan と同じ)</summary>
+    /// <summary>緊急通報の後に、呼べる内線が無くなってから呼び直すまで</summary>
     static readonly TimeSpan RedialDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>録音を止める無音の長さ</summary>
+    static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>外部メディアの WebSocket につなぐまで</summary>
+    static readonly TimeSpan MediaTimeout = TimeSpan.FromSeconds(5);
 
     sealed class Incoming(string id, string callerId, bool emergency)
     {
@@ -51,6 +57,9 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         public bool Fax { get; set; }
         public bool Finished { get; set; }
         public CancellationTokenSource Timer { get; } = new();
+        /// <summary>留守電の外部メディアの channel と、その WebSocket</summary>
+        public string? MediaChannel { get; set; }
+        public VoicemailMedia? Media { get; set; }
     }
 
     readonly SemaphoreSlim gate = new(1, 1);
@@ -77,6 +86,9 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 case { Type: "StasisStart", Channel: { } ch, Args: ["dial", var id, ..] }:
                     await LegAnsweredAsync(ch.Id, id, ct);
                     break;
+                case { Type: "StasisStart", Channel: { } ch, Args: ["media", var id, ..] }:
+                    await MediaAnsweredAsync(ch.Id, id, ct);
+                    break;
                 case { Type: "StasisStart", Channel: { } ch }:
                     log.LogWarning("知らない Stasis の引数です。切ります: {Args}", string.Join(",", e.Args ?? []));
                     await ari.HangupAsync(ch.Id, ct);
@@ -89,6 +101,9 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                         call.Fax = true;
                         calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
                     }
+                    // 録音も止める (WAV は channel が無くなってから閉じる)
+                    call.Media?.End();
+                    if (call.MediaChannel is { } media) await HangupQuietlyAsync(media, ct);
                     _ = WaitGoneAsync(call, ct);
                     break;
                 case { Type: "StasisEnd" or "ChannelDestroyed", Channel: { } ch } when legs.TryGetValue(ch.Id, out var call):
@@ -96,10 +111,6 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                     break;
                 case { Type: "ChannelDestroyed", Channel: { } ch } when incoming.TryGetValue(ch.Id, out var call):
                     await FinishAsync(call, ct);
-                    break;
-                case { Type: "RecordingFinished" or "RecordingFailed", Recording: { } rec } when rec.TargetUri.StartsWith("channel:", StringComparison.Ordinal):
-                    // 録り終えたら (時間・無音・#) 切る。結果は channel が無くなってから決める
-                    if (incoming.ContainsKey(rec.TargetUri["channel:".Length..])) await ari.HangupAsync(rec.TargetUri["channel:".Length..], ct);
                     break;
             }
         }
@@ -285,15 +296,81 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         if (call.Legs.Count == 0 && call.AnsweredLeg is null && !call.Voicemail && !call.LeftStasis) await NoAnswerAsync(call, ct);
     }
 
+    /// <summary>
+    /// 出て、外部メディアの WebSocket の channel を作ってつなぐ (Asterisk が出て Stasis に入ると <see cref="MediaAnsweredAsync"/>)。
+    /// 案内のファイルが読めない・作れない・つながらないときは切る (履歴は不在)
+    /// </summary>
     async Task VoicemailAsync(Incoming call, CancellationToken ct)
     {
         call.Voicemail = true;
         await call.Timer.CancelAsync();
         foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
-        await ari.AnswerAsync(call.Id, ct);
-        // ARI は 1 つの channel への指図を順に流すので、録音は案内が終わってから始まる
-        await ari.PlayAsync(call.Id, config.Greeting, ct);
-        await ari.RecordAsync(call.Id, Path.ChangeExtension(VoicemailFile(call.Id), null), config.VoicemailMaxSeconds, ct);
+        try
+        {
+            await ari.AnswerAsync(call.Id, ct);
+            var greeting = await File.ReadAllBytesAsync(config.Greeting, ct);
+            var (channel, connection) = await ari.ExternalMediaAsync(call.Id, ct);
+            call.MediaChannel = channel;
+            var media = await VoicemailMedia.ConnectAsync(ari.MediaUri(connection), greeting, Path.Combine(config.SpoolDir, VoicemailFile(call.Id)),
+                config.VoicemailMaxSeconds, SilenceTimeout, MediaTimeout, ct);
+            call.Media = media;
+            _ = WaitRecordedAsync(call, media, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("着信 {Id} の留守電を録れません。切ります: {Message}", call.Id, ex.Message);
+            if (call.MediaChannel is { } channel) await HangupQuietlyAsync(channel, ct);
+            await HangupQuietlyAsync(call.Id, ct);
+        }
+    }
+
+    /// <summary>外部メディアの channel に Asterisk が出た。着信と同じ bridge に入れて、案内を流し始める</summary>
+    async Task MediaAnsweredAsync(string channel, string incomingId, CancellationToken ct)
+    {
+        if (!incoming.TryGetValue(incomingId, out var call) || call.MediaChannel != channel || call.Media is not { } media || call.LeftStasis)
+        {
+            await ari.HangupAsync(channel, ct);
+            return;
+        }
+        try
+        {
+            call.Bridge ??= (await ari.CreateBridgeAsync(ct)).Id;
+            await ari.AddToBridgeAsync(call.Bridge, [call.Id, channel], ct);
+            media.Start();
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // WAV は着信の channel が無くなったときに閉じる
+            log.LogWarning("着信 {Id} を外部メディアとつなげません。切ります: {Message}", call.Id, ex.Message);
+            await HangupQuietlyAsync(channel, ct);
+            await HangupQuietlyAsync(call.Id, ct);
+        }
+    }
+
+    /// <summary>録音が終わったら (時間・無音・#・WebSocket が閉じた) 着信を切る。結果は channel が無くなってから決める</summary>
+    async Task WaitRecordedAsync(Incoming call, VoicemailMedia media, CancellationToken ct)
+    {
+        try
+        {
+            await media.Ended.WaitAsync(ct);
+            if (media.Error is { } error) log.LogWarning("着信 {Id} の留守電を書けませんでした: {Message}", call.Id, error.Message);
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (!call.Finished && !call.LeftStasis && call.Media == media) await ari.HangupAsync(call.Id, ct);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning("着信 {Id} を録り終えて切れませんでした: {Message}", call.Id, ex.Message);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     /// <summary>Stasis を出た着信の channel が無くなるのを待つ (FAX を受けている間は残る)</summary>
@@ -338,6 +415,13 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         await call.Timer.CancelAsync();
         incoming.Remove(call.Id);
 
+        // WAV を閉じてから結果を決める
+        if (call.Media is { } media)
+        {
+            call.Media = null;
+            await media.DisposeAsync();
+        }
+
         // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)
         calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (call.Voicemail)
@@ -355,6 +439,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         try
         {
             foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
+            if (call.MediaChannel is { } channel) await ari.HangupAsync(channel, ct);
             if (call.Bridge is { } bridge) await ari.DestroyBridgeAsync(bridge, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

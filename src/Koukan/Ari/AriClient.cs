@@ -9,7 +9,7 @@ namespace Koukan.Ari;
 /// <param name="App">Stasis のアプリの名前 (dialplan の <c>Stasis(koukan,...)</c> と同じ)</param>
 public sealed record AriConfig(Uri Url, string User, string Password, string App);
 
-/// <summary>ARI の REST のうち、段階 1 で使うものだけ。失敗は <see cref="HttpRequestException"/> で投げる (404 を返すものは除く)。</summary>
+/// <summary>ARI の REST のうち、koukan が使うものだけ。失敗は <see cref="HttpRequestException"/> で投げる (404 を返すものは除く)。</summary>
 public sealed class AriClient(HttpClient http, AriConfig config)
 {
     /// <summary>ARI の REST に向けた HttpClient (アプリで 1 つ)</summary>
@@ -82,11 +82,25 @@ public sealed class AriClient(HttpClient http, AriConfig config)
 
     public async Task DestroyBridgeAsync(string bridge, CancellationToken ct) => (await Send(HttpMethod.Delete, $"bridges/{Id(bridge)}", ct, allowNotFound: true)).Dispose();
 
-    /// <summary>音を流す (sound:vm-intro など)。終わるのを待たない</summary>
-    public async Task PlayAsync(string channel, string media, CancellationToken ct) =>
-        (await Send(HttpMethod.Post, $"channels/{Id(channel)}/play" + Q(("media", media)), ct)).Dispose();
+    /// <summary>
+    /// 留守電の外部メディアの WebSocket の channel を作る。koukan が <see cref="MediaUri"/> につなぐと Asterisk が出て、
+    /// <c>media,&lt;着信の id&gt;</c> を付けて Stasis に入る。音は μ-law、知らせは JSON。返すのは channel の id とつなぐ先の id
+    /// </summary>
+    public async Task<(string Channel, string ConnectionId)> ExternalMediaAsync(string incoming, CancellationToken ct)
+    {
+        using var res = await Send(HttpMethod.Post, "channels/externalMedia" + Q(("app", config.App), ("data", $"media,{incoming}"), ("external_host", "INCOMING"),
+            ("transport", "websocket"), ("encapsulation", "none"), ("connection_type", "server"), ("format", "ulaw"), ("transport_data", "f(json)")), ct);
+        var ch = await res.Content.ReadFromJsonAsync(AriJson.Default.Channel, ct) ?? throw new HttpRequestException("ARI が channel を返しませんでした");
+        return ch.Channelvars?.GetValueOrDefault("MEDIA_WEBSOCKET_CONNECTION_ID") is { Length: > 0 } id
+            ? (ch.Id, id)
+            : throw new HttpRequestException("ARI が MEDIA_WEBSOCKET_CONNECTION_ID を返しませんでした");
+    }
 
-    /// <summary>録音を始める。ファイルは Asterisk の録音のフォルダの <c>&lt;name&gt;.wav</c>。終わると RecordingFinished が届く</summary>
-    public async Task RecordAsync(string channel, string name, int maxSeconds, CancellationToken ct) =>
-        (await Send(HttpMethod.Post, $"channels/{Id(channel)}/record" + Q(("name", name), ("format", "wav"), ("maxDurationSeconds", maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("maxSilenceSeconds", "10"), ("beep", "true"), ("terminateOn", "#"), ("ifExists", "overwrite")), ct)).Dispose();
+    /// <summary>外部メディアの WebSocket のつなぐ先 (ARI と同じ HTTP の口の /media/&lt;id&gt;)</summary>
+    public Uri MediaUri(string connectionId)
+    {
+        var b = new UriBuilder(new Uri(config.Url, "media/" + Uri.EscapeDataString(connectionId)));
+        b.Scheme = b.Scheme == "https" ? "wss" : "ws";
+        return b.Uri;
+    }
 }
