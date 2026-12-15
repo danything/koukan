@@ -237,16 +237,18 @@ public sealed class VoicemailMedia : IAsyncDisposable
         await reading;
         if (wav is not null)
         {
+            // ディスクが満杯などで書けなくても、止まらずに閉じる
             try
             {
                 wav.Position = 0;
                 await wav.WriteAsync(Ulaw.WavHeader(written * 2));
+                await wav.DisposeAsync();
             }
             catch (IOException ex)
             {
                 Error ??= ex;
+                wav.SafeFileHandle.Dispose();
             }
-            await wav.DisposeAsync();
         }
         ws.Dispose();
         stop.Dispose();
