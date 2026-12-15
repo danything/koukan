@@ -58,7 +58,7 @@
     --dp-fg: #c2c7d0;
     --dp-muted: #9aa3b5;
     --dp-subtle: #1a1b20;
-      --dp-pop: #1f2026;
+    --dp-pop: #1f2026;
     --dp-item: #16171c;
     --dp-item-hover: #1d1e24;
     --dp-item-shadow: none;
@@ -302,7 +302,6 @@ main.page {
 
 /* 狭い画面は頭の 1 行を出さず、下のタブに寄せる。本文の下はタブのぶん空ける */
 @media (max-width: 999.98px) {
-  .links,
   body:has(.tabbar) .bar {
     display: none;
   }
@@ -525,7 +524,7 @@ button:disabled {
   min-width: 0;
 }
 
-/* スイッチ (36 × 20px、丸は 16px で縁から 2px)。オンは溝を主の色に、丸を右へ。オフの溝は控えた字の色 (地と 3:1 を保つ) */
+/* スイッチ (36 × 20px、丸は 16px で縁から 2px)。オンは溝を主の色に、丸を右へ。オフの溝は控えた字の色、丸は地の色 (どちらのテーマも 3:1 を保つ) */
 input[role="switch"] {
   appearance: none;
   position: relative;
@@ -546,7 +545,7 @@ input[role="switch"]::before {
   width: 1rem;
   height: 1rem;
   border-radius: var(--dp-radius-full);
-  background: #fff;
+  background: var(--dp-bg);
   transition: transform var(--dp-duration-move) var(--dp-ease-spring);
 }
 
