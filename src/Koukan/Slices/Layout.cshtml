@@ -1,12 +1,16 @@
 @inherits RazorLayoutSlice<LayoutModel>
-@* 全部の画面の枠。JS は読まない *@
+@* 全部の画面の枠。app.js は service worker を入れ、ホームで通知の購読を受け持つ *@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#13161b" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/app.css" />
+    <script type="module" src="/app.js"></script>
     <title>@Model.Title | koukan</title>
 </head>
 <body>

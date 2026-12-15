@@ -16,7 +16,7 @@ internal sealed class AppHost : IAsyncDisposable
 
     public string Url => Config.Origin;
 
-    public static async Task<AppHost> StartAsync(CancellationToken ct, Func<Config, Config>? change = null)
+    public static async Task<AppHost> StartAsync(CancellationToken ct, Func<Config, Config>? change = null, Action<WebApplicationBuilder>? configure = null)
     {
         var idp = await FakeIdp.StartAsync(ct);
         var temp = new Temp();
@@ -30,7 +30,11 @@ internal sealed class AppHost : IAsyncDisposable
             Calls = new(["PJSIP/201", "PJSIP/202"], TimeSpan.FromSeconds(30), temp.Path("spool"), "sound:vm-intro", 180, TimeSpan.FromMilliseconds(50)),
         };
         if (change is not null) config = change(config);
-        var app = Koukan.App.Build(config, b => b.Logging.ClearProviders());
+        var app = Koukan.App.Build(config, b =>
+        {
+            b.Logging.ClearProviders();
+            configure?.Invoke(b);
+        });
         await app.StartAsync(ct);
         var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(config.Origin) };
         return new AppHost { Temp = temp, Idp = idp, App = app, Config = config, Http = http };
