@@ -44,4 +44,14 @@ if echo "$modules" | grep -q '^chan_sip\.so'; then
   exit 1
 fi
 cli 'core show translation' | head -n 12
+
+# 秘密があれば、設定のひな形が読めたかも見る (HGW と内線 4 つ、700 と緊急通報)
+if [ -n "$secrets" ]; then
+  for e in hgw 201 202 203 204; do
+    cli "pjsip show endpoint $e" | grep -q "Endpoint:  $e" || { echo "endpoint が無い: $e" >&2; exit 1; }
+  done
+  for x in 700 110 119; do
+    cli "dialplan show $x@from-ext" | grep -q "'$x'" || { echo "dialplan に無い: $x" >&2; exit 1; }
+  done
+fi
 echo "ok"

@@ -41,15 +41,9 @@ jobs:
           cache-from: type=gha,scope=asterisk
           cache-to: type=gha,scope=asterisk,mode=max
 
-      # 設定のひな形 (asterisk/config) はまだ無いので、モジュールを読むのに足りるだけを作る
+      # 設定のひな形を、秘密の例 (値はすべて例) と一緒に読ませる。TLS の証明書は無いので 5061 は開かない
       - name: Smoke test
-        run: |
-          config="$RUNNER_TEMP/asterisk"
-          mkdir -p "$config"
-          printf '[modules]\nautoload = yes\n' > "$config/modules.conf"
-          printf '[default]\n' > "$config/extensions.conf"
-          printf '[general]\n' > "$config/voicemail.conf"
-          sh asterisk/smoke-test.sh koukan-asterisk:check "$config"
+        run: sh asterisk/smoke-test.sh koukan-asterisk:check "$PWD/asterisk/config" "$PWD/asterisk/config/secrets.example"
 
   asterisk-publish:
     # 手で回すのは main だけ (レビューしていないブランチのイメージを置かない)
