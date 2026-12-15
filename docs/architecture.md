@@ -81,7 +81,7 @@ Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と Asterisk が持たない |
 | G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
 
-- Asterisk の Opus の変換は、オープンソース版 (traud/asterisk-opus) を使う。いまの Asterisk で動くかは段階 0 で確かめる (Digium の配布物は EULA で、公開するイメージに入れて配れない)
+- Asterisk の Opus の変換は、オープンソース版 (traud/asterisk-opus) を使う (Digium の配布物は EULA で、公開するイメージに入れて配れない)。traud の版は 2021 年から止まっているが、変換のモジュール (`codec_opus_open_source.c`) は Asterisk 24 でそのまま組めて動く。opus.h と res_format_attr_opus は Asterisk 本体のほうが新しいので写さない
 - Opus 1.5 の DRED は両端が対応しないと効かない。段階 3 で koukan が音声を持つときに考える
 
 ## 置き換えの段階
@@ -96,6 +96,14 @@ Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既
 | 5 | なし | HGW を通さず、ひかり電話に直接つなぐ (ONU の先で NTT の技術的条件に合わせる)。NTT のソフトフォン適合検査に通る作りにする |
 
 各段階は、前の段階で毎日使えてから始める。戻せるように、段階ごとに Asterisk の設定を残す。
+
+## Asterisk のイメージ
+
+`asterisk/Dockerfile` で Asterisk をソースから組み、`ghcr.io/danything/koukan-asterisk` に置く。
+
+- 入れるモジュールは要るものだけ (pjsip・SRTP・Opus・G.722・FAX・留守電・ARI・AMI)。chan_sip は無い
+- spandsp と libsrtp もソースから組む。Debian の libsrtp2 は NSS を使い、NSS が実行時に読む部品を distroless に写しきれないので、OpenSSL で組む
+- 実行の土台は `gcr.io/distroless/cc-debian13` (nonroot)。組む側の Debian 13 と glibc が同じなので、ldd で拾った共有ライブラリをそのまま写せる。Ubuntu の chiseled は .NET 用の版 (runtime-deps) はあるが、C の汎用の土台は自分で切り出すことになる
 
 ## .NET の決まり
 
