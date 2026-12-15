@@ -8,13 +8,28 @@ secrets=${3:-}
 docker=${DOCKER:-docker}
 name=koukan-asterisk-smoke
 
+# 着信を試す sipp (静的に組んだ公式の配布物)。SIPP に落としてあるものを渡せば、落とし直さない
+SIPP_VERSION=3.8.0
+SIPP_SHA256=e4093db1f461b36404e0355a2d72618fd7423419d1fe7e8d5299f0a728629a1d
+work=$(mktemp -d)
+trap 'rm -f "$work/pjsip.conf" "$work/sipp"; rmdir "$work" || true; "$docker" logs "$name" 2>&1 | tail -n 50; "$docker" rm -f "$name" >/dev/null || true' EXIT
+here=$(cd "$(dirname "$0")" && pwd)
+# Windows (Git Bash と wslc) では、コンテナに渡す住所を C:/... の形にする
+host() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
+
 # wslc は --security-opt を持たないので、権限を落とすのは --cap-drop だけにする
 set -- --name "$name" --cap-drop ALL -v "$config:/etc/asterisk:ro"
 if [ -n "$secrets" ]; then
-  set -- "$@" -v "$secrets:/run/secrets/koukan:ro"
+  # sipp を HGW として扱わせる (同じコンテナの 127.0.0.1 から送る)
+  sed 's/^match = .*/match = 127.0.0.1/' "$secrets/pjsip.conf" >"$work/pjsip.conf"
+  sipp=${SIPP:-$work/sipp}
+  [ -f "$sipp" ] || curl -fsSL --retry 3 -o "$sipp" "https://github.com/SIPp/sipp/releases/download/v$SIPP_VERSION/sipp"
+  echo "$SIPP_SHA256  $sipp" | sha256sum -c - >/dev/null
+  chmod +x "$sipp"
+  set -- "$@" -v "$secrets:/run/secrets/koukan:ro" -v "$(host "$work/pjsip.conf"):/run/secrets/koukan/pjsip.conf:ro" \
+    -v "$(host "$sipp"):/usr/local/bin/sipp:ro" -v "$(host "$here/sipp"):/sipp:ro"
 fi
 "$docker" run -d "$@" "$image" >/dev/null
-trap '"$docker" logs "$name" 2>&1 | tail -n 50; "$docker" rm -f "$name" >/dev/null' EXIT
 
 cli() { "$docker" exec "$name" asterisk -rx "$1"; }
 
@@ -31,7 +46,7 @@ done
 cli 'core show version'
 modules=$(cli 'module show')
 for m in chan_pjsip res_pjsip res_srtp res_rtp_asterisk codec_opus_open_source codec_g722 codec_ulaw \
-  res_fax res_fax_spandsp app_voicemail app_dial res_ari res_http_websocket res_security_log pbx_config; do
+  res_fax res_fax_spandsp app_voicemail app_dial res_ari res_http_websocket res_security_log pbx_config func_db; do
   # 状態の列は Running か Not Running
   if ! echo "$modules" | grep -E "^$m\.so " | grep -v 'Not Running' | grep -q 'Running'; then
     echo "読めていないモジュール: $m" >&2
@@ -61,5 +76,16 @@ if [ -n "$secrets" ]; then
   for x in 0101234567 0570123456 0990123456; do
     cli "dialplan show $x@from-ext" | grep -q 'Hangup(21)' || { echo "断らない: $x" >&2; exit 1; }
   done
+
+  # 着信は内線が無ければ留守電に出る。緊急通報の後は出ずに鳴り続け、時間を過ぎると留守電に戻る
+  call() { "$docker" exec "$name" /usr/local/bin/sipp 127.0.0.1:5060 -sf "/sipp/$1.xml" -m 1 -p 5070 -nostdin -timeout 30s >/dev/null; }
+  call answered || { echo "着信が留守電に出ない" >&2; exit 1; }
+  # 緊急通報はかけたときと切れたときに時刻を残す。ここでは今かけたことにする
+  cli "dialplan show emergency" | grep -cF 'Set(DB(koukan/emergency)=${EPOCH})' | grep -qx 2 || { echo "緊急通報の時刻を残さない" >&2; exit 1; }
+  cli "database put koukan emergency $(date +%s)" >/dev/null
+  call ringing || { echo "緊急通報の後の着信が留守電に回った" >&2; exit 1; }
+  # 鳴っている間 (6 秒) に過ぎる短い時間にして、留守電に戻るのを見る
+  cli 'dialplan set global EMERGENCY_SECONDS 3' >/dev/null
+  call answered || { echo "時間を過ぎても留守電に戻らない" >&2; exit 1; }
 fi
 echo "ok"

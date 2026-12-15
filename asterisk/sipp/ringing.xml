@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- smoke-test.sh: HGW の代わりに着信をかけ、6 秒鳴り続けて出ない (留守電に回らない) ことを確かめて取り消す。
+     途中で 200 (出た) が来ると、待っていない応答なので失敗になる -->
+<scenario name="ringing">
+  <send retrans="500"><![CDATA[
+INVITE sip:koukan@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch]
+From: <sip:0312345678@[local_ip]>;tag=[call_number]
+To: <sip:koukan@[remote_ip]>
+Call-ID: [call_id]
+CSeq: 1 INVITE
+Contact: <sip:0312345678@[local_ip]:[local_port]>
+Max-Forwards: 70
+Content-Type: application/sdp
+Content-Length: [len]
+
+v=0
+o=- 1 1 IN IP[local_ip_type] [local_ip]
+s=-
+c=IN IP[media_ip_type] [media_ip]
+t=0 0
+m=audio [media_port] RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+
+]]></send>
+  <recv response="100" optional="true"/>
+  <recv response="180" timeout="5000"/>
+  <pause milliseconds="6000"/>
+  <!-- CANCEL と、487 への ACK は INVITE と同じ branch (4 つ前と 7 つ前) -->
+  <send><![CDATA[
+CANCEL sip:koukan@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch-4]
+From: <sip:0312345678@[local_ip]>;tag=[call_number]
+To: <sip:koukan@[remote_ip]>
+Call-ID: [call_id]
+CSeq: 1 CANCEL
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+  <recv response="200" timeout="5000"/>
+  <recv response="487" timeout="5000"/>
+  <send><![CDATA[
+ACK sip:koukan@[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/[transport] [local_ip]:[local_port];branch=[branch-7]
+From: <sip:0312345678@[local_ip]>;tag=[call_number]
+To: <sip:koukan@[remote_ip]>[peer_tag_param]
+Call-ID: [call_id]
+CSeq: 1 ACK
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+</scenario>
