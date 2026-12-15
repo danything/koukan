@@ -1,0 +1,28 @@
+@inherits RazorLayoutSlice<LayoutModel>
+@* 全部の画面の枠。JS は読まない *@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="stylesheet" href="/app.css" />
+    <title>@Model.Title | koukan</title>
+</head>
+<body>
+<header class="page bar">
+    <a class="logo" href="/">koukan</a>
+    @if (Model.Path is not null)
+    {
+        <a href="/" aria-current="@(Model.Path == "/" ? "page" : null)">ホーム</a>
+        <span class="grow"></span>
+        <form method="post" action="/logout">
+            <button type="submit">ログアウト</button>
+        </form>
+    }
+</header>
+<main class="page">
+    @await RenderBodyAsync()
+</main>
+</body>
+</html>

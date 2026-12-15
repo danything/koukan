@@ -2,7 +2,33 @@
 
 家のひかり電話の PBX。ホームゲートウェイの内線として登録し、スマホの内線で受けてかけます。留守電と FAX は画面 (PWA) で見られ、届いたら通知します。
 
-いまは設計の段階です。最初は Asterisk に全部任せ、.NET の自前の実装に少しずつ置き換えます。くわしくは [設計](docs/architecture.md) を見てください。
+最初は Asterisk に全部任せ、.NET の自前の実装に少しずつ置き換えます。くわしくは [設計](docs/architecture.md) を見てください。
+
+## 環境変数
+
+| 名前 | 既定 | 中身 |
+|---|---|---|
+| `PUBLIC_URL` | (必須) | 外から見た URL (`https://koukan.example`)。OIDC の戻り先は `<PUBLIC_URL>/login/callback` |
+| `OIDC_ISSUER` | (必須) | IdP の issuer (Entra ID は `https://login.microsoftonline.com/<テナント>/v2.0`) |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | (必須) | IdP に登録したアプリ |
+| `OIDC_ROLE` | `user` | 通すアプリのロール (ID トークンの `roles`) |
+| `PORT` / `HOST` | `8080` / `0.0.0.0` | 待ち受け |
+| `DB_PATH` | `data/koukan.db` | SQLite のファイル。同じフォルダの `keys/` にログインの鍵を置く |
+
+`/healthz` はログインなしで `ok` を返します。
+
+## 開発
+
+ホストには何も入れず、.NET の SDK のコンテナで組みます (wslc か docker)。
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot \
+  sh -c 'dotnet build Koukan.slnx && dotnet run --project tests/Koukan.Tests --no-build'
+```
+
+- 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
+- テストは MSTest (`tests/Koukan.Tests`)。IdP はテストの中で偽物を立てる
+- イメージ: `docker build -t koukan .` (Native AOT。警告もエラー)。main に入ると `ghcr.io/danything/koukan` に `latest` とコミットの sha で置く
 
 ## ライセンス
 

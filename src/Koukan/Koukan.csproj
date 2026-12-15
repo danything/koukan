@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <AssemblyName>Koukan</AssemblyName>
+    <!-- Native AOT で publish する (イメージは runtime-deps の chiseled)。ビルドでも AOT とトリムの解析が効き、警告は TreatWarningsAsErrors で落ちる -->
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
+    <!--
+      OpenIdConnect が引く Microsoft.IdentityModel.Tokens 8.25.0 の Microsoft.Bcl.Cryptography 10.0.2 に GHSA-jhxf-6qff-p2jg (NU1903) があるので、
+      直したものを直接参照する (5ym/noren と同じ)。IdentityModel が 11.0.1 以上を引くようになったら消す
+    -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="RazorSlices" Version="0.12.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Koukan.Tests" />
+  </ItemGroup>
+</Project>

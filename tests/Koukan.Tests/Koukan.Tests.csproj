@@ -1,0 +1,13 @@
+<Project Sdk="MSTest.Sdk">
+  <!-- MSTest.Sdk の版は global.json の msbuild-sdks。Microsoft.Testing.Platform で動く (dotnet run で動かす) -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Koukan.Tests</RootNamespace>
+    <!-- MSTest の analyzer を全部効かせる (警告はエラー) -->
+    <MSTestAnalysisMode>All</MSTestAnalysisMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Koukan/Koukan.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>

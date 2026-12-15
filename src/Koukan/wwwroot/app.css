@@ -1,0 +1,108 @@
+/*
+  見た目は danything/denpa の docs/design.md に寄せる: 塗らない・囲みすぎない。強弱は字の太さと順位で、主の色は線とリンクだけ。
+  色はテーマ (明るい・暗い) を端末に合わせる。
+*/
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfc;
+  --fg: #1b1d22;
+  --muted: #5f6672;
+  --line: #e3e5ea;
+  --primary: #0172ad;
+  --rec: #c52f21;
+  font-family: system-ui, "BIZ UDPGothic", sans-serif;
+  line-height: 1.6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #13161b;
+    --fg: #e6e8ec;
+    --muted: #9aa2ae;
+    --line: #2a2f37;
+    --primary: #01aaff;
+    --rec: #ff6b5e;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+a {
+  color: var(--primary);
+}
+
+.page {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+/* 頭のナビ。いまいる場所は字の幅いっぱいの下線 */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.bar a {
+  color: inherit;
+  text-decoration: none;
+  padding-bottom: 0.15rem;
+  border-bottom: 2px solid transparent;
+}
+
+.bar a[aria-current="page"] {
+  border-bottom-color: var(--primary);
+  font-weight: 600;
+}
+
+.bar .logo {
+  font-weight: 700;
+}
+
+.grow {
+  flex: 1;
+}
+
+/* 1 件 1 行の並び。地のまま、行の間に細い線だけ */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rows > li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* 字だけのボタン (平ら) */
+button,
+.link-button {
+  font: inherit;
+  color: var(--primary);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}

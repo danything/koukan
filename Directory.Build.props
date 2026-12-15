@@ -1,0 +1,13 @@
+<Project>
+  <!-- .NET のプロジェクト (src/Koukan と tests/Koukan.Tests) で共通の設定 -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- 時刻は日本時間に固定し、表示は自前で組むので ICU は要らない (実行イメージの chiseled に ICU は無い) -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>Koukan</RootNamespace>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,6 @@
+@implements IUsesLayout<Layout, LayoutModel>
+@functions {
+    public LayoutModel LayoutModel => new("ホーム", "/");
+}
+<h1>ホーム</h1>
+<p class="muted">@HttpContext!.User.Identity?.Name でログインしています。</p>
