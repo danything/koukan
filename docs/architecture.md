@@ -160,3 +160,7 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
 - iPhone のホーム画面のアイコンは、`icon.svg` から 180×180 の PNG を resvg (コンテナの中) で作って置く
+- koukan と Asterisk の Pod は `fsGroup` を同じにする (`fax/` を両方が書くため)。koukan の入れ替えは `Recreate` にし、古いプロセスが送っている途中で新しいプロセスが起動しないようにする
+- PDFium の版 (Dockerfile の `PDFIUM_RELEASE` と sha256) は Renovate が上げないので、手で上げる
+
+送った PDF は消さずに残し、容量が気になったら消す決まりを作る。白黒にするしきい値は 128 で固定する (送るのは文書が主で、写真のためのディザは入れない)。
