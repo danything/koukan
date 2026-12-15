@@ -4,6 +4,7 @@
     public LayoutModel LayoutModel => new("FAX", "/fax");
 }
 <h1>FAX</h1>
+<p><a href="/fax/send">FAX を送る</a></p>
 @if (Model.Count == 0)
 {
     <p class="muted">FAX はありません。</p>
@@ -12,8 +13,16 @@
     @foreach (var c in Model)
     {
         <li>
-            <div><a href="/fax/@(Uri.EscapeDataString(c.Id)).pdf">@Format.Who(c)</a></div>
-            <div class="muted">@Format.Time(c.StartedAt)</div>
+            @if (c.Outcome == Outcomes.Fax)
+            {
+                <div><a href="/fax/@(Uri.EscapeDataString(c.Id)).pdf">@Format.Who(c)</a></div>
+                <div class="muted">@Format.Time(c.StartedAt)・受信</div>
+            }
+            else
+            {
+                <div><a href="/fax/@(Uri.EscapeDataString(c.Id)).pdf">@c.Number へ</a></div>
+                <div class="muted">@Format.Time(c.StartedAt)・@Format.Outcome(c)</div>
+            }
         </li>
     }
 </ul>

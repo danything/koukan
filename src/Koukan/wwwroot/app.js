@@ -1,4 +1,4 @@
-// 画面のスクリプト。service worker を入れ、ホームの「この端末に知らせる」で Web Push を購読する
+// 画面のスクリプト。service worker を入れ、ホームの「この端末に知らせる」で Web Push を購読する。FAX を送るフォームも受け持つ
 const button = document.querySelector("#push");
 const state = document.querySelector("#push-state");
 
@@ -57,3 +57,47 @@ async function start() {
 }
 
 start();
+
+// FAX を送るフォーム。画像は canvas で JPEG にして送る (透けたところは白)。長い辺は 2400 点まで (FAX の幅は 1728 点)
+const faxForm = document.querySelector("#fax-send");
+const MAX_BYTES = 20 * 1024 * 1024;
+
+async function toJpeg(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("画像を JPEG にできませんでした"))), "image/jpeg", 0.9),
+  );
+}
+
+faxForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const state = document.querySelector("#fax-state");
+  const submit = faxForm.querySelector("button[type=submit]");
+  const data = new FormData(faxForm);
+  const file = data.get("file");
+  submit.disabled = true;
+  try {
+    if (file.type.startsWith("image/")) {
+      state.textContent = "画像を JPEG にしています…";
+      data.set("file", await toJpeg(file), "image.jpg");
+    }
+    if (data.get("file").size > MAX_BYTES) throw new Error("ファイルが大きすぎます (20 MB まで)");
+    state.textContent = "送る準備をしています…";
+    const res = await fetch(faxForm.action, { method: "POST", body: data });
+    if (!res.ok) throw new Error(await res.text());
+    location.href = "/fax";
+  } catch (e) {
+    state.textContent = `送れませんでした: ${e.message}`;
+    // 戻すのは失敗のときだけ (うまくいったら一覧へ移るまで押させない)
+    submit.disabled = false;
+  }
+});
