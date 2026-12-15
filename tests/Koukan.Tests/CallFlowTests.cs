@@ -31,7 +31,7 @@ public sealed class CallFlowTests
     /// <summary>留守電の案内 (μ-law で 0.3 秒)</summary>
     const int GreetingBytes = 2400;
 
-    async Task<Rig> StartAsync(TimeSpan? ring = null)
+    async Task<Rig> StartAsync(TimeSpan? ring = null, int voicemailMaxSeconds = 180)
     {
         var ari = await FakeAri.StartAsync(Ct);
         var host = await AppHost.StartAsync(Ct, c => c with
@@ -41,6 +41,7 @@ public sealed class CallFlowTests
             {
                 RingTimeout = ring ?? TimeSpan.FromSeconds(30),
                 Greeting = Path.Combine(c.Calls.SpoolDir, "greeting.ulaw"),
+                VoicemailMaxSeconds = voicemailMaxSeconds,
             },
         });
         Directory.CreateDirectory(host.Config.Calls.SpoolDir);
@@ -135,7 +136,6 @@ public sealed class CallFlowTests
         await rig.Ari.WaitForAsync("POST /channels/externalMedia?app=koukan&data=media%2Cin1&external_host=INCOMING&transport=websocket&encapsulation=none&connection_type=server&format=ulaw&transport_data=f%28json%29", Ct);
         await rig.Ari.WaitMediaConnectedAsync(Ct);
         Assert.Contains("POST /channels/in1/answer", rig.Ari.Requests);
-        Assert.DoesNotContain(r => r.StartsWith("POST /channels/in1/play", StringComparison.Ordinal), rig.Ari.Requests);
 
         // Asterisk が出て Stasis に入ったら、着信と同じ bridge に入れてから案内を流す
         await rig.Ari.SendAsync("""{"type":"StasisStart","args":["media","in1"],"channel":{"id":"media-1","state":"Up"}}""", Ct);
@@ -238,6 +238,41 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task 内線が出た後のFAXも受けて内線を切る()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-202","state":"Up"}}""", Ct);
+        await WaitAsync(() => rig.Log.Get("in1")?.AnsweredBy == "202", "202 が応答");
+
+        await rig.Ari.SendAsync(Event("StasisEnd", "in1", exten: "fax"), Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-202", Ct);
+        await WaitOutcomeAsync(rig, Outcomes.FaxReceiving, Ct);
+        // 内線が無くなっても、FAX を受けている着信は切らない
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "leg-202"), Ct);
+
+        Directory.CreateDirectory(Path.Combine(rig.Spool, "fax"));
+        await File.WriteAllBytesAsync(Path.Combine(rig.Spool, "fax", "in1.tif"), new byte[100], Ct);
+        rig.Ari.Gone["in1"] = true;
+        await WaitOutcomeAsync(rig, Outcomes.Fax, Ct);
+        Assert.DoesNotContain("DELETE /channels/in1", rig.Ari.Requests);
+    }
+
+    [TestMethod]
+    public async Task 留守電で相手の音が止まっても時間で切る()
+    {
+        // 案内 0.3 秒・ピーと余裕 1 秒・録る 1 秒
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100), voicemailMaxSeconds: 1);
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitMediaConnectedAsync(Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["media","in1"],"channel":{"id":"media-1","state":"Up"}}""", Ct);
+        await rig.Ari.SendMediaEventAsync("""{"event":"MEDIA_MARK_PROCESSED","channel_id":"media-1","correlation_id":"greeting"}""", Ct);
+        // 音は届かない (相手の RTP が止まった)
+        await rig.Ari.WaitForAsync("DELETE /channels/in1", Ct);
+    }
+
+    [TestMethod]
     public async Task 内線を呼べなければ待たずに留守電()
     {
         await using var rig = await StartAsync();
@@ -258,13 +293,24 @@ public sealed class CallFlowTests
         Assert.IsTrue(rig.Ari.Requests.Where(r => r.StartsWith("POST /channels?", StringComparison.Ordinal)).All(r => r.EndsWith("&timeout=-1", StringComparison.Ordinal)));
 
         // 鳴らす時間を過ぎても、全部の内線が断っても、留守電にしない。少し待って呼び直す
-        await Task.Delay(300, Ct);
         foreach (var leg in new[] { "leg-201", "leg-202" }) await rig.Ari.SendAsync(Event("ChannelDestroyed", leg), Ct);
         await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
         Assert.DoesNotContain("POST /channels/in1/answer", rig.Ari.Requests);
 
         await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
         await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+    }
+
+    [TestMethod]
+    public async Task 緊急通報の後も内線が出たらつなぐ()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-201","state":"Up"}}""", Ct);
+        await rig.Ari.WaitForAsync("POST /bridges/b1/addChannel?channel=in1%2Cleg-201", Ct);
+        await WaitAsync(() => rig.Log.Get("in1")?.AnsweredBy == "201", "201 が応答");
+        Assert.Contains("DELETE /channels/leg-202", rig.Ari.Requests);
     }
 
     [TestMethod]

@@ -16,7 +16,7 @@ public sealed class Db
         {
             DataSource = path,
             ForeignKeys = true,
-            // 入れ替えの間は古いプロセスと新しいプロセスが同じファイルを開く。書くのは順番を待つ
+            // 書くのが重なったら順番を待つ
             DefaultTimeout = 5,
             Pooling = true,
         }.ToString();

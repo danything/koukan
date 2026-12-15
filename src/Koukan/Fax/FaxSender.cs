@@ -45,7 +45,7 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
     [GeneratedRegex("^0[0-9]{9,10}$")]
     private static partial Regex Domestic();
 
-    /// <summary>宛先の番号。区切り (- と空白と括弧) を落とし、0 から始まる 10 桁か 11 桁だけ通す (緊急通報・内線・700 には送らない)</summary>
+    /// <summary>宛先の番号。区切り (- と空白と括弧) を落とし、0 から始まる 10 桁か 11 桁だけ通す (緊急通報・内線には送らない)</summary>
     public static string? Number(string? input)
     {
         var n = new string((input ?? "").Where(c => c is not ('-' or ' ' or '(' or ')')).ToArray());
@@ -118,7 +118,16 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
         {
             case "StasisStart":
                 s.Answered = true;
-                await ari.ContinueAsync(ch.Id, "sendfax", "s", ct);
+                try
+                {
+                    await ari.ContinueAsync(ch.Id, "sendfax", "s", ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // 切らないと相手とつながったまま残る。結果は channel が無くなってから決まる (送れなかった)
+                    log.LogWarning("FAX {Id} を sendfax へ移せませんでした。切ります: {Message}", s.Id, ex.Message);
+                    await ari.HangupAsync(ch.Id, ct);
+                }
                 break;
             case "ChannelVarset" when e.Variable == "FAXSTATUS":
                 s.Status = e.Value;

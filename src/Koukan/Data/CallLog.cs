@@ -93,12 +93,27 @@ public sealed class CallLog(Db db)
             new { id, outcome, pages, error, at, sending = Outcomes.FaxSending });
     }
 
-    /// <summary>送っている途中で koukan が止まった FAX を、送れなかったことにする (起動のとき)</summary>
-    public void FailUnfinishedFaxes(long at)
+    /// <summary>途中で koukan が止まった着信と FAX を閉じる (起動のとき)。鳴っていたものは不在、受けていた・送っていた FAX は失敗にする</summary>
+    public void CloseUnfinished(long at)
     {
         using var c = db.Open();
-        c.Execute("UPDATE call SET outcome = @failed, error = @error, endedAt = @at WHERE outcome = @sending",
-            new { at, failed = Outcomes.FaxSendFailed, error = "送っている途中で koukan が止まりました", sending = Outcomes.FaxSending });
+        c.Execute("""
+            UPDATE call SET endedAt = @at,
+              error = CASE outcome WHEN @sending THEN @error ELSE error END,
+              outcome = CASE outcome WHEN @sending THEN @sendFailed WHEN @receiving THEN @failed WHEN @ringing THEN @missed ELSE outcome END
+            WHERE endedAt IS NULL
+            """,
+            new
+            {
+                at,
+                error = "送っている途中で koukan が止まりました",
+                sending = Outcomes.FaxSending,
+                sendFailed = Outcomes.FaxSendFailed,
+                receiving = Outcomes.FaxReceiving,
+                failed = Outcomes.FaxFailed,
+                ringing = Outcomes.Ringing,
+                missed = Outcomes.Missed,
+            });
     }
 
     /// <summary>受けた FAX と送った FAX。新しい順</summary>

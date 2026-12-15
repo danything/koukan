@@ -22,7 +22,7 @@ public sealed record CallFlowConfig(
 /// <item>最初に出た内線と bridge でつなぎ、ほかの内線は切る</item>
 /// <item>誰も出ない (時間切れ・全部の内線が断った) なら、出て案内を流し、録音する (留守電)。
 /// 緊急通報の後 (dialplan が <c>emergency=1</c> を付ける) は留守電にせず、相手が切るまで内線を呼び直す</item>
-/// <item>留守電の間に Asterisk が FAX の音を聞き分けると、channel は dialplan の fax へ移って Stasis を出る (ReceiveFax)</item>
+/// <item>Asterisk が FAX の音を聞き分けると (内線と話している間も・留守電の間も)、channel は dialplan の fax へ移って Stasis を出る (ReceiveFax)。内線は切る</item>
 /// <item>着信の channel が無くなったら、残ったファイルで結果を決めて履歴に書く (FAX の TIFF → 留守電の WAV → 出たか)</item>
 /// </list>
 /// イベントは 1 つずつ順に扱う (内線は数台なので、待ちは問題にならない)。
@@ -96,12 +96,13 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 case { Type: "StasisEnd", Channel: { } ch } when incoming.TryGetValue(ch.Id, out var call):
                     // 切れたか、FAX で dialplan の fax へ移った。FAX は受け終わって channel が無くなるのを待つ
                     call.LeftStasis = true;
-                    if (call.Voicemail && ch.Dialplan?.Exten == "fax")
+                    if (ch.Dialplan?.Exten == "fax")
                     {
                         call.Fax = true;
                         calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
                     }
-                    // 録音も止める (WAV は channel が無くなってから閉じる)
+                    // もうつなげないので内線を切り、録音も止める (WAV は channel が無くなってから閉じる)
+                    foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
                     call.Media?.End();
                     if (call.MediaChannel is { } media) await HangupQuietlyAsync(media, ct);
                     _ = WaitGoneAsync(call, ct);
@@ -218,7 +219,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
         try
         {
-            if (!call.Finished && call.AnsweredLeg is null && !call.Voicemail) await VoicemailAsync(call, ct);
+            if (!call.Finished && !call.LeftStasis && call.AnsweredLeg is null && !call.Voicemail) await VoicemailAsync(call, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -278,7 +279,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
     {
         call.Legs.Remove(leg);
         legs.Remove(leg);
-        await ari.HangupAsync(leg, ct);
+        await HangupQuietlyAsync(leg, ct);
     }
 
     async Task LegGoneAsync(Incoming call, string leg, CancellationToken ct)
@@ -307,14 +308,16 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
         try
         {
-            await ari.AnswerAsync(call.Id, ct);
             var greeting = await File.ReadAllBytesAsync(config.Greeting, ct);
+            await ari.AnswerAsync(call.Id, ct);
             var (channel, connection) = await ari.ExternalMediaAsync(call.Id, ct);
             call.MediaChannel = channel;
             var media = await VoicemailMedia.ConnectAsync(ari.MediaUri(connection), greeting, Path.Combine(config.SpoolDir, VoicemailFile(call.Id)),
                 config.VoicemailMaxSeconds, SilenceTimeout, MediaTimeout, ct);
             call.Media = media;
-            _ = WaitRecordedAsync(call, media, ct);
+            // 案内とピーと録る長さ。相手の RTP が止まると音が届かず長さも無音も数えられないので、時計でも切る
+            var limit = TimeSpan.FromSeconds((double)greeting.Length / Ulaw.Rate + 1 + config.VoicemailMaxSeconds);
+            _ = WaitRecordedAsync(call, media, limit, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
@@ -347,12 +350,18 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
     }
 
-    /// <summary>録音が終わったら (時間・無音・#・WebSocket が閉じた) 着信を切る。結果は channel が無くなってから決める</summary>
-    async Task WaitRecordedAsync(Incoming call, VoicemailMedia media, CancellationToken ct)
+    /// <summary>録音が終わったら (時間・無音・#・WebSocket が閉じた・<paramref name="limit"/> を過ぎた) 着信を切る。結果は channel が無くなってから決める</summary>
+    async Task WaitRecordedAsync(Incoming call, VoicemailMedia media, TimeSpan limit, CancellationToken ct)
     {
         try
         {
-            await media.Ended.WaitAsync(ct);
+            try
+            {
+                await media.Ended.WaitAsync(limit, ct);
+            }
+            catch (TimeoutException)
+            {
+            }
             if (media.Error is { } error) log.LogWarning("着信 {Id} の留守電を書けませんでした: {Message}", call.Id, error.Message);
             await gate.WaitAsync(ct);
             try
@@ -424,15 +433,13 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
 
         // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)
         calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        if (call.Voicemail)
-        {
-            var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
-            var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
-            if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
-            else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
-            else if (voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
-            else calls.SetOutcome(call.Id, Outcomes.Missed);
-        }
+        // FAX は内線が出た後にも来る
+        var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
+        var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
+        if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
+        else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
+        else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
+        else if (call.Voicemail) calls.SetOutcome(call.Id, Outcomes.Missed);
         // 知らせ (Web Push) は待たない (次のイベントを止めない)
         if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
 

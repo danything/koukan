@@ -34,6 +34,10 @@ public sealed class LoginTests
             Assert.Contains(Uri.EscapeDataString($"{host.Url}/login/callback"), location);
             Assert.Contains("code_challenge=", location);
         }
+        // 画面のスクリプト (fetch) が送る FAX は 401
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/fax/send") { Content = new MultipartFormDataContent() };
+        req.Headers.Add("Origin", host.Url);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await host.Http.SendAsync(req, Ct)).StatusCode);
     }
 
     [TestMethod]
