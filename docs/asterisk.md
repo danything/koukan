@@ -83,7 +83,7 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 - [ ] 外から家の番号にかけると 201〜204 が鳴る。出て話せる (μ-law と Opus・G.722 の変換)
 - [ ] 20 秒出ないと留守電になる。`voicemail/koukan/200/INBOX/` に wav が残る。700 で聞ける
 - [ ] 内線から 0 で始まる番号と 1 で始まる番号 (117 など) にかけられる。相手に家の番号が出る
-- [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
+- [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 (184・186 付きも) は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
 - [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `recording/fax/` に tif が残り、枚数が合う。spandsp の TIFF は白が 0 (PhotometricInterpretation = WhiteIsZero) なので、koukan の PDF で白黒が逆になっていないかを目で見る
 - [ ] koukan の画面から FAX を送れる。相手の FAX 機に全部のページが届き、履歴が「送った」と枚数になる。話し中の番号へは「話し中」になる (手元では偽の HGW (ReceiveFAX をする 2 台目の Asterisk) へ送れることまで確かめた)
 - [ ] 外 (携帯の網) の Groundwire から SIPIS 経由で登録でき、着信のプッシュが届く。音が両方向に出る
