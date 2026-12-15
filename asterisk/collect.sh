@@ -10,7 +10,6 @@ mkdir -p "$out/usr/sbin" "$out$lib" "$out/usr/lib/asterisk" \
 
 cp /usr/sbin/asterisk "$out/usr/sbin/"
 cp -r /usr/lib/asterisk/modules "$out/usr/lib/asterisk/"
-cp -r /var/lib/asterisk/sounds "$out/var/lib/asterisk/"
 
 # libasterisk*.so と spandsp は /usr/lib に入るが、ほかと同じ multiarch の場所に置く
 targets="/usr/sbin/asterisk $(ls /usr/lib/libasterisk*.so.* /usr/lib/asterisk/modules/*.so)"

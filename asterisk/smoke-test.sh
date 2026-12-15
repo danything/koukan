@@ -46,7 +46,7 @@ done
 cli 'core show version'
 modules=$(cli 'module show')
 for m in chan_pjsip res_pjsip res_srtp res_rtp_asterisk codec_opus_open_source codec_g722 codec_ulaw \
-  res_fax res_fax_spandsp app_voicemail app_dial res_ari res_http_websocket res_security_log pbx_config func_db \
+  res_fax res_fax_spandsp app_stasis app_dial res_ari res_http_websocket res_security_log pbx_config func_db \
   chan_websocket; do
   # 状態の列は Running か Not Running
   if ! echo "$modules" | grep -E "^$m\.so " | grep -v 'Not Running' | grep -q 'Running'; then
@@ -78,15 +78,17 @@ if [ -n "$secrets" ]; then
     cli "dialplan show $x@from-ext" | grep -q 'Hangup(21)' || { echo "断らない: $x" >&2; exit 1; }
   done
 
-  # 着信は内線が無ければ留守電に出る。緊急通報の後は出ずに鳴り続け、時間を過ぎると留守電に戻る
-  call() { "$docker" exec "$name" /usr/local/bin/sipp 127.0.0.1:5060 -sf "/sipp/$1.xml" -m 1 -p 5070 -nostdin -timeout 30s >/dev/null; }
-  call answered || { echo "着信が留守電に出ない" >&2; exit 1; }
+  # 着信は koukan (Stasis のアプリ) に渡る。ここに koukan は居ないので 603 で断られる。
+  # 緊急通報の後かは引数で渡る (dialplan が AstDB の時刻と比べる)
+  call() { "$docker" exec "$name" /usr/local/bin/sipp 127.0.0.1:5060 -sf /sipp/stasis.xml -m 1 -p 5070 -nostdin -timeout 30s >/dev/null; }
+  # ログの色 (エスケープ) を落としてから、Stasis に渡した引数を数える
+  stasis() { "$docker" logs "$name" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -cF "\"koukan,incoming,emergency=$1\""; }
+  call || { echo "着信が Stasis に渡らない" >&2; exit 1; }
+  [ "$(stasis 0)" = 1 ] || { echo "着信が emergency=0 で Stasis に渡らない" >&2; exit 1; }
   # 緊急通報はかけたときと切れたときに時刻を残す。ここでは今かけたことにする
   cli "dialplan show emergency" | grep -cF 'Set(DB(koukan/emergency)=${EPOCH})' | grep -qx 2 || { echo "緊急通報の時刻を残さない" >&2; exit 1; }
   cli "database put koukan emergency $(date +%s)" >/dev/null
-  call ringing || { echo "緊急通報の後の着信が留守電に回った" >&2; exit 1; }
-  # 鳴っている間 (6 秒) に過ぎる短い時間にして、留守電に戻るのを見る
-  cli 'dialplan set global EMERGENCY_SECONDS 3' >/dev/null
-  call answered || { echo "時間を過ぎても留守電に戻らない" >&2; exit 1; }
+  call || { echo "緊急通報の後の着信が Stasis に渡らない" >&2; exit 1; }
+  [ "$(stasis 1)" = 1 ] || { echo "緊急通報の後の着信が emergency=1 にならない" >&2; exit 1; }
 fi
 echo "ok"
