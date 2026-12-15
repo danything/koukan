@@ -176,7 +176,7 @@ public sealed class CallFlowTests
         await Task.Delay(300, Ct);
         foreach (var leg in new[] { "leg-201", "leg-202", "leg-203", "leg-204" }) await rig.Ari.SendAsync(Event("ChannelDestroyed", leg), Ct);
         await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
-        Assert.IsFalse(rig.Ari.Requests.Any(r => r.StartsWith("POST /channels/in1/answer", StringComparison.Ordinal)));
+        Assert.DoesNotContain("POST /channels/in1/answer", rig.Ari.Requests);
 
         await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
         await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
