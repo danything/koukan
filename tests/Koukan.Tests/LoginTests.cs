@@ -44,7 +44,7 @@ public sealed class LoginTests
         Assert.AreEqual(HttpStatusCode.OK, home.StatusCode);
         var html = await home.Content.ReadAsStringAsync(Ct);
         // 日本語は &#x..; にしない
-        Assert.Contains("テスト 太郎 でログインしています", html);
+        Assert.Contains("<span class=\"muted\">テスト 太郎</span>", html);
         Assert.AreEqual("frame-ancestors 'none'", home.Headers.GetValues("Content-Security-Policy").Single().Split("; ")[1]);
 
         var logout = new HttpRequestMessage(HttpMethod.Post, "/logout");

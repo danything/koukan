@@ -1,0 +1,20 @@
+@inherits RazorSlice<IReadOnlyList<Call>>
+@implements IUsesLayout<Layout, LayoutModel>
+@functions {
+    public LayoutModel LayoutModel => new("留守電", "/voicemail");
+}
+<h1>留守電</h1>
+@if (Model.Count == 0)
+{
+    <p class="muted">留守電はありません。</p>
+}
+<ul class="rows">
+    @foreach (var c in Model)
+    {
+        <li>
+            <div>@Format.Who(c)</div>
+            <div class="muted">@Format.Time(c.StartedAt)</div>
+            <audio controls preload="none" src="/voicemail/@(Uri.EscapeDataString(c.Id)).wav"></audio>
+        </li>
+    }
+</ul>
