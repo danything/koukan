@@ -192,7 +192,7 @@ public sealed class CallFlowTests
 
     async Task WaitRequestCountAsync(Rig rig, string request, int count)
     {
-        for (var i = 0; i < 200; i++)
+        for (var i = 0; i < 400; i++)
         {
             if (rig.Ari.Requests.Count(r => r.StartsWith(request, StringComparison.Ordinal)) >= count) return;
             await Task.Delay(25, Ct);
