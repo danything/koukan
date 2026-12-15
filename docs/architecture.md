@@ -35,6 +35,18 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 - Asterisk と koukan は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
 - 録音と FAX のファイルは同じ PVC に置く
 
+### 着信の流れ (段階 1)
+
+音は全部 Asterisk が扱い、koukan は ARI で指図するだけ。
+
+1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (originate。出たら `dial,<着信の id>` を付けて Stasis に入る)
+2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
+3. `RING_SECONDS` (既定 25 秒) で誰も出ないか、全部の内線が断ったら、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
+4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
+5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、出た内線があれば応答、どれでもなければ不在
+
+Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既定 `koukan`)、録音のフォルダ (Asterisk の `astspooldir/recording`) を koukan の `SPOOL_DIR` と同じ PVC にすること、FAX のファイルの名前。
+
 ## 外からの接続
 
 スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW でポートを開ける。

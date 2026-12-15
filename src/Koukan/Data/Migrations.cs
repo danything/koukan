@@ -12,6 +12,20 @@ public static class Migrations
     /// <summary>i 番目 (0 から) が版 i + 1。</summary>
     public static readonly IReadOnlyList<string> Steps =
     [
+        // 版 1: 着信の履歴。留守電と FAX も同じ行 (outcome と file)
+        """
+        CREATE TABLE call (
+          id TEXT PRIMARY KEY,
+          number TEXT NOT NULL,
+          name TEXT NOT NULL,
+          startedAt INTEGER NOT NULL,
+          endedAt INTEGER,
+          answeredBy TEXT,
+          outcome TEXT NOT NULL,
+          file TEXT
+        );
+        CREATE INDEX call_started ON call(startedAt);
+        """,
     ];
 
     public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");

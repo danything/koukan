@@ -1,0 +1,76 @@
+namespace Koukan.Data;
+
+/// <summary>着信 1 件 (call の行)。時刻は UNIX ミリ秒</summary>
+public sealed class Call
+{
+    /// <summary>HGW から来た channel の id (Asterisk の UNIQUEID)</summary>
+    public string Id { get; set; } = "";
+    public string Number { get; set; } = "";
+    public string Name { get; set; } = "";
+    public long StartedAt { get; set; }
+    public long? EndedAt { get; set; }
+    /// <summary>出た内線 (PJSIP/201 なら 201)</summary>
+    public string? AnsweredBy { get; set; }
+    /// <summary><see cref="Outcomes"/> のどれか</summary>
+    public string Outcome { get; set; } = Outcomes.Ringing;
+    /// <summary>留守電の WAV か FAX の TIFF の、SPOOL_DIR から見た場所 (voicemail/&lt;id&gt;.wav など)</summary>
+    public string? File { get; set; }
+}
+
+public static class Outcomes
+{
+    public const string Ringing = "ringing";
+    public const string Answered = "answered";
+    /// <summary>誰も出ず、留守電も残さずに切れた</summary>
+    public const string Missed = "missed";
+    public const string Voicemail = "voicemail";
+    /// <summary>FAX を受けている (Asterisk の dialplan に渡した)</summary>
+    public const string FaxReceiving = "fax-receiving";
+    public const string Fax = "fax";
+    /// <summary>FAX を受けようとしたが、ファイルが残らなかった</summary>
+    public const string FaxFailed = "fax-failed";
+}
+
+/// <summary>着信の履歴 (call の表)</summary>
+public sealed class CallLog(Db db)
+{
+    public void Start(string id, string number, string name, long at)
+    {
+        using var c = db.Open();
+        c.Execute("INSERT OR IGNORE INTO call (id, number, name, startedAt, outcome) VALUES (@id, @number, @name, @at, @outcome)",
+            new { id, number, name, at, outcome = Outcomes.Ringing });
+    }
+
+    public void Answer(string id, string by)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE call SET outcome = @outcome, answeredBy = @by WHERE id = @id", new { id, by, outcome = Outcomes.Answered });
+    }
+
+    public void SetOutcome(string id, string outcome, string? file = null)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE call SET outcome = @outcome, file = coalesce(@file, file) WHERE id = @id", new { id, outcome, file });
+    }
+
+    /// <summary>切れた。まだ鳴っていた着信は missed にする</summary>
+    public void End(string id, long at)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE call SET endedAt = coalesce(endedAt, @at), outcome = CASE outcome WHEN @ringing THEN @missed ELSE outcome END WHERE id = @id",
+            new { id, at, ringing = Outcomes.Ringing, missed = Outcomes.Missed });
+    }
+
+    public Call? Get(string id)
+    {
+        using var c = db.Open();
+        return c.Query<Call>("SELECT * FROM call WHERE id = @id", Sql.Args(new { id })).SingleOrDefault();
+    }
+
+    /// <summary>新しい順</summary>
+    public List<Call> List(int limit = 200, string? outcome = null)
+    {
+        using var c = db.Open();
+        return c.Query<Call>("SELECT * FROM call WHERE @outcome IS NULL OR outcome = @outcome ORDER BY startedAt DESC LIMIT @limit", Sql.Args(new { outcome, limit }));
+    }
+}
