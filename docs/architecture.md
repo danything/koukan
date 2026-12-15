@@ -5,7 +5,7 @@
 ## 目的
 
 - ひかり電話の着信を、スマホの内線 (Groundwire) で受けて、かける
-- 留守電を WAV で、FAX を PDF でメールに届ける
+- 留守電と FAX は koukan の画面 (PWA) で聞いて読む。届いたら Web Push で知らせる
 - 設定は全部 Git に置く (gitops)。画面は見るためだけにし、ログインは OIDC
 - 1 回線・内線 3〜4 台の規模。業務用の機能 (キュー・会議・課金) は作らない
 
@@ -17,7 +17,7 @@
 - HGW は LAN の中からしか登録を受けない。**PBX は HGW と同じ LAN に置く**
 - LAN 側は UDP の SIP と G.711 μ-law。TLS と SRTP は使えない
 - FAX も G.711 のまま音声として届く前提にする (HGW の LAN 側の T.38 は当てにしない)
-- 内線番号とパスワードは HGW の画面で作り、Git には暗号化して置く (sops)
+- HGW 側の内線番号とパスワードは HGW の画面で作り、Git には暗号化して置く (sops)
 
 ## 構成 (段階 1〜2)
 
@@ -28,20 +28,54 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
                           ▼  │
                     koukan (.NET)
                      ├ 着信の流れを決める
-                     ├ 留守電 → WAV をメール
-                     ├ FAX → PDF をメール
-                     └ 画面 (履歴・留守電・FAX の一覧、OIDC)
+                     ├ 留守電・FAX を受けて PWA に通知 (Web Push)
+                     └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
 ```
 
 - Asterisk と koukan は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
 - 録音と FAX のファイルは同じ PVC に置く
+
+## 外からの接続
+
+スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW でポートを開ける。
+
+- 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
+- IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す。登録に続けて失敗したアドレスは締め出す (段階 0〜2 は Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl に書いて読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
+- SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
+- 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
+
+## 番号
+
+| 番号 | 使い道 |
+|---|---|
+| 201〜204 | PBX の内線 (スマホなど) |
+| 700 | 留守電を聞く |
+| 0 か 1 から始まる番号 | HGW から外へ |
+
+内線は 2 から始める。1 から始めると、110・119 などの特番とぶつかる。
+
+## 音声のコーデック
+
+スマホと PBX の間は Opus、だめなら G.722、最後に G.711 μ-law。HGW との間は G.711 μ-law なので、外線は PBX で変換する。
+
+| コーデック | 標本化 | Groundwire | 決め手 |
+|---|---|---|---|
+| Opus | 8〜48 kHz | ○ | 新しい。携帯の網でも欠けに強い (FEC・PLC)。ビットレートを下げられる |
+| G.722 | 16 kHz | ○ | 広帯域で軽い。欠けに弱い |
+| G.711 μ-law | 8 kHz | ○ | HGW と同じ。変換が要らない。帯域を食う |
+| AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と Asterisk が持たない |
+| G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
+
+- Asterisk の Opus の変換は、オープンソース版 (traud/asterisk-opus) を使う。いまの Asterisk で動くかは段階 0 で確かめる (Digium の配布物は EULA で、公開するイメージに入れて配れない)
+- Opus 1.5 の DRED は両端が対応しないと効かない。段階 3 で koukan が音声を持つときに考える
 
 ## 置き換えの段階
 
 | 段階 | Asterisk | koukan (.NET) |
 |---|---|---|
 | 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
-| 1 | SIP・RTP・FAX | ARI で着信の流れを決める。留守電と FAX のメール、画面、OIDC |
+| 1 | SIP・RTP・FAX | ARI で着信の流れを決める。画面、OIDC、Web Push |
 | 2 | SIP・RTP・FAX | 音声 (ARI の外部メディアで RTP を受ける)。案内、録音 |
 | 3 | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
 | 4 | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
@@ -50,21 +84,32 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 ## .NET の決まり
 
-- aizuchi と同じ形: `Directory.Build.props`、Native AOT、distroless (chiseled)、テストは TUnit
-- 画面は noren と同じ Blazor の静的 SSR。ログインは Microsoft の OpenIdConnect で Entra ID
-- メールはクラスタの smtp-relay に SMTP で渡す
-- ARI のクライアントは自前で書く (`HttpClient` と `ClientWebSocket`)。既存の .NET の ARI クライアント (AsterNET.ARI) は 2020 年から更新が無い
-- SIP と RTP のライブラリは段階 3 で決める。SIPSorcery は追加の利用制限があり AGPL と両立しないので使わない
-- 依存を足すときは、候補を 4〜5 個比べてから
+- aizuchi・noren と同じ形: `Directory.Build.props`、Native AOT (警告 0)、distroless (chiseled)、テストは TUnit
+- 画面は noren と同じく RazorSlices と最小 API (Blazor は Native AOT に対応しない)。PWA にする
+- ログインは Microsoft の OpenIdConnect で Entra ID
+
+## 依存
+
+標準のライブラリと短い自前のコードで足りるものは、ライブラリを入れない。入れるときは、自前で書く場合と、同じ種類のライブラリ 4〜5 個を比べる。
+
+| 用途 | 決めたもの | 比べたもの |
+|---|---|---|
+| ARI (Asterisk の REST と WebSocket) | 自前 (`HttpClient`・`ClientWebSocket`・System.Text.Json のソース生成) | AsterNET.ARI (MIT、NuGet の最後は 2018 年、Native AOT に対応しない)・AsterNET (MIT、AMI だけ、2023 年から止まっている)・Sufficit.Asterisk.* (AMI と FastAGI だけ)。使う API は 10 個ほど |
+| Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
+| FAX の PDF | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
+| 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
+| ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
+| 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
+| テスト | TUnit | 配るイメージには入らない |
+
+段階 3〜4 で決めるもの (そのときに比べる):
+
+- SIP と RTP: 自前・pjsua2 (pjproject、GPL と商用の二重ライセンス、C)・SIPSorcery (BSD-3 に追加の利用制限があり AGPL と両立しないので候補から外す)
+- Opus: Concentus (C# だけで書いた移植、BSD-3)・libopus を P/Invoke (DRED はこちらだけ)
+- FAX の信号処理: spandsp を P/Invoke (LGPL-2.1)・自前 (T.30 と V.17 などのモデムで重い)
 
 ## 使わないもの
 
 - FreePBX: 設定がデータベースにあり、Git に置けない
 - MikoPBX: OIDC が無い。FAX は標準に無く、dialplan を手で足す
 - rustpbx: 留守電が有料版 (Commerce) だけ
-
-## 決めていないこと
-
-- 外 (SIPIS とスマホ) から PBX への届け方 (HGW のポート開放か、ほかの道か)
-- HGW と同じ LAN に置くノード (いまのサーバーを移すか、2 台目を置くか)
-- 内線番号
