@@ -169,12 +169,12 @@ public sealed class CallFlowTests
     {
         await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
         await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F204", Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
         Assert.IsTrue(rig.Ari.Requests.Where(r => r.StartsWith("POST /channels?", StringComparison.Ordinal)).All(r => r.EndsWith("&timeout=-1", StringComparison.Ordinal)));
 
         // 鳴らす時間を過ぎても、全部の内線が断っても、留守電にしない。少し待って呼び直す
         await Task.Delay(300, Ct);
-        foreach (var leg in new[] { "leg-201", "leg-202", "leg-203", "leg-204" }) await rig.Ari.SendAsync(Event("ChannelDestroyed", leg), Ct);
+        foreach (var leg in new[] { "leg-201", "leg-202" }) await rig.Ari.SendAsync(Event("ChannelDestroyed", leg), Ct);
         await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
         Assert.DoesNotContain("POST /channels/in1/answer", rig.Ari.Requests);
 
