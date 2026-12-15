@@ -17,7 +17,7 @@ async function show(reg) {
   // サーバーが購読を失っていても (DB を作り直したときなど) 届くように、開くたびに送り直す (サーバーは上書き)
   if (sub) await post("/push/subscribe", sub.toJSON()).catch(() => {});
   toggle.checked = Boolean(sub);
-  state.textContent = sub ? "留守電と FAX が届いたら、この端末に知らせます。" : "この端末には知らせていません。";
+  state.textContent = "留守電と FAX が届いたら知らせます。";
   toggle.disabled = false;
 }
 
