@@ -51,7 +51,6 @@ public static class Migrations
 
     /// <summary>
     /// 足りない版を流す。版ごとに 1 つのトランザクションで、途中で落ちたらその版は戻る。
-    /// 入れ替えの数秒間は古いプロセスと新しいプロセスが同じファイルを開くので、<c>BEGIN IMMEDIATE</c> で書く権利を取ってから版を読み直す
     /// </summary>
     public static void Run(SqliteConnection c, IReadOnlyList<string> steps)
     {

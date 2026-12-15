@@ -1,6 +1,6 @@
 {{- $sel := dict "root" . "component" "asterisk" }}
 # Asterisk。SIP と RTP を NAT させないので hostNetwork (docs/architecture.md)。
-# ノードで待つのは 5060/UDP (HGW)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP)。ARI と AMI は 127.0.0.1 だけ
+# ノードで待つのは 5060/UDP (HGW)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP)。ARI は 127.0.0.1 だけ
 apiVersion: apps/v1
 kind: Deployment
 metadata:

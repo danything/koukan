@@ -31,7 +31,8 @@ public sealed class VoicemailMedia : IAsyncDisposable
     FileStream? wav;
     int written;
     int silent;
-    volatile bool recording;
+    /// <summary>案内を流し終えた (MEDIA_MARK_PROCESSED)。録るのは録り終える前だけ (<see cref="Recording"/>)</summary>
+    volatile bool greeted;
 
     VoicemailMedia(ClientWebSocket ws, byte[] greeting, string wavPath, int maxSeconds, TimeSpan silence)
     {
@@ -135,7 +136,7 @@ public sealed class VoicemailMedia : IAsyncDisposable
                     length += result.Count;
                 }
                 if (result.MessageType == WebSocketMessageType.Text) OnEvent(buffer.AsSpan(0, length));
-                else if (recording) await RecordAsync(buffer.AsMemory(0, length));
+                else if (Recording) await RecordAsync(buffer.AsMemory(0, length));
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or WebSocketException)
@@ -148,7 +149,6 @@ public sealed class VoicemailMedia : IAsyncDisposable
         }
         finally
         {
-            recording = false;
             ended.TrySetResult();
         }
     }
@@ -178,10 +178,10 @@ public sealed class VoicemailMedia : IAsyncDisposable
                 flow.TrySetResult();
                 break;
             case "MEDIA_MARK_PROCESSED":
-                recording = true;
+                greeted = true;
                 break;
             // # で録り終える
-            case "DTMF_END" when digit == "#" && recording:
+            case "DTMF_END" when digit == "#" && Recording:
                 End();
                 break;
         }
@@ -212,11 +212,9 @@ public sealed class VoicemailMedia : IAsyncDisposable
     }
 
     /// <summary>録り終える。案内の途中なら録らずに終える</summary>
-    public void End()
-    {
-        recording = false;
-        ended.TrySetResult();
-    }
+    public void End() => ended.TrySetResult();
+
+    bool Recording => greeted && !ended.Task.IsCompleted;
 
     /// <summary>止めて、WAV を閉じる (頭に大きさを書く)。WebSocket も閉じる</summary>
     public async ValueTask DisposeAsync()

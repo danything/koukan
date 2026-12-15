@@ -18,7 +18,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | Secret (values) | キー |
 |---|---|
 | `secrets.koukan` (`koukan`) | `oidc-client-secret`・`ari-password` (`ari.conf` の password と同じ値) |
-| `secrets.asterisk` (`koukan-asterisk`) | `pjsip.conf`・`ari.conf`・`manager.conf` ([例](../../asterisk/config/secrets.example/))。Asterisk の `/run/secrets/koukan/` に出る |
+| `secrets.asterisk` (`koukan-asterisk`) | `pjsip.conf`・`ari.conf` ([例](../../asterisk/config/secrets.example/))。Asterisk の `/run/secrets/koukan/` に出る |
 | `tls.secretName` (`koukan-sip-tls`) | `tls.crt`・`tls.key`。`tls.certificate.enabled` なら cert-manager が作る |
 
 ## values

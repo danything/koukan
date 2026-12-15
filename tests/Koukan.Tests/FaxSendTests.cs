@@ -78,7 +78,6 @@ public sealed class FaxSendTests
     [DataRow("(045) 123 4567", "0451234567")]
     [DataRow("110", null)]
     [DataRow("201", null)]
-    [DataRow("700", null)]
     [DataRow("1840312345678", null)]
     [DataRow("031234567", null)]
     [DataRow("031234567890", null)]
@@ -171,6 +170,20 @@ public sealed class FaxSendTests
     }
 
     [TestMethod]
+    public async Task sendfaxへ移せなければ切る()
+    {
+        await using var rig = await StartAsync();
+        using (var res = await SendAsync(rig, "0312345678", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+        var id = rig.Log.ListFax().Single().Id;
+        rig.Ari.Failing[$"POST /channels/{id}/continue"] = true;
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0312345678", Ct);
+        await rig.Ari.SendAsync($$$"""{"type":"StasisStart","args":["sendfax","{{{id}}}"],"channel":{"id":"{{{id}}}","state":"Up"}}""", Ct);
+        await rig.Ari.WaitForAsync($"DELETE /channels/{id}", Ct);
+        await rig.Ari.SendAsync(Destroyed(id, 16), Ct);
+        await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct);
+    }
+
+    [TestMethod]
     public async Task 発信が失敗しても回線を返して次を送る()
     {
         await using var rig = await StartAsync();
@@ -203,15 +216,26 @@ public sealed class FaxSendTests
     }
 
     [TestMethod]
-    public void 止まる前に送っていたFAXは起動のときに失敗にする()
+    public void 止まる前の着信とFAXは起動のときに閉じる()
     {
         using var temp = new Temp();
         var log = new CallLog(new Db(temp.Path("koukan.db")));
         log.StartFax("f1", "0312345678", "fax/out/f1.pdf", 1);
-        log.FailUnfinishedFaxes(2);
+        log.Start("in1", "0312345678", "", 1);
+        log.Start("in2", "0312345678", "", 1);
+        log.SetOutcome("in2", Outcomes.FaxReceiving);
+        log.Start("in3", "0312345678", "", 1);
+        log.Answer("in3", "201");
+        log.End("in3", 1);
+        log.CloseUnfinished(2);
         var call = log.Get("f1")!;
         Assert.AreEqual(Outcomes.FaxSendFailed, call.Outcome);
         Assert.AreEqual(2, call.EndedAt);
+        Assert.AreEqual(Outcomes.Missed, log.Get("in1")!.Outcome);
+        Assert.AreEqual(Outcomes.FaxFailed, log.Get("in2")!.Outcome);
+        Assert.AreEqual(2, log.Get("in2")!.EndedAt);
+        Assert.AreEqual(Outcomes.Answered, log.Get("in3")!.Outcome);
+        Assert.AreEqual(1, log.Get("in3")!.EndedAt);
         // 決まった結果は後から変えない
         log.FinishFax("f1", Outcomes.FaxSent, 2, null, 3);
         Assert.AreEqual(Outcomes.FaxSendFailed, log.Get("f1")!.Outcome);

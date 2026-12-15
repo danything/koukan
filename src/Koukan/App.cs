@@ -54,7 +54,7 @@ public static class App
 
         var app = builder.Build();
         CreateSpoolDirs(config.Calls.SpoolDir);
-        app.Services.GetRequiredService<CallLog>().FailUnfinishedFaxes(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        app.Services.GetRequiredService<CallLog>().CloseUnfinished(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (config.Ari is null) app.Logger.LogWarning("ARI_URL が空です。着信の流れは動かしません (画面だけ)");
         else
         {
@@ -90,8 +90,8 @@ public static class App
     }
 
     /// <summary>
-    /// SPOOL_DIR の fax/・fax/out/ (送るもの)・voicemail/ を作る。空の PVC には無く、無いと Asterisk が FAX を受けられない (段階 2 は koukan が留守電を書く)。
-    /// fax/ と voicemail/ には Asterisk (別の uid) も書くので、作ったときはグループも書けるようにし、グループを引き継がせる (PVC の fsGroup)
+    /// SPOOL_DIR の fax/・fax/out/ (送るもの)・voicemail/ を作る。空の PVC には無く、無いと Asterisk が FAX を受けられない。
+    /// fax/ には Asterisk (別の uid) も書くので、作ったときはグループも書けるようにし、グループを引き継がせる (PVC の fsGroup)
     /// </summary>
     static void CreateSpoolDirs(string spool)
     {

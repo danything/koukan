@@ -19,7 +19,7 @@
 - FAX も G.711 のまま音声として届く前提にする (HGW の LAN 側の T.38 は当てにしない)
 - HGW 側の内線番号とパスワードは HGW の画面で作り、Git には暗号化して置く (sops)
 
-## 構成 (段階 2)
+## 構成
 
 ```
 HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
@@ -41,13 +41,13 @@ SIP・RTP・FAX は Asterisk が扱い、koukan は ARI で指図する。留守
 
 1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (originate。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
-3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て留守電にする ([下](#留守電))
-4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`。留守電の bridge の中でも効く)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
-5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする)
+3. `RING_SECONDS` (既定 20 秒。FAX の送り手が諦める前に留守電に出る) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て留守電にする ([下](#留守電))
+4. FAX は Asterisk が聞き分ける (HGW の endpoint の `fax_detect`。内線と話している間も留守電の間も効く)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する。koukan は内線を切る
+5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする)。koukan が止まっていた間に終わらなかった着信は、次の起動で不在 (FAX は失敗) にする
 
-Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
+Asterisk との決まり (アプリの名前・ファイルの置き場所・FAX を送る道) は [asterisk.md](asterisk.md#koukan-とつなぐ)。
 
-`fax/`・`fax/out/`・`voicemail/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。`fax/` には Asterisk (別の uid) が書くので、作るときにグループも書けるようにする (2775。Pod の fsGroup をそろえる)。鳴らす秒数は 20 秒 (FAX の送り手が諦める前に留守電に出る)。
+`fax/`・`fax/out/`・`voicemail/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。`fax/` には Asterisk (別の uid) が書くので、作るときにグループも書けるようにする (2775。Pod の fsGroup をそろえる)。
 
 ### 留守電
 
@@ -58,7 +58,7 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 
 `GREETING` は 8 kHz の μ-law の生のファイル (Asterisk の `.ulaw`)。既定はイメージに入れた `vm-intro.ulaw` (core-sounds-ja。CC BY-SA 3.0 の表示もイメージに入れる)。
 
-Asterisk の `chan_websocket` (と、それが要る `res_websocket_client`) を使う。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。着信と WebSocket の 2 つだけの bridge は相手の音をそのまま渡すので、相手の RTP が止まっている間は何も届かない (無音の 10 秒は数えない。上限か相手が切れば終わる)。
+Asterisk の `chan_websocket` (と、それが要る `res_websocket_client`) を使う。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。着信と WebSocket の 2 つだけの bridge は相手の音をそのまま渡すので、相手の RTP が止まると何も届かず、長さも無音も数えられない。なので koukan は時計でも切る (案内の長さ + 2 秒 + `VOICEMAIL_MAX_SECONDS`)。
 
 RTP と音の扱い:
 
@@ -76,17 +76,17 @@ RTP と音の扱い:
 1. 画面で PDF か画像を選び (1 ファイル 20 MB・50 ページまで)、宛先の番号を入れる。画像はブラウザの canvas で JPEG にして送る (サーバーは画像を読まない)
 2. koukan は JPEG を 1 枚の PDF に包み (DCTDecode。描き直さない)、PDF を PDFium で 1 ページずつ絵にする (204×196 dpi、幅 1728 点、灰色。横長のページは 90° 回して縦にする)。イメージにフォントは入れないので、フォントを埋め込んでいない PDF は字が出ない。PDFium は koukan 自身を別のプロセスとして起こして動かし、壊れた PDF で落ちても、時間 (1 ページ 10 秒) を超えても、koukan は落ちない
 3. しきい値 (128、固定) で白黒にし (文字がにじまない。送るのは文書が主なので、写真のためのディザは入れない)、圧縮しない TIFF を書く (幅 1728、XResolution 204、YResolution 196、ResolutionUnit inch)。符号は spandsp が相手と決めた方式で付け直す
-4. ARI で `Local/<番号>@from-ext` へ発信し (channel に `KOUKAN_OUTBOUND=yes` を付ける)、内線と同じ決まり (010 などを断る) を通して、つながったら `sendfax` で `SendFAX` する。結果 (送れた・話し中・失敗、ページ数) は channel の変数と切れた理由を ARI のイベントで受け ([asterisk.md](asterisk.md))、履歴に残し、Web Push で知らせる
+4. ARI で `Local/<番号>@from-ext` へ発信し、内線と同じ決まり (010 などを断る) を通して、つながったら `SendFAX` する ([asterisk.md](asterisk.md#koukan-とつなぐ))。結果 (送れた・話し中・失敗、ページ数) は履歴に残し、Web Push で知らせる
 5. 宛先は 0 で始まる 10 桁か 11 桁の番号だけ受け付ける (緊急通報・内線には送らない)
 6. 回線は 1 つなので、1 通ずつ送る。ファイルの失敗 (PDF でない・ページが多い・時間切れ) はその場で画面に返し、履歴には残さない。送った PDF は `fax/out/<id>.pdf` に残して画面から開け (消す決まりは容量が気になったら作る)、TIFF は送り終えたら消す。送っている途中で koukan が止まったものは、次の起動で失敗にする
 
 ## 外からの接続
 
-スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW でポートを開ける。
+スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに PBX (段階 3 からは koukan) に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので段階 3 から HGW でポートを開ける。
 
 - 開けるのは SIP の TLS (5061/TCP) と RTP (UDP、内線の台数に見合う狭い範囲) だけ。UDP の 5060 は開けない
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、締め出し、010・0570・0990 を 184・186 付きも断ること)。登録に続けて失敗したアドレスは締め出す (段階 2 までは Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl (`ban`。`/var/spool/asterisk/koukan/ban.conf` に `deny = <住所>` を書く) に足して読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、010・0570・0990 を 184・186 付きも断ること)。登録に続けて失敗したアドレスの締め出しは、koukan が登録を受け持つ段階 3 で作る。それまで 5061/TCP はインターネットに開けない
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
 - 段階 3 から、内線の TLS はクライアント証明書 (自前の CA で内線ごとに出す) も求め、無いものはパスワードを試す前に切る。digest は残す。Groundwire へはアカウントの XML の `clientCertificates` (PEM の証明書と鍵) で入れ、SIPIS も同じ証明書でつなぐので鍵は Acrobits にも渡る ([Acrobits の説明](https://doc.acrobits.net/cloudsoftphone/account/))。.NET は `SslStream` の `ClientCertificateRequired` と、自前の CA だけを信じる `X509Chain` で足りる。Groundwire で通るかは実機で確かめる
 - 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
@@ -162,7 +162,7 @@ RTP と音の扱い:
 
 `asterisk/Dockerfile` で Asterisk をソースから組み、`ghcr.io/danything/koukan-asterisk` に置く。設定は `asterisk/config/` で、家ごとの値とパスワードは Git の外 (`/run/secrets/koukan/`) から `#include` で読む。使い方は [asterisk.md](asterisk.md)。
 
-- 入れるモジュールは要るものだけ (pjsip・SRTP・Opus・G.722・FAX・ARI と外部メディアの WebSocket・AMI)。留守電 (app_voicemail) と音のファイルは入れない (留守電は koukan)。chan_sip は無い
+- 入れるモジュールは要るものだけ (pjsip・SRTP・Opus・G.722・FAX・ARI と外部メディアの WebSocket)。留守電 (app_voicemail) と音のファイルは入れない (留守電は koukan)。chan_sip は無い
 - spandsp と libsrtp もソースから組む。Debian の libsrtp2 は NSS を使い、NSS が実行時に読む部品を distroless に写しきれないので、OpenSSL で組む
 - 実行の土台は `gcr.io/distroless/cc-debian13` (nonroot)。組む側の Debian 13 と glibc が同じなので、ldd で拾った共有ライブラリをそのまま写せる。Ubuntu の chiseled は .NET 用の版 (runtime-deps) はあるが、C の汎用の土台は自分で切り出すことになる
 

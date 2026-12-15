@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# koukan の Asterisk (段階 0〜3)。ソースから組み、要るモジュールだけを入れる。
+# koukan の Asterisk。ソースから組み、要るモジュールだけを入れる。
 # 実行は distroless (glibc だけの土台)。シェルは無く、nonroot (65532) で動く。
 # 版を上げるときは、下の ARG の版と sha256 をまとめて直す。
 
@@ -57,6 +57,7 @@ RUN curl -fsSL -o asterisk-opus.tar.gz "https://github.com/traud/asterisk-opus/a
 
 # 入れるモジュール。ここに無いものは組まない (chan_sip は 21 で消えている)。
 # OPTIONAL_API はコンパイルの設定。無いと、組まない任意のモジュール (res_statsd など) が必須になる。
+# res_stasis_playback・recording・snoop は使わないが、res_ari_channels と res_ari_bridges が要る。
 ARG MODULES="\
  OPTIONAL_API \
  chan_pjsip chan_bridge_media chan_websocket res_websocket_client \
@@ -72,7 +73,7 @@ ARG MODULES="\
  res_stasis res_stasis_answer res_stasis_device_state res_stasis_playback \
  res_stasis_recording res_stasis_snoop \
  res_fax res_fax_spandsp \
- app_dial app_echo app_stasis app_verbose \
+ app_dial app_stasis app_verbose \
  func_callerid func_channel func_logic func_strings func_global func_db \
  func_pjsip_endpoint func_pjsip_contact func_pjsip_aor \
  pbx_config \
@@ -102,7 +103,7 @@ COPY --from=build /rootfs/etc /etc
 # 設定のひな形 (家ごとの値と秘密は /run/secrets/koukan/ から #include で読む)
 COPY config/*.conf /etc/asterisk/
 USER 65532:65532
-# SIP (HGW は UDP 5060、内線は TLS 5061)。RTP は rtp.conf の範囲。ARI/AMI は localhost だけ
+# SIP (HGW は UDP 5060、内線は TLS 5061)。RTP は rtp.conf の範囲。ARI は localhost だけ
 EXPOSE 5060/udp 5061/tcp
 ENTRYPOINT ["/usr/sbin/asterisk"]
 CMD ["-f"]
