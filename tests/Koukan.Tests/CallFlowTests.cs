@@ -84,7 +84,8 @@ public sealed class CallFlowTests
         await rig.Ari.WaitForAsync("POST /bridges/b1/addChannel?channel=in1%2Cleg-202", Ct);
         Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
         Assert.Contains("POST /channels/in1/answer", rig.Ari.Requests);
-        Assert.AreEqual("202", rig.Log.Get("in1")!.AnsweredBy);
+        // つなぎ終えてから応答にするので、待つ
+        await WaitAsync(() => rig.Log.Get("in1")?.AnsweredBy == "202", "202 が応答");
 
         // 内線が切ったら外線も切り、着信が無くなったら bridge を片付ける
         await rig.Ari.SendAsync(Event("ChannelDestroyed", "leg-202"), Ct);
@@ -123,7 +124,7 @@ public sealed class CallFlowTests
         await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-201"}}""", Ct);
         await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-202"}}""", Ct);
         await rig.Ari.WaitForAsync("DELETE /channels/leg-202", Ct);
-        Assert.AreEqual("201", rig.Log.Get("in1")!.AnsweredBy);
+        await WaitAsync(() => rig.Log.Get("in1")?.AnsweredBy == "201", "201 が応答");
     }
 
     [TestMethod]
