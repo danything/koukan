@@ -45,7 +45,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
 5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、出た内線があれば応答、どれでもなければ不在
 
-Asterisk と決めておくこと: Stasis のアプリの名前 (`ARI_APP`、既定 `koukan`)、録音のフォルダ (Asterisk の `astspooldir/recording`) を koukan の `SPOOL_DIR` と同じ PVC にすること、FAX のファイルの名前。
+Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じ PVC)、FAX は `fax/${UNIQUEID}.tif`。設定は `asterisk/config/` ([asterisk.md](asterisk.md))。
 
 ## 外からの接続
 

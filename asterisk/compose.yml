@@ -8,7 +8,7 @@ services:
       koukan:
         ipv4_address: 10.231.7.10
     ports:
-      - "5060:5060/udp"
+      - "127.0.0.1:5060:5060/udp"
       - "5061:5061/tcp"
       - "10000-10039:10000-10039/udp"
     volumes:

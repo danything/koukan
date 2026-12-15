@@ -53,5 +53,6 @@ if [ -n "$secrets" ]; then
   for x in 700 110 119; do
     cli "dialplan show $x@from-ext" | grep -q "'$x'" || { echo "dialplan に無い: $x" >&2; exit 1; }
   done
+  cli 'dialplan show outbound' | grep -q 'deny' || { echo "外線を断る道が無い" >&2; exit 1; }
 fi
 echo "ok"

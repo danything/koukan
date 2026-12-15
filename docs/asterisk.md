@@ -35,6 +35,12 @@
 
 留守電の案内は、700 で入って 0 → 1 で録り直せる。
 
+## koukan (段階 1) とつなぐ
+
+- `extensions.conf` の `KOUKAN_STASIS` を 1 にすると、HGW からの着信は `Stasis(koukan,incoming)` に入る。FAX を聞き分けると、Stasis の中でも `fax` へ移って同じ名前で受ける
+- koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じボリューム)。`ARI_URL` は `http://127.0.0.1:8088`、`ARI_USER` は `koukan`、`ARI_PASSWORD` は秘密の `ari.conf` と同じ値 (Asterisk の設定は環境変数を読めないので、同じ Secret からファイルと環境変数の両方に出す)
+- 留守電の案内 (koukan の `GREETING`、既定 `sound:vm-intro`) は、イメージに入れた日本語の案内 (Asterisk の core-sounds-ja、CC BY-SA 3.0) から鳴る。HGW の endpoint の言葉が `ja` なので、`vm-intro` は日本語になる
+
 ## 手元で動かす (wslc)
 
 wslc は compose を持たないので、同じことをコマンドで書く。`asterisk/` で動かす。
@@ -75,8 +81,8 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 - [ ] 外から家の番号にかけると 201〜204 が鳴る。出て話せる (μ-law と Opus・G.722 の変換)
 - [ ] 20 秒出ないと留守電になる。`voicemail/koukan/200/INBOX/` に wav が残る。700 で聞ける
 - [ ] 内線から 0 で始まる番号と 1 で始まる番号 (117 など) にかけられる。相手に家の番号が出る
-- [ ] 外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
-- [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `fax/` に tif が残り、枚数が合う
+- [ ] 010・0570・0990 は断られる。外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
+- [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `recording/fax/` に tif が残り、枚数が合う。spandsp の TIFF は白が 0 (PhotometricInterpretation = WhiteIsZero) なので、koukan の PDF で白黒が逆になっていないかを目で見る
 - [ ] 外 (携帯の網) の Groundwire から SIPIS 経由で登録でき、着信のプッシュが届く。音が両方向に出る
 - [ ] SRTP の無い呼び (Groundwire の設定で SRTP を切る) は断られる
 - [ ] 間違ったパスワードの登録が `/var/log/asterisk/security` に残る
