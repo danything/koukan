@@ -54,5 +54,8 @@ if [ -n "$secrets" ]; then
     cli "dialplan show $x@from-ext" | grep -q "'$x'" || { echo "dialplan に無い: $x" >&2; exit 1; }
   done
   cli 'dialplan show outbound' | grep -q 'deny' || { echo "外線を断る道が無い" >&2; exit 1; }
+  for x in 0101234567 0570123456 0990123456; do
+    cli "dialplan show $x@from-ext" | grep -q 'Hangup(21)' || { echo "断らない: $x" >&2; exit 1; }
+  done
 fi
 echo "ok"
