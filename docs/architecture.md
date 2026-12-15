@@ -41,7 +41,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (originate。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
-3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
+3. `RING_SECONDS` (既定 20 秒) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て案内 (`GREETING`) を流し、録音する (`voicemail/<id>.wav`、最長 `VOICEMAIL_MAX_SECONDS`)
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `faxdetect=yes`)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する
 5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、出た内線があれば応答、どれでもなければ不在
 
@@ -81,6 +81,8 @@ Asterisk と決めたこと: Stasis のアプリの名前は `koukan`、koukan �
 留守電の箱は家で 1 つ (200。かける番号ではない)。700 は暗証番号を聞かない (内線は登録で認証済み)。
 
 緊急通報 (110・118・119) は必ず外へ通し、自動で掛け直す動きは入れない (端末設備等規則。[法律と認証](legal.md))。
+
+緊急通報 (184・186 付きも) の後 30 分 (切れたときから数える) は、緊急機関からの呼び返しに出るため、着信を留守電に回さず、相手が切るまで内線を鳴らし続ける。時刻は dialplan が AstDB の `koukan/emergency` に残し、段階 1 では `Stasis(koukan,incoming,emergency=1)` で koukan に伝える。
 
 ## 音声のコーデック
 

@@ -76,7 +76,7 @@ ARG MODULES="\
  res_stasis_recording res_stasis_snoop \
  res_fax res_fax_spandsp \
  app_dial app_voicemail app_playback app_echo app_stasis app_verbose \
- func_callerid func_channel func_logic func_strings func_global \
+ func_callerid func_channel func_logic func_strings func_global func_db \
  func_pjsip_endpoint func_pjsip_contact func_pjsip_aor \
  pbx_config \
  codec_ulaw codec_g722 codec_resample codec_opus_open_source \

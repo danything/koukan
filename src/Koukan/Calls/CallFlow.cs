@@ -20,7 +20,8 @@ public sealed record CallFlowConfig(
 /// <list type="number">
 /// <item>HGW からの着信 (<c>Stasis(koukan,incoming)</c>) で、内線を全部同時に呼ぶ</item>
 /// <item>最初に出た内線と bridge でつなぎ、ほかの内線は切る</item>
-/// <item>誰も出ない (時間切れ・全部の内線が断った) なら、出て案内を流し、録音する (留守電)</item>
+/// <item>誰も出ない (時間切れ・全部の内線が断った) なら、出て案内を流し、録音する (留守電)。
+/// 緊急通報の後 (dialplan が <c>emergency=1</c> を付ける) は留守電にせず、相手が切るまで内線を呼び直す</item>
 /// <item>留守電の間に Asterisk が FAX の音を聞き分けると、channel は dialplan の fax へ移って Stasis を出る (ReceiveFax)</item>
 /// <item>着信の channel が無くなったら、残ったファイルで結果を決めて履歴に書く (FAX の TIFF → 留守電の WAV → 出たか)</item>
 /// </list>
@@ -31,9 +32,15 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
     /// <summary>留守電を残したとみなす WAV の大きさ (8 kHz・16 bit で 1 秒と頭)</summary>
     const long MinVoicemailBytes = 16_044;
 
-    sealed class Incoming(string id)
+    /// <summary>緊急通報の後に、呼べる内線が無くなってから呼び直すまで (段階 0 の dialplan と同じ)</summary>
+    static readonly TimeSpan RedialDelay = TimeSpan.FromSeconds(2);
+
+    sealed class Incoming(string id, string callerId, bool emergency)
     {
         public string Id { get; } = id;
+        public string CallerId { get; } = callerId;
+        /// <summary>緊急通報の後の着信。留守電に回さない</summary>
+        public bool Emergency { get; } = emergency;
         /// <summary>呼んでいる内線の channel → 内線の番号</summary>
         public Dictionary<string, string> Legs { get; } = [];
         public string? AnsweredLeg { get; set; }
@@ -64,8 +71,8 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         {
             switch (e)
             {
-                case { Type: "StasisStart", Channel: { } ch, Args: ["incoming", ..] }:
-                    await StartAsync(ch, ct);
+                case { Type: "StasisStart", Channel: { } ch, Args: ["incoming", .. var rest] }:
+                    await StartAsync(ch, rest.Contains("emergency=1"), ct);
                     break;
                 case { Type: "StasisStart", Channel: { } ch, Args: ["dial", var id, ..] }:
                     await LegAnsweredAsync(ch.Id, id, ct);
@@ -117,22 +124,28 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
     }
 
-    async Task StartAsync(Channel ch, CancellationToken ct)
+    async Task StartAsync(Channel ch, bool emergency, CancellationToken ct)
     {
-        var call = new Incoming(ch.Id);
-        incoming[ch.Id] = call;
         var caller = ch.Caller ?? new CallerId();
-        calls.Start(ch.Id, caller.Number, caller.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        await ari.RingAsync(ch.Id, ct);
         // 表示名は外 (HGW) から来るので、callerId の区切りになる文字と制御文字を落とす
         var name = new string(caller.Name.Where(c => !char.IsControl(c) && c is not ('"' or '<' or '>')).ToArray());
         var number = new string(caller.Number.Where(c => char.IsAsciiDigit(c) || c is '+' or '*' or '#').ToArray());
-        var callerId = name == "" ? number : $"\"{name}\" <{number}>";
+        var call = new Incoming(ch.Id, name == "" ? number : $"\"{name}\" <{number}>", emergency);
+        incoming[ch.Id] = call;
+        calls.Start(ch.Id, caller.Number, caller.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        await ari.RingAsync(ch.Id, ct);
+        await DialAsync(call, ct);
+    }
+
+    /// <summary>内線を全部呼ぶ。緊急通報の後は時間を切らない (ARI の originate の timeout -1)</summary>
+    async Task DialAsync(Incoming call, CancellationToken ct)
+    {
+        var timeout = call.Emergency ? -1 : (int)config.RingTimeout.TotalSeconds + 5;
         foreach (var endpoint in config.Extensions)
         {
             try
             {
-                var leg = await ari.OriginateAsync(endpoint, $"dial,{ch.Id}", callerId, (int)config.RingTimeout.TotalSeconds + 5, ct);
+                var leg = await ari.OriginateAsync(endpoint, $"dial,{call.Id}", call.CallerId, timeout, ct);
                 call.Legs[leg.Id] = endpoint[(endpoint.LastIndexOf('/') + 1)..];
                 legs[leg.Id] = call;
             }
@@ -141,12 +154,44 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 log.LogWarning("{Endpoint} を呼べませんでした: {Message}", endpoint, ex.Message);
             }
         }
-        if (call.Legs.Count == 0)
+        if (call.Legs.Count == 0) await NoAnswerAsync(call, ct);
+        else if (!call.Emergency) _ = RingTimeoutAsync(call, ct);
+    }
+
+    /// <summary>呼べる内線が無い。ふだんは留守電へ、緊急通報の後は少し待って呼び直す</summary>
+    async Task NoAnswerAsync(Incoming call, CancellationToken ct)
+    {
+        if (!call.Emergency)
         {
             await VoicemailAsync(call, ct);
             return;
         }
-        _ = RingTimeoutAsync(call, ct);
+        _ = RedialAsync(call, ct);
+    }
+
+    async Task RedialAsync(Incoming call, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(RedialDelay, call.Timer.Token);
+            await gate.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        try
+        {
+            if (!call.Finished && !call.LeftStasis && call.AnsweredLeg is null && call.Legs.Count == 0) await DialAsync(call, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "内線を呼び直せませんでした");
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     async Task RingTimeoutAsync(Incoming call, CancellationToken ct)
@@ -211,8 +256,8 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             await ari.HangupAsync(call.Id, ct);
             return;
         }
-        // 全部の内線が断った (話し中・登録なし) なら、待たずに留守電へ
-        if (call.Legs.Count == 0 && call.AnsweredLeg is null && !call.Voicemail && !call.LeftStasis) await VoicemailAsync(call, ct);
+        // 全部の内線が断った (話し中・登録なし) なら、時間切れを待たない
+        if (call.Legs.Count == 0 && call.AnsweredLeg is null && !call.Voicemail && !call.LeftStasis) await NoAnswerAsync(call, ct);
     }
 
     async Task VoicemailAsync(Incoming call, CancellationToken ct)

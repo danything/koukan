@@ -31,7 +31,7 @@
 
 ## 着信の流れ (段階 0)
 
-内線 201〜204 を 20 秒鳴らし、誰も出なければ留守電が出る (電話に出るまで相手に料金はかからない)。FAX の送り手は留守電の案内の間も CNG を出し続けるので、それを聞き分けて FAX を受ける。`extensions.conf` の `KOUKAN_STASIS` を 1 にすると、着信を koukan に渡す (段階 1)。
+内線 201〜204 を 20 秒鳴らし、誰も出なければ留守電が出る (電話に出るまで相手に料金はかからない)。緊急通報の後 30 分 (`EMERGENCY_SECONDS`) は留守電に回さず、相手が切るまで鳴らし続ける。FAX の送り手は留守電の案内の間も CNG を出し続けるので、それを聞き分けて FAX を受ける。`extensions.conf` の `KOUKAN_STASIS` を 1 にすると、着信を koukan に渡す (段階 1)。
 
 留守電の案内は、700 で入って 0 → 1 で録り直せる。
 
@@ -82,6 +82,7 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 - [ ] HGW が送る INVITE の宛先 (Request-URI) が `koukan` か。違えば `from-hgw` の書き方を直す
 - [ ] 外から家の番号にかけると 201〜204 が鳴る。出て話せる (μ-law と Opus・G.722 の変換)
 - [ ] 20 秒出ないと留守電になる。`voicemail/koukan/200/INBOX/` に wav が残る。700 で聞ける
+- [ ] 緊急通報の後は留守電にならず鳴り続ける (本当にはかけず、`database put koukan emergency <今の UNIX 時刻>` で試し、`database del koukan emergency` で戻す)
 - [ ] 内線から 0 で始まる番号と 1 で始まる番号 (117 など) にかけられる。相手に家の番号が出る
 - [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 (184・186 付きも) は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
 - [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `recording/fax/` に tif が残り、枚数が合う。spandsp の TIFF は白が 0 (PhotometricInterpretation = WhiteIsZero) なので、koukan の PDF で白黒が逆になっていないかを目で見る

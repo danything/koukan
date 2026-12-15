@@ -165,6 +165,42 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task 緊急通報の後は留守電に回さず相手が切るまで呼び直す()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F204", Ct);
+        Assert.IsTrue(rig.Ari.Requests.Where(r => r.StartsWith("POST /channels?", StringComparison.Ordinal)).All(r => r.EndsWith("&timeout=-1", StringComparison.Ordinal)));
+
+        // 鳴らす時間を過ぎても、全部の内線が断っても、留守電にしない。少し待って呼び直す
+        await Task.Delay(300, Ct);
+        foreach (var leg in new[] { "leg-201", "leg-202", "leg-203", "leg-204" }) await rig.Ari.SendAsync(Event("ChannelDestroyed", leg), Ct);
+        await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
+        Assert.IsFalse(rig.Ari.Requests.Any(r => r.StartsWith("POST /channels/in1/answer", StringComparison.Ordinal)));
+
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+    }
+
+    [TestMethod]
+    public async Task 緊急通報の後でなければ時間で留守電に回す()
+    {
+        await using var rig = await StartAsync(TimeSpan.FromMilliseconds(100));
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=0"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels/in1/record", Ct);
+    }
+
+    async Task WaitRequestCountAsync(Rig rig, string request, int count)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (rig.Ari.Requests.Count(r => r.StartsWith(request, StringComparison.Ordinal)) >= count) return;
+            await Task.Delay(25, Ct);
+        }
+        Assert.Fail($"{request} が {count} 回届きませんでした");
+    }
+
+    [TestMethod]
     public async Task 鳴っている間に相手が切ったら内線も切る()
     {
         await using var rig = await StartAsync();
