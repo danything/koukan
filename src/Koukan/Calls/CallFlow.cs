@@ -255,9 +255,8 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         call.Finished = true;
         await call.Timer.CancelAsync();
         incoming.Remove(call.Id);
-        foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
-        if (call.Bridge is { } bridge) await ari.DestroyBridgeAsync(bridge, ct);
 
+        // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)
         calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (call.Voicemail)
         {
@@ -270,6 +269,16 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
         // 知らせ (Web Push) は待たない (次のイベントを止めない)
         if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+
+        try
+        {
+            foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
+            if (call.Bridge is { } bridge) await ari.DestroyBridgeAsync(bridge, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("着信 {Id} の内線と bridge を片付けられませんでした: {Message}", call.Id, ex.Message);
+        }
     }
 
     async Task NotifyAsync(Func<Call, Task> handler, Call row)

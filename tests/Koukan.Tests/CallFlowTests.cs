@@ -212,6 +212,17 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task 片付けのARIが失敗しても履歴を閉じる()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Failing["DELETE /channels/leg-"] = true;
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync(Event("ChannelDestroyed", "in1"), Ct);
+        await WaitOutcomeAsync(rig, Outcomes.Missed, Ct);
+    }
+
+    [TestMethod]
     public void ARIのイベントを読む()
     {
         var e = AriJson.Event("""{"type":"StasisStart","timestamp":"2026-12-15T10:00:00.000+0900","args":["incoming"],"channel":{"id":"1765760400.1","name":"PJSIP/hgw-00000001","state":"Ring","caller":{"name":"","number":"0312345678"},"connected":{"name":"","number":""},"accountcode":"","dialplan":{"context":"from-hgw","exten":"s","priority":2,"app_name":"Stasis","app_data":"koukan,incoming"},"creationtime":"2026-12-15T10:00:00.000+0900","language":"ja"},"asterisk_id":"00:00:00:00:00:00","application":"koukan"}"""u8);
