@@ -67,7 +67,7 @@ RTP と音の扱い:
 | 外部メディアの WebSocket (`chan_websocket`) と自前 (μ-law の表と WAV の頭、50 行ほど) | 決めたもの。`ClientWebSocket` は ARI で使っている。間合いと揺らぎは Asterisk がする。koukan はポートを開けない |
 | 外部メディアの RTP (`chan_rtp`) と自前 | RTP の頭・20 ms ごとに送る時計・届く順の入れ替わりを自前で持つ。UDP のポートを決めて開ける |
 | AudioSocket (`chan_audiosocket`) | Asterisk から koukan へつなぐので koukan が TCP で待つ。PCM だけで、送る間合いは koukan が持つ |
-| SIPSorcery (★2.0k) | 追加の利用制限があり AGPL と両立しない (段階 3〜4 の比べと同じ) |
+| SIPSorcery (★2.0k) | 追加の利用制限があり AGPL と両立しない (依存の SIP の行と同じ) |
 | NAudio.Core (MIT、★6.3k、3.3.0 は 2026 年 10 月) | G.711 と WAV を書く部品はあるが、使うのは表 1 つと頭 44 バイトだけ |
 | GroovyG711 (LGPL-3.0、2018 年から止まっている)・Asterisk.Sdk.VoiceAi.AudioSocket (MIT、2026 年 5 月が最後、ソースの置き場が見えない) | 止まっている・中が確かめられない |
 
@@ -88,6 +88,7 @@ RTP と音の扱い:
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
 - PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、締め出し、010・0570・0990 を 184・186 付きも断ること)。登録に続けて失敗したアドレスは締め出す (段階 2 までは Asterisk のセキュリティのイベントを AMI で koukan が受け、pjsip の acl (`ban`。`/var/spool/asterisk/koukan/ban.conf` に `deny = <住所>` を書く) に足して読み直させる。段階 3 からは koukan が自分で断る。HGW の静的 IP マスカレードは送り元のアドレスを変えない)
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
+- 段階 3 から、内線の TLS はクライアント証明書 (自前の CA で内線ごとに出す) も求め、無いものはパスワードを試す前に切る。digest は残す。Groundwire へはアカウントの XML の `clientCertificates` (PEM の証明書と鍵) で入れ、SIPIS も同じ証明書でつなぐので鍵は Acrobits にも渡る ([Acrobits の説明](https://doc.acrobits.net/cloudsoftphone/account/))。.NET は `SslStream` の `ClientCertificateRequired` と、自前の CA だけを信じる `X509Chain` で足りる。Groundwire で通るかは実機で確かめる
 - 画面 (PWA と Web Push) は、ほかのアプリと同じく HTTPS の Ingress で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
 
 ## 番号
@@ -192,12 +193,17 @@ RTP と音の扱い:
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
 | 留守電の音 | 自前 (外部メディアの WebSocket、μ-law と WAV) | 外部メディアの RTP・AudioSocket・SIPSorcery・NAudio・GroovyG711。比べた表は[留守電](#留守電) |
 | テスト | MSTest (MSTest.Sdk) | TUnit。Microsoft が保守し、4.4 から Native AOT に対応し、同じ Microsoft.Testing.Platform で動く。配るイメージには入らない |
+| SIP (段階 3〜4) | 自前。UDP と TLS (`SslStream`)、メッセージの読み書き、トランザクション、ダイアログ、登録 (受ける側と HGW へする側)、ダイジェスト認証 (MD5 は .NET にある)、SDP の申し出と答え。RFC 3261 の一部だけで、3,000〜5,000 行ほど。SIPIS も普通の SIP (TLS) で登録してくる | pjproject (GPL-2.0-or-later と商用、★2.7k、2.18 は 2026 年 11 月。C で大きく、包みの pjsua2 は電話機の側で登録を受け付けない)・sofia-sip (LGPL-2.1、★360、1.13.20 は 2026 年 12 月。C でコールバックが多い)・reSIProcate (BSD 系、★800、1.15.0 は 2026 年 12 月。C++ で P/Invoke できない)・re (baresip の土台、BSD-3、★199、4.14.0 は 2026 年 12 月。C で、包む量が自前と変わらない)・drachtio-server (MIT、★340、0.9.14 は 2026 年 12 月。sofia-sip の上の別プロセスで、指図の口を自前で書く)・SIPSorcery (★2.0k、10.0.22 は 2026 年 12 月。追加の利用制限があり AGPL と両立しない)。.NET で保守されているものはほかに無い |
+| RTP・SRTP (段階 3) | 自前。RTP の頭と、SDES (RFC 4568) の AES_CM_128_HMAC_SHA1_80・32 (RFC 3711)。鍵の列は `Aes.EncryptEcb`、認証は `HMACSHA1`。ROC と再送の窓も持ち、RFC 3711 の付録の値で試す。300 行ほど | libsrtp を P/Invoke (BSD-3、★1.4k、2.8.3 は 2026 年 12 月。koukan のイメージにも組んで足す)・SharpSRTP (MIT、★6、0.7.0 は 2026 年 12 月。BouncyCastle に依る)・pjmedia (pjproject の中。上と同じ)・SIPSorcery (上と同じ)。DTLS-SRTP は WebRTC 向けで、Groundwire とは SDES で足りるので作らない |
+| Opus (段階 3) | libopus 1.6.1 (BSD-3、★3.4k、2026 年 1 月) をソースから組み、自前の P/Invoke (関数は 6 個ほど)。8 kHz で入れて出せば、G.711 との間で標本化を変えずに済む。DRED もこちらだけ | Concentus (BSD 系、★369、2.2.3 は 2026 年 11 月。C# の移植で、元は libopus 1.1.2、速さは 4〜5 割)・OpusSharp.Core (MIT、★39、1.6.1.4 は 2026 年 6 月。組んだ .so を同梱し、版は相手任せ)・OpusDotNet (MIT、2019 年から止まっている)・FFmpeg の libavcodec (LGPL、大きい)。符号化の自前は無理 |
+| G.722 (段階 3) | spandsp の G.722 (段階 4 の FAX と同じものを先に入れる。`G722_SAMPLE_RATE_8000` で 8 kHz で入れて出せる) | 自前 (libg722 か NAudio の G722Codec を写す。600 行ほど)・NAudio.Core の G722Codec (MIT、★6.3k。G.722 のために NAudio を足す)・libg722 (sippy、BSD-2 と public domain、★49、1.2.8 は 2026 年 6 月。spandsp と同じ元のコード)・FFmpeg (上と同じ) |
+| G.711・DTMF (段階 3) | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
+| 揺らぎの吸収 (段階 3) | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711・G.722 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
+| FAX の信号処理 (段階 4。T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。今の Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
 
-段階 3〜4 で決めるもの (そのときに比べる):
+T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
-- SIP と RTP: 自前・pjsua2 (pjproject、GPL と商用の二重ライセンス、C)・SIPSorcery (BSD-3 に追加の利用制限があり AGPL と両立しないので候補から外す)
-- Opus: Concentus (C# だけで書いた移植、BSD-3)・libopus を P/Invoke (DRED はこちらだけ)
-- FAX の信号処理: spandsp を P/Invoke (LGPL-2.1)・自前 (T.30 と V.17 などのモデムで重い)
+spandsp と libopus は koukan の Dockerfile の build の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libtiff などを実行のイメージに写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus と、ldd で拾ったもの (libtiff とその依存) は著作権の表示を `licenses/` に入れ、GPL・LGPL のものはソースも入れる。
 
 ## 使わないもの
 
