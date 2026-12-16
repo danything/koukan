@@ -174,6 +174,19 @@ RTP と音の扱い:
 
 段階 3 の Asterisk とのつなぎ: localhost の SIP トランク ([asterisk.md](asterisk.md#koukan-とつなぐ))。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。
 
+### 段階 4 の作り
+
+Asterisk が今していることを koukan に移し、Asterisk に関わるもの (設定・イメージ・CI・chart・ARI のコード・asterisk.md と、README とこの設計の記述) を全部消す。asterisk.md の「開通してから確かめること」は koukan の言葉 (ログ・SQLite・環境変数) に直して docs/hgw.md に移す。
+
+- HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After か、30 秒から倍にして 10 分までの待ち時間の後に登録し直す (32 条の 4)。HGW への INVITE も 401・407 に答え、From は `HGW_USER` にする
+- UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)
+- HGW との RTP は μ-law と telephone-event の RTP/AVP。ポートは内線と同じ `RTP_PORTS` から取り、HGW から来たものだけ受ける
+- dialplan の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す。緊急通報をかけたときと切れたときの時刻は SQLite に残す
+- 留守電は HGW の側の RTP で案内と「ピー」を送り、届いた音を WAV に録る
+- FAX は HGW の側の届いた音を、出た後はずっと `IFaxToneDetector` に渡し、CNG を聞いたら内線を切って (留守電なら止めて) `IFaxSession` (ECM あり) で受ける。送るときは HGW へ INVITE し (60 秒で CANCEL)、出たら `IFaxSession` で送る
+- 着信の id は koukan が作る (Guid。ファイル名に使うので、外から来る Call-ID は使わない)
+- 確かめは偽の HGW (ダイジェストを求める登録先、着信をかけ・発信を受け、spandsp で FAX を送り受けする) をテストの中に立て、本物のソケットで内線 (TLS・SRTP) までつなぐ
+
 ### 段階 5: ひかり電話に直接つなぐ
 
 段階 4 で koukan が持つ SIP の UA を、HGW ではなく NTT の網に登録する。網との約束は NTT 東の技術参考資料 ([ひかり電話のインタフェース 9.2 版](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf)、[NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf)) にある。
