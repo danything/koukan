@@ -46,7 +46,7 @@ public static class App
             builder.Services.AddSingleton(ari);
             builder.Services.AddSingleton(new AriClient(AriClient.Http(ari), ari));
             builder.Services.AddSingleton<CallFlow>();
-            builder.Services.AddSingleton(_ => FaxRenderer.Self());
+            builder.Services.AddSingleton(sp => FaxRenderer.Self(sp.GetRequiredService<ILogger<FaxRenderer>>()));
             builder.Services.AddSingleton<FaxSender>();
             builder.Services.AddHostedService<AriEvents>();
             // Config は ARI と一緒に作る (テストは ARI だけを渡す)

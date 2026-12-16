@@ -1,8 +1,10 @@
 using System.Net;
+using System.Net.Http.Headers;
 using Koukan.Ari;
 using Koukan.Data;
 using Koukan.Fax;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Koukan.Tests;
 
@@ -37,7 +39,7 @@ public sealed class FaxSendTests
         var ari = await FakeAri.StartAsync(Ct);
         var host = await AppHost.StartAsync(Ct,
             c => c with { Ari = new AriConfig(new Uri(ari.Url + "/"), "ari", "secret", "koukan") },
-            b => b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", renderScript, "sh"], TimeSpan.FromSeconds(5))));
+            b => b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", renderScript, "sh"], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance)));
         var rig = new Rig { Ari = ari, Host = host };
         host.App.Services.GetRequiredService<FaxSender>().Completed += call =>
         {
@@ -211,8 +213,20 @@ public sealed class FaxSendTests
             return await res.Content.ReadAsStringAsync(Ct);
         }
 
+        // 壊れたヘッダと、閉じの区切りが無い本文
+        foreach (var body in new[] { "--x\r\nbroken", "--x\r\nContent-Disposition: form-data; name=\"number\"\r\n\r\n031" })
+        {
+            using var broken = new HttpRequestMessage(HttpMethod.Post, "/fax/send") { Content = new StringContent(body) };
+            broken.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+            broken.Headers.Add("Origin", rig.Host.Url);
+            using var res = await rig.Host.Http.SendAsync(broken, Ct);
+            Assert.AreEqual(HttpStatusCode.BadRequest, res.StatusCode);
+            Assert.AreEqual("フォームを読めませんでした", await res.Content.ReadAsStringAsync(Ct));
+        }
         Assert.AreEqual("宛先は 0 から始まる 10 桁か 11 桁の番号にしてください", await Rejected("119", "%PDF-1.4\n"u8.ToArray()));
         Assert.AreEqual("PDF か画像を選んでください", await Rejected("0312345678", "hello"u8.ToArray()));
+        // CMYK の JPEG は PDF に包めない
+        Assert.AreEqual("画像を読めませんでした", await Rejected("0312345678", FaxSendFileTests.Jpeg(0xC0, 100, 140, 4)));
         Assert.AreEqual("ページが多すぎます (51 ページ。50 ページまで)", await Rejected("0312345678", "%PDF-1.4\n"u8.ToArray()));
         Assert.IsEmpty(rig.Log.ListFax());
         Assert.IsEmpty(Directory.GetFiles(Path.Combine(rig.Spool, "fax", "out")));
