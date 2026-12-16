@@ -41,6 +41,9 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
     /// <summary>延ばしの送り直しの最短 (RFC 2131 の 4.4.5)</summary>
     static readonly TimeSpan MinRetry = TimeSpan.FromSeconds(60);
 
+    /// <summary>1 回のタイマーで待つ長さの上限</summary>
+    static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
+
     /// <summary>住所を付けた・延ばした (中身が変わったときだけ)</summary>
     public event Action<DhcpLease>? Bound;
 
@@ -157,7 +160,7 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
 
     async Task<DhcpMessage?> WaitAsync(uint xid, TimeSpan timeout, Func<DhcpMessage, bool> accept, CancellationToken ct)
     {
-        using var limit = new CancellationTokenSource(timeout, time);
+        using var limit = new CancellationTokenSource(timeout < MaxWait ? timeout : MaxWait, time);
         using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         try
         {
@@ -175,8 +178,9 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
 
     async Task DelayUntilAsync(DateTimeOffset when, CancellationToken ct)
     {
-        var wait = when - time.GetUtcNow();
-        if (wait > TimeSpan.Zero) await Task.Delay(wait, time, ct);
+        // タイマーは 49 日ほどまでしか待てないので、長い期限 (無期限の 0xFFFFFFFF など) は 1 日ずつ
+        for (var wait = when - time.GetUtcNow(); wait > TimeSpan.Zero; wait = when - time.GetUtcNow())
+            await Task.Delay(wait < MaxWait ? wait : MaxWait, time, ct);
     }
 
     /// <summary>送り直しの待ち (4・8・16・32・64 秒、±1 秒。RFC 2131 の 4.1)</summary>

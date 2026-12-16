@@ -119,6 +119,9 @@ public sealed class DhcpMessageTests
         Assert.AreEqual(TimeSpan.FromSeconds(7200), lease.Renew);
         Assert.AreEqual(TimeSpan.FromSeconds(12600), lease.Rebind);
         Assert.AreEqual(30, lease.PrefixLength);
+        // 期限 0 は 60 秒にする
+        ack.Options[2] = (DhcpOption.LeaseTime, Be(0));
+        Assert.AreEqual(TimeSpan.FromSeconds(60), DhcpLease.From(ack)!.LeaseTime);
         Assert.IsNull(DhcpLease.From(new DhcpMessage { Op = 2, HardwareAddress = Mac, YourAddress = IPAddress.Parse("192.0.2.2") }));
     }
 
@@ -151,6 +154,9 @@ public sealed class DhcpMessageTests
         Assert.AreEqual(IPAddress.Parse("198.51.100.0"), NetlinkHost.Routes(lease).Single().Destination);
         // 121 が無ければ、SIP サーバへの /32 をルーター経由で
         Assert.AreEqual(new DhcpRoute(IPAddress.Parse("203.0.113.9"), 32, IPAddress.Parse("192.0.2.1")), NetlinkHost.Routes(lease with { Routes = [] }).Single());
+        // 121 が既定経路だけなら、そのゲートウェイで (option 3 は見ない)
+        var onlyDefault = lease with { Router = null, Routes = [new(IPAddress.Any, 0, IPAddress.Parse("192.0.2.3"))] };
+        Assert.AreEqual(new DhcpRoute(IPAddress.Parse("203.0.113.9"), 32, IPAddress.Parse("192.0.2.3")), NetlinkHost.Routes(onlyDefault).Single());
     }
 
     [TestMethod]

@@ -51,11 +51,14 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>付ける経路。既定経路は外す。121 が無ければ SIP サーバへの /32 (同じサブネットの外のものだけ)</summary>
+    /// <summary>付ける経路。既定経路は外す。121 が無いか既定経路だけなら、SIP サーバへの /32 (同じサブネットの外のものだけ)</summary>
     internal static List<DhcpRoute> Routes(DhcpLease lease)
     {
-        if (lease.Routes.Count > 0) return [.. lease.Routes.Where(r => r.PrefixLength > 0)];
-        if (lease.Router is not { } router) return [];
+        var routes = lease.Routes.Where(r => r.PrefixLength > 0).ToList();
+        if (routes.Count > 0) return routes;
+        // 121 が既定経路だけなら、そのゲートウェイを使う (121 があれば option 3 は見ない。RFC 3442)
+        var router = lease.Routes.Count > 0 ? lease.Routes[0].Gateway : lease.Router;
+        if (router is null || router.Equals(IPAddress.Any)) return [];
         return [.. lease.SipServers.Where(s => !InSubnet(s, lease.Address, lease.PrefixLength)).Select(s => new DhcpRoute(s, 32, router))];
     }
 

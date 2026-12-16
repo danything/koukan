@@ -125,6 +125,13 @@ spec:
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- if eq .Values.line "ngn" }}
+          # 網の住所を受けるまで /healthz を開かないので、1 時間までは待つ (網が答えない間に殺し続けない)
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            failureThreshold: 360
+          {{- end }}
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10

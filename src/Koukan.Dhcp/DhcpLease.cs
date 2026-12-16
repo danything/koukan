@@ -30,7 +30,8 @@ public sealed record DhcpLease(
     {
         if (ack.YourAddress.Equals(IPAddress.Any) || ack.Get(DhcpOption.ServerId) is not [_, _, _, _] server
             || ack.Get(DhcpOption.LeaseTime) is not { Length: 4 } leaseBytes) return null;
-        var lease = TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt32BigEndian(leaseBytes));
+        // 短すぎる期限は 60 秒にする (0 だと DISCOVER を止まらずに繰り返す)
+        var lease = TimeSpan.FromSeconds(Math.Max(60, BinaryPrimitives.ReadUInt32BigEndian(leaseBytes)));
         TimeSpan? Seconds(byte code) => ack.Get(code) is { Length: 4 } v ? TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt32BigEndian(v)) : null;
         // T1 < T2 < 期限にならなければ既定 (期限の 0.5 と 0.875。RFC 2131 の 4.4.5)
         var renew = Seconds(DhcpOption.RenewalTime) ?? lease * 0.5;

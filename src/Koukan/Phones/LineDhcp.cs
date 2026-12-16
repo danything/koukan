@@ -23,6 +23,9 @@ public static class LineDhcp
             return 2;
         }
         var path = Environment.GetEnvironmentVariable("NGN_LEASE_FILE") is { Length: > 0 } p ? p : DefaultLeaseFile;
+        // 前に落ちたときの古い値を koukan に読ませない (住所はこの後で消す)
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.Delete(path);
         using var stop = new CancellationTokenSource();
         using var term = PosixSignalRegistration.Create(PosixSignal.SIGTERM, c => { c.Cancel = true; stop.Cancel(); });
         using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, c => { c.Cancel = true; stop.Cancel(); });
