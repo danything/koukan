@@ -8,7 +8,7 @@
 ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot@sha256:dcff5b9a2df3503e29e1c906b9ae75644083efc2d4ee723070320a59c7d153f9
 ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled@sha256:35afbb04b2c3bef1648e794eec329de7124c1bc492fcfd3e600dbd704e5e8f90
 
-# libopus (Opus)・spandsp (FAX) と、spandsp が要る libtiff をソースから組む。
+# libopus (Opus)・spandsp (FAX) と、spandsp と OCR が使う libtiff をソースから組む。
 # 版を上げるときは、版と sha256 をまとめて直す (Renovate は上げない)
 FROM ${SDK_IMAGE} AS native
 RUN apt-get update \
