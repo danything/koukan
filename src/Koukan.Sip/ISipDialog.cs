@@ -67,7 +67,7 @@ public interface ISipDialog : IAsyncDisposable
 
 public abstract record SipDialogEvent;
 
-/// <summary>発信: 1xx (180・183)。183 なら早期のメディアの SDP</summary>
+/// <summary>発信: 1xx (180・183)。183 なら早期のメディアの SDP (信頼できる 1xx で答えが済んだ後の 1xx では null)</summary>
 public sealed record SipProvisional(int StatusCode, string? Sdp) : SipDialogEvent;
 
 /// <summary>発信: 200 (ACK は送ってある)</summary>
