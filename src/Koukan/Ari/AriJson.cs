@@ -16,9 +16,6 @@ public sealed record Channel(string Id, string Name = "", string State = "", Cal
 
 public sealed record Bridge(string Id);
 
-/// <summary>Stasis のアプリ。channel_ids はアプリにいる channel</summary>
-public sealed record Application(IReadOnlyList<string> ChannelIds);
-
 /// <summary>
 /// WebSocket で届くイベント。type で中身が変わるので、使う項目を 1 つの型にまとめて読む (使わない項目は null)。
 /// StasisStart・StasisEnd・ChannelDestroyed・ChannelVarset (FAX を送る) を使う
@@ -39,7 +36,6 @@ public sealed record OriginateBody(IReadOnlyDictionary<string, string> Variables
 [JsonSerializable(typeof(AriEvent))]
 [JsonSerializable(typeof(Channel))]
 [JsonSerializable(typeof(Bridge))]
-[JsonSerializable(typeof(Application))]
 [JsonSerializable(typeof(OriginateBody))]
 public sealed partial class AriJson : JsonSerializerContext
 {

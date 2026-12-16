@@ -24,14 +24,8 @@ internal sealed class FakeAri : IAsyncDisposable
     /// <summary>本文のある要求の本文 (要求の行 → 本文)</summary>
     public ConcurrentDictionary<string, string> Bodies { get; } = new();
     public ConcurrentDictionary<string, bool> Gone { get; } = new();
-    /// <summary>originate を断る内線 (PJSIP/201@koukan など)</summary>
+    /// <summary>originate を断る内線 (PJSIP/201 など)</summary>
     public ConcurrentDictionary<string, bool> Unreachable { get; } = new();
-    /// <summary>アプリに残っている channel (GET /applications/koukan の channel_ids)</summary>
-    public string[] AppChannels { get; set; } = [];
-    /// <summary>GET /channels/<id> で返す state (無ければ空)</summary>
-    public ConcurrentDictionary<string, string> States { get; } = new();
-    /// <summary>GET /channels/<id> で返す dialplan の exten (無ければ s)</summary>
-    public ConcurrentDictionary<string, string> Extens { get; } = new();
     /// <summary>500 を返す要求 ("POST /channels/in1/ring" など、前方一致)</summary>
     public ConcurrentDictionary<string, bool> Failing { get; } = new();
     /// <summary>外部メディアの WebSocket に koukan が送った音 (μ-law) と知らせ</summary>
@@ -115,14 +109,13 @@ internal sealed class FakeAri : IAsyncDisposable
             if (http.Request.Method == "POST" && path == "channels")
             {
                 var endpoint = http.Request.Query["endpoint"].ToString();
-                return Unreachable.ContainsKey(endpoint) ? Results.StatusCode(500) : Results.Json(new { id = "leg-" + endpoint.Split('/', '@')[1] });
+                return Unreachable.ContainsKey(endpoint) ? Results.StatusCode(500) : Results.Json(new { id = "leg-" + endpoint.Split('/')[^1] });
             }
             if (http.Request.Method == "POST" && path == "channels/externalMedia")
                 return Results.Json(new { id = "media-1", channelvars = new Dictionary<string, string> { ["MEDIA_WEBSOCKET_CONNECTION_ID"] = "conn1" } });
             if (http.Request.Method == "POST" && path == "bridges") return Results.Json(new { id = "b1" });
-            if (http.Request.Method == "GET" && path == "applications/koukan") return Results.Json(new { name = "koukan", channel_ids = AppChannels });
             if (http.Request.Method == "GET" && path.StartsWith("channels/", StringComparison.Ordinal))
-                return Gone.ContainsKey(path["channels/".Length..]) ? Results.NotFound() : Results.Json(new { id = path["channels/".Length..], state = States.GetValueOrDefault(path["channels/".Length..], ""), dialplan = new { context = "from-hgw", exten = Extens.GetValueOrDefault(path["channels/".Length..], "s") } });
+                return Gone.ContainsKey(path["channels/".Length..]) ? Results.NotFound() : Results.Json(new { id = path["channels/".Length..] });
             return Results.NoContent();
         });
     }

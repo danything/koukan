@@ -1,0 +1,198 @@
+using System.Net;
+using Koukan.Calls;
+using Koukan.Codecs;
+using Koukan.Data;
+using Koukan.Fax;
+using Koukan.Media.Rtp;
+
+namespace Koukan.Tests;
+
+/// <summary>段階 4 の通話の部品: 発信の決まり・緊急通報の時刻・留守電と FAX (RTP は偽物)</summary>
+[TestClass]
+public sealed class CallPartsTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    CancellationToken Ct => TestContext.CancellationToken;
+
+    static readonly string[] Extensions = ["201", "202"];
+
+    [TestMethod]
+    [DataRow("202", true, "ext 202")]
+    [DataRow("0312345678", true, "hgw 0312345678")]
+    [DataRow("117", true, "hgw 117")]
+    [DataRow("1840312345678", true, "hgw 1840312345678")]
+    [DataRow("0312345678", false, "403")]
+    [DataRow("110", false, "emergency 110")]
+    [DataRow("186119", false, "emergency 186119")]
+    [DataRow("184118", true, "emergency 184118")]
+    [DataRow("0101234567", true, "403")]
+    [DataRow("0570123456", true, "403")]
+    [DataRow("0990123456", true, "403")]
+    [DataRow("1860101234567", true, "403")]
+    [DataRow("1840570123456", true, "403")]
+    [DataRow("186001234", true, "403")]
+    [DataRow("001234", true, "403")]
+    [DataRow("203", true, "404")]
+    [DataRow("10", true, "404")]
+    [DataRow("011", true, "404")]
+    [DataRow("*21", true, "404")]
+    public void 発信の決まり(string number, bool outbound, string expected)
+    {
+        var actual = DialPlan.Route(number, Extensions, outbound) switch
+        {
+            ToExtension e => $"ext {e.Extension}",
+            ToHgw { Emergency: true } h => $"emergency {h.Number}",
+            ToHgw h => $"hgw {h.Number}",
+            Refused r => r.StatusCode.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => "?",
+        };
+        Assert.AreEqual(expected, actual);
+    }
+
+    sealed class ManualTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 16, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [TestMethod]
+    public void 緊急通報の後30分だけRecent()
+    {
+        using var temp = new Temp();
+        var time = new ManualTime();
+        var log = new EmergencyLog(new Db(temp.Path("k.db")), time);
+        Assert.IsFalse(log.Recent());
+        log.Mark();
+        time.Now += TimeSpan.FromMinutes(29);
+        Assert.IsTrue(log.Recent());
+        // 切れたときにまた残すと、そこから 30 分
+        log.Mark();
+        time.Now += TimeSpan.FromMinutes(29);
+        Assert.IsTrue(log.Recent());
+        time.Now += TimeSpan.FromMinutes(2);
+        Assert.IsFalse(log.Recent());
+    }
+
+    /// <summary>決めた枚数目で CNG を聞いたことにする</summary>
+    sealed class FakeTone(int at = int.MaxValue) : IFaxToneDetector
+    {
+        int frames;
+
+        public bool Process(ReadOnlySpan<short> frame) => ++frames >= at;
+
+        public void Dispose()
+        {
+        }
+    }
+
+    static FakeRtp Rtp(short level) => new(new IPEndPoint(IPAddress.Loopback, 10000), level);
+
+    /// <summary>案内 (40 ms) と「ピー」(0.5 秒) は 27 枚</summary>
+    static readonly byte[] Greeting = Enumerable.Repeat((byte)0x80, 320).ToArray();
+
+    const int GreetingFrames = (320 + 4000 + 159) / 160;
+
+    async Task<List<short>> SentAsync(FakeRtp rtp)
+    {
+        var sent = new List<short>();
+        while (rtp.Sent.Reader.TryRead(out var s)) sent.Add(s);
+        await Task.CompletedTask;
+        return sent;
+    }
+
+    [TestMethod]
+    public async Task 留守電は案内とピーを送ってから録り無音が続いたら終える()
+    {
+        using var temp = new Temp();
+        var rtp = Rtp(100);
+        var wav = temp.Path("voicemail/v.wav");
+        var end = await Voicemail.RunAsync(rtp, Greeting, wav, 180, TimeSpan.FromMilliseconds(200), new FakeTone(), Ct);
+        Assert.AreEqual(VoicemailEnd.Done, end);
+        var sent = await SentAsync(rtp);
+        // 案内 (0x80 は大きい負の値) を送り、録る間は無音
+        Assert.AreEqual(Ulaw.Decode(0x80), sent[0]);
+        Assert.IsTrue(sent.Skip(GreetingFrames).All(s => s == 0));
+        // 無音 (100 は 256 未満) 200 ms = 10 枚で終える
+        Assert.AreEqual(GreetingFrames + 10, sent.Count);
+        Assert.AreEqual(44 + 10 * 320, new FileInfo(wav).Length);
+        var bytes = await File.ReadAllBytesAsync(wav, Ct);
+        Assert.AreEqual(10 * 320, BitConverter.ToInt32(bytes, 40));
+        Assert.AreEqual(100, BitConverter.ToInt16(bytes, 44));
+    }
+
+    [TestMethod]
+    public async Task 留守電は長さかシャープで録り終え案内の間のボタンは数えない()
+    {
+        using var temp = new Temp();
+        var loud = Rtp(1000);
+        await Voicemail.RunAsync(loud, Greeting, temp.Path("a.wav"), 1, TimeSpan.FromSeconds(10), new FakeTone(), Ct);
+        Assert.AreEqual(44 + 8000 * 2, new FileInfo(temp.Path("a.wav")).Length);
+
+        var pressed = Rtp(1000);
+        pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
+        var run = Voicemail.RunAsync(pressed, Greeting, temp.Path("b.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), Ct);
+        // 案内の後に押す
+        await Task.Delay(TimeSpan.FromMilliseconds(20 * GreetingFrames + 200), Ct);
+        Assert.IsFalse(run.IsCompleted);
+        pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
+        Assert.AreEqual(VoicemailEnd.Done, await run.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.IsTrue(File.Exists(temp.Path("b.wav")));
+    }
+
+    [TestMethod]
+    public async Task 留守電の途中でCNGを聞いたらFAXで返し相手が切ったら閉じる()
+    {
+        using var temp = new Temp();
+        Assert.AreEqual(VoicemailEnd.Fax, await Voicemail.RunAsync(Rtp(1000), Greeting, temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(at: 3), Ct));
+        // 案内の間なので WAV は無い
+        Assert.IsFalse(File.Exists(temp.Path("a.wav")));
+
+        using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var run = Voicemail.RunAsync(Rtp(1000), Greeting, temp.Path("b.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
+        await Task.Delay(TimeSpan.FromMilliseconds(20 * GreetingFrames + 200), Ct);
+        await hangup.CancelAsync();
+        Assert.AreEqual(VoicemailEnd.Done, await run);
+        var bytes = await File.ReadAllBytesAsync(temp.Path("b.wav"), Ct);
+        Assert.AreEqual(bytes.Length - 44, BitConverter.ToInt32(bytes, 40));
+    }
+
+    /// <summary>決めた枚数で手順を終える偽の FAX。届いた音を足して返す</summary>
+    sealed class FakeFax(int frames) : IFaxSession
+    {
+        readonly TaskCompletionSource<FaxResult> done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int count;
+
+        public bool Disposed { get; private set; }
+
+        public Task<FaxResult> Completed => done.Task;
+
+        public void Process(ReadOnlySpan<short> received, Span<short> transmit)
+        {
+            transmit.Fill((short)(received[0] + 1));
+            if (++count == frames) done.TrySetResult(new FaxResult(true, 2, 0, null));
+        }
+
+        public void Dispose()
+        {
+            Disposed = true;
+            done.TrySetResult(new FaxResult(false, 0, 49, null));
+        }
+    }
+
+    [TestMethod]
+    public async Task FAXは届いた音を渡して返った音を送り終わったら閉じる()
+    {
+        var rtp = Rtp(7);
+        var fax = new FakeFax(5);
+        Assert.AreEqual(new FaxResult(true, 2, 0, null), await FaxCall.RunAsync(rtp, fax, Ct));
+        Assert.IsTrue(fax.Disposed);
+        Assert.AreSequenceEqual(Enumerable.Repeat((short)8, 5).ToList(), await SentAsync(rtp));
+
+        using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var run = FaxCall.RunAsync(Rtp(7), new FakeFax(int.MaxValue), hangup.Token);
+        await hangup.CancelAsync();
+        Assert.AreEqual(49, (await run).Code);
+    }
+}

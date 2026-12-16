@@ -21,7 +21,7 @@ public sealed class ConfigTests
         Assert.AreEqual("https://login.example/tenant/v2.0", config.Oidc.Issuer);
         Assert.AreEqual("user", config.Oidc.Role);
         Assert.IsNull(config.Ari);
-        CollectionAssertSequence(["201", "202", "203", "204"], config.Calls.Extensions);
+        CollectionAssertSequence(["PJSIP/201@koukan", "PJSIP/202@koukan", "PJSIP/203@koukan", "PJSIP/204@koukan"], config.Calls.Extensions);
         Assert.IsNull(config.Phones);
         Assert.AreEqual(TimeSpan.FromSeconds(20), config.Calls.RingTimeout);
     }
@@ -59,7 +59,7 @@ public sealed class ConfigTests
         var config = Config.From(env.GetValueOrDefault);
         Assert.AreEqual("http://127.0.0.1:8088/", config.Ari!.Url.ToString());
         Assert.AreEqual("koukan", config.Ari.App);
-        CollectionAssertSequence(["201", "203"], config.Calls.Extensions);
+        CollectionAssertSequence(["PJSIP/201@koukan", "PJSIP/203@koukan"], config.Calls.Extensions);
         Assert.AreEqual("192.168.1.5", config.Phones!.LocalAddress.ToString());
         Assert.AreEqual(TimeSpan.FromSeconds(10), config.Calls.RingTimeout);
         env["RING_SECONDS"] = "0";

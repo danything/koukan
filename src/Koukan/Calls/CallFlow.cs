@@ -5,7 +5,7 @@ using Koukan.Data;
 namespace Koukan.Calls;
 
 /// <summary>着信の流れの設定。</summary>
-/// <param name="Extensions">鳴らす内線の番号 (201 など。Asterisk は koukan へのトランクの先として呼ぶ)</param>
+/// <param name="Extensions">鳴らす内線の宛先 (PJSIP/201@koukan など。koukan へのトランク)</param>
 /// <param name="SpoolDir">Asterisk の録音のフォルダ (留守電の voicemail/ と FAX の fax/ がある。Asterisk と同じ PVC)</param>
 /// <param name="Greeting">留守電の案内。8 kHz の μ-law の生のファイル (Asterisk の .ulaw)</param>
 public sealed record CallFlowConfig(
@@ -19,7 +19,7 @@ public sealed record CallFlowConfig(
 /// <summary>
 /// 着信の流れ (docs/architecture.md の「着信の流れ」)。SIP・RTP・FAX は Asterisk が扱い、ここは ARI で指図し、留守電の音 (案内と録音) を外部メディアの WebSocket で持つ。
 /// <list type="number">
-/// <item>HGW からの着信 (<c>Stasis(koukan,incoming,emergency=0|1)</c>) で、内線を全部同時に呼ぶ</item>
+/// <item>HGW からの着信 (<c>Stasis(koukan,incoming)</c>) で、内線を全部同時に呼ぶ</item>
 /// <item>最初に出た内線と bridge でつなぎ、ほかの内線は切る</item>
 /// <item>誰も出ない (時間切れ・全部の内線が断った) なら、出て案内を流し、録音する (留守電)。
 /// 緊急通報の後 (dialplan が <c>emergency=1</c> を付ける) は留守電にせず、相手が切るまで内線を呼び直す</item>
@@ -95,7 +95,18 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                     await ari.HangupAsync(ch.Id, ct);
                     break;
                 case { Type: "StasisEnd", Channel: { } ch } when incoming.TryGetValue(ch.Id, out var call):
-                    await LeftStasisAsync(call, ch, ct);
+                    // 切れたか、FAX で dialplan の fax へ移った。FAX は受け終わって channel が無くなるのを待つ
+                    call.LeftStasis = true;
+                    if (ch.Dialplan?.Exten == "fax")
+                    {
+                        call.Fax = true;
+                        calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
+                    }
+                    // もうつなげないので内線を切り、録音も止める (WAV は channel が無くなってから閉じる)
+                    foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
+                    call.Media?.End();
+                    if (call.MediaChannel is { } media) await HangupQuietlyAsync(media, ct);
+                    _ = WaitGoneAsync(call, ct);
                     break;
                 case { Type: "StasisEnd" or "ChannelDestroyed", Channel: { } ch } when legs.TryGetValue(ch.Id, out var call):
                     await LegGoneAsync(call, ch.Id, ct);
@@ -111,59 +122,19 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
     }
 
-    /// <summary>WebSocket が切れている間に変わった着信と内線を確かめ直す (つなぎ直したとき)。ARI の失敗は着信ごとに飲み、1 つでもあれば false</summary>
-    public async Task<bool> ResyncAsync(CancellationToken ct)
+    /// <summary>WebSocket が切れている間に無くなった着信を片付ける (つなぎ直したとき)</summary>
+    public async Task ResyncAsync(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
-        var ok = true;
         try
         {
             foreach (var call in incoming.Values.ToList())
-            {
-                try
-                {
-                    var ch = await ari.ChannelAsync(call.Id, ct);
-                    if (ch is null)
-                    {
-                        await FinishAsync(call, ct);
-                        continue;
-                    }
-                    // 切れている間に FAX で Stasis を出た (StasisEnd を取り逃がした)
-                    if (!call.LeftStasis && ch.Dialplan?.Exten == "fax")
-                    {
-                        await LeftStasisAsync(call, ch, ct);
-                        continue;
-                    }
-                    // 切れている間に無くなった内線 (切れている間に出た内線は、つながらないので出た人が切ると、ここか ChannelDestroyed で片付く)
-                    foreach (var leg in call.Legs.Keys.ToList())
-                        if (!await ari.ExistsAsync(leg, ct)) await LegGoneAsync(call, leg, ct);
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
-                {
-                    log.LogWarning("着信 {Id} を確かめ直せませんでした: {Message}", call.Id, ex.Message);
-                    ok = false;
-                }
-            }
+                if (!await ari.ExistsAsync(call.Id, ct)) await FinishAsync(call, ct);
         }
         finally
         {
             gate.Release();
         }
-        return ok;
-    }
-
-    /// <summary>着信が Stasis を出た (切れたか、FAX で dialplan の fax へ移った)。FAX は受け終わって channel が無くなるのを待つ</summary>
-    async Task LeftStasisAsync(Incoming call, Channel ch, CancellationToken ct)
-    {
-        call.LeftStasis = true;
-        call.Fax = ch.Dialplan?.Exten == "fax";
-        // もうつなげないので内線を切り、録音も止める (WAV は channel が無くなってから閉じる)
-        foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
-        call.Media?.End();
-        if (call.MediaChannel is { } media) await HangupQuietlyAsync(media, ct);
-        _ = WaitGoneAsync(call, ct);
-        // 履歴は片付けの後 (DB が失敗しても内線は切る)
-        if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
     }
 
     async Task StartAsync(Channel ch, bool emergency, CancellationToken ct)
@@ -174,23 +145,8 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         var number = new string(caller.Number.Where(c => char.IsAsciiDigit(c) || c is '+' or '*' or '#').ToArray());
         var call = new Incoming(ch.Id, name == "" ? number : $"\"{name}\" <{number}>", emergency);
         incoming[ch.Id] = call;
-        // 履歴と呼び出し音が失敗しても内線は呼ぶ (緊急機関からの呼び返しを落とさない)
-        try
-        {
-            calls.Start(ch.Id, caller.Number, caller.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        }
-        catch (Exception ex)
-        {
-            log.LogWarning("着信 {Id} を履歴に書けませんでした: {Message}", ch.Id, ex.Message);
-        }
-        try
-        {
-            await ari.RingAsync(ch.Id, ct);
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            log.LogWarning("着信 {Id} の呼び出し音を出せませんでした: {Message}", ch.Id, ex.Message);
-        }
+        calls.Start(ch.Id, caller.Number, caller.Name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        await ari.RingAsync(ch.Id, ct);
         await DialAsync(call, ct);
     }
 
@@ -198,17 +154,18 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
     async Task DialAsync(Incoming call, CancellationToken ct)
     {
         var timeout = call.Emergency ? -1 : (int)config.RingTimeout.TotalSeconds + 5;
-        foreach (var extension in config.Extensions)
+        foreach (var endpoint in config.Extensions)
         {
             try
             {
-                var leg = await ari.OriginateAsync($"PJSIP/{extension}@koukan", $"dial,{call.Id}", call.CallerId, timeout, ct);
-                call.Legs[leg.Id] = extension;
+                var leg = await ari.OriginateAsync(endpoint, $"dial,{call.Id}", call.CallerId, timeout, ct);
+                // PJSIP/201@koukan → 201
+                call.Legs[leg.Id] = endpoint[(endpoint.IndexOf('/') + 1)..].Split('@')[0];
                 legs[leg.Id] = call;
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {
-                log.LogWarning("内線 {Extension} を呼べませんでした: {Message}", extension, ex.Message);
+                log.LogWarning("{Endpoint} を呼べませんでした: {Message}", endpoint, ex.Message);
             }
         }
         if (call.Legs.Count == 0) await NoAnswerAsync(call, ct);
@@ -285,27 +242,22 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             await ari.HangupAsync(leg, ct);
             return;
         }
-        // 鳴らす時間の見張りと呼び直しは、AnsweredLeg を見て何もしない
         call.AnsweredLeg = leg;
+        await call.Timer.CancelAsync();
         try
         {
             foreach (var other in call.Legs.Keys.Where(l => l != leg).ToList()) await DropLegAsync(call, other, ct);
             await ari.AnswerAsync(call.Id, ct);
-            call.Bridge ??= (await ari.CreateBridgeAsync(ct)).Id;
-            await ari.AddToBridgeAsync(call.Bridge, [call.Id, leg], ct);
+            var bridge = await ari.CreateBridgeAsync(ct);
+            call.Bridge = bridge.Id;
+            await ari.AddToBridgeAsync(bridge.Id, [call.Id, leg], ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            // つなげなかった。話していないので応答にはせず (履歴は channel が無くなってから不在で閉じる)、内線を切る。
-            // 緊急通報の後は着信を残して呼び直し、ふだんは着信も切る
-            log.LogWarning("着信 {Id} を内線とつなげませんでした: {Message}", call.Id, ex.Message);
-            await DropLegAsync(call, leg, ct);
-            if (call.Emergency)
-            {
-                call.AnsweredLeg = null;
-                await NoAnswerAsync(call, ct);
-            }
-            else await HangupQuietlyAsync(call.Id, ct);
+            // つなげなかった。話していないので応答にはせず、両方を切る (履歴は channel が無くなってから不在で閉じる)
+            log.LogWarning("着信 {Id} を内線とつなげませんでした。切ります: {Message}", call.Id, ex.Message);
+            await HangupQuietlyAsync(leg, ct);
+            await HangupQuietlyAsync(call.Id, ct);
             return;
         }
         // 話せるようになってから応答にする
@@ -334,11 +286,15 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
 
     async Task LegGoneAsync(Incoming call, string leg, CancellationToken ct)
     {
-        // 内線が切った。外線も切る (失敗したら内線を残し、確かめ直しでやり直す)
-        if (!call.Finished && call.AnsweredLeg == leg) await ari.HangupAsync(call.Id, ct);
         call.Legs.Remove(leg);
         legs.Remove(leg);
-        if (call.Finished || call.AnsweredLeg == leg) return;
+        if (call.Finished) return;
+        if (call.AnsweredLeg == leg)
+        {
+            // 内線が切った。外線も切る
+            await ari.HangupAsync(call.Id, ct);
+            return;
+        }
         // 全部の内線が断った (話し中・登録なし) なら、時間切れを待たない
         if (call.Legs.Count == 0 && call.AnsweredLeg is null && !call.Voicemail && !call.LeftStasis) await NoAnswerAsync(call, ct);
     }
@@ -477,24 +433,17 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             await media.DisposeAsync();
         }
 
-        // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)。DB が失敗しても内線は片付ける (緊急通報の後の内線は鳴り続ける)
-        try
-        {
-            calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            // FAX は内線が出た後にも来る
-            var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
-            var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
-            if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
-            else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
-            else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
-            else if (call.Voicemail) calls.SetOutcome(call.Id, Outcomes.Missed);
-            // 知らせ (Web Push) は待たない (次のイベントを止めない)
-            if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
-        }
-        catch (Exception ex)
-        {
-            log.LogWarning("着信 {Id} の履歴を閉じられませんでした: {Message}", call.Id, ex.Message);
-        }
+        // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)
+        calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        // FAX は内線が出た後にも来る
+        var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
+        var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
+        if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
+        else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
+        else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
+        else if (call.Voicemail) calls.SetOutcome(call.Id, Outcomes.Missed);
+        // 知らせ (Web Push) は待たない (次のイベントを止めない)
+        if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
 
         try
         {

@@ -80,7 +80,8 @@ public sealed record Config
             Ari = ari,
             Phones = phones,
             Calls = new CallFlowConfig(
-                Extensions: extensions,
+                // Asterisk は内線を koukan へのトランクの先として呼ぶ
+                Extensions: [.. extensions.Select(e => $"PJSIP/{e}@koukan")],
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",
