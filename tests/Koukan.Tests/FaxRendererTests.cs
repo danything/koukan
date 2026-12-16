@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Koukan.Fax;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Koukan.Tests;
 
@@ -12,7 +13,7 @@ public sealed class FaxRendererTests
 {
     public TestContext TestContext { get; set; } = null!;
 
-    static FaxRenderer Fake(string script, TimeSpan perPage) => new("/bin/sh", ["-c", script, "sh"], perPage);
+    static FaxRenderer Fake(string script, TimeSpan perPage) => new("/bin/sh", ["-c", script, "sh"], perPage, NullLogger<FaxRenderer>.Instance);
 
     [TestMethod]
     public async Task ページを描くたびに時間を測り直す()
@@ -41,14 +42,23 @@ public sealed class FaxRendererTests
     }
 
     [TestMethod]
-    public async Task 子が落ちても例外で返す()
+    public async Task 子が落ちたら標準エラーは出さず決まった文で返す()
     {
         using var temp = new Temp();
         var tiff = temp.Path("out.tif");
         var ex = await Assert.ThrowsExactlyAsync<FaxRenderException>(() =>
-            Fake("""printf x > "$2"; echo "page 1"; kill -SEGV $$""", TimeSpan.FromSeconds(5)).RenderAsync(temp.Path("in.pdf"), tiff, TestContext.CancellationToken));
-        Assert.StartsWith("PDF を絵にできませんでした (終了コード 139)", ex.Message);
+            Fake("""printf x > "$2"; echo "page 1"; echo "Unhandled exception. /app/koukan" >&2; kill -SEGV $$""", TimeSpan.FromSeconds(5)).RenderAsync(temp.Path("in.pdf"), tiff, TestContext.CancellationToken));
+        Assert.AreEqual("PDF を絵にできませんでした", ex.Message);
         Assert.IsFalse(File.Exists(tiff));
+    }
+
+    [TestMethod]
+    public async Task 子を起こせなければ決まった文で返す()
+    {
+        using var temp = new Temp();
+        var ex = await Assert.ThrowsExactlyAsync<FaxRenderException>(() =>
+            new FaxRenderer(temp.Path("none"), [], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance).RenderAsync(temp.Path("in.pdf"), temp.Path("out.tif"), TestContext.CancellationToken));
+        Assert.AreEqual("PDF を絵にできませんでした", ex.Message);
     }
 
     [TestMethod]

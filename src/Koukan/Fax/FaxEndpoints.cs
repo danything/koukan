@@ -17,9 +17,13 @@ public static class FaxEndpoints
             {
                 form = await http.Request.ReadFormAsync(ct);
             }
-            catch (Exception ex) when (ex is BadHttpRequestException or InvalidDataException)
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
             {
                 return Results.Text("ファイルが大きすぎます (20 MB まで)", statusCode: 413);
+            }
+            catch (Exception ex) when (ex is BadHttpRequestException or InvalidDataException)
+            {
+                return Results.Text("フォームを読めませんでした", statusCode: 400);
             }
             if (FaxSender.Number(form["number"]) is not { } number) return Results.Text("宛先は 0 から始まる 10 桁か 11 桁の番号にしてください", statusCode: 400);
             if (form.Files["file"] is not { Length: > 0 } file) return Results.Text("ファイルを選んでください", statusCode: 400);
