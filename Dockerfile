@@ -77,7 +77,7 @@ RUN case "$TARGETARCH" in \
  && curl -fsSL -o /out/sherpa/licenses/onnxruntime/LICENSE "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE" \
  && curl -fsSL -o /out/sherpa/licenses/onnxruntime/ThirdPartyNotices.txt "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt"
 
-# libopus と spandsp を使うテスト (Koukan.Codecs と Koukan.Fax)。CI の check.yml が組む
+# libopus と spandsp を使うテスト (Koukan.Codecs・Koukan.Fax・Koukan.Tests)。CI の check.yml が組む
 FROM native AS test
 WORKDIR /src
 COPY global.json Directory.Build.props Koukan.slnx ./
@@ -86,6 +86,10 @@ COPY src/Koukan.Fax/ src/Koukan.Fax/
 COPY tests/Koukan.Codecs.Tests/ tests/Koukan.Codecs.Tests/
 COPY tests/Koukan.Fax.Tests/ tests/Koukan.Fax.Tests/
 RUN dotnet run --project tests/Koukan.Codecs.Tests && dotnet run --project tests/Koukan.Fax.Tests
+# Koukan.Tests も通話の音で libopus を読む
+COPY src/ src/
+COPY tests/Koukan.Tests/ tests/Koukan.Tests/
+RUN dotnet run --project tests/Koukan.Tests
 
 # AOT の SDK (clang とリンカが入っている)。AOT は動かす CPU と同じ CPU で組む。CI は amd64 だけ
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS build

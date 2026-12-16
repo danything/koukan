@@ -22,6 +22,7 @@ public sealed class ConfigTests
         Assert.AreEqual("user", config.Oidc.Role);
         Assert.IsNull(config.Ari);
         CollectionAssertSequence(["PJSIP/201", "PJSIP/202", "PJSIP/203", "PJSIP/204"], config.Calls.Extensions);
+        Assert.IsNull(config.Phones);
         Assert.AreEqual(TimeSpan.FromSeconds(20), config.Calls.RingTimeout);
     }
 
@@ -56,9 +57,31 @@ public sealed class ConfigTests
         var config = Config.From(env.GetValueOrDefault);
         Assert.AreEqual("http://127.0.0.1:8088/", config.Ari!.Url.ToString());
         Assert.AreEqual("koukan", config.Ari.App);
+        Assert.IsNull(config.Phones);
         CollectionAssertSequence(["PJSIP/201", "PJSIP/203"], config.Calls.Extensions);
         Assert.AreEqual(TimeSpan.FromSeconds(10), config.Calls.RingTimeout);
         env["RING_SECONDS"] = "0";
         Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault));
+    }
+
+    [TestMethod]
+    public void 内線の設定()
+    {
+        var env = new Dictionary<string, string>(Full) { ["ARI_URL"] = "http://127.0.0.1:8088", ["ARI_USER"] = "koukan", ["ARI_PASSWORD"] = "p", ["SIP_ADDRESS"] = "192.168.1.5" };
+        var phones = Config.From(env.GetValueOrDefault).Phones!;
+        Assert.AreEqual("192.168.1.5", phones.LocalAddress.ToString());
+        Assert.IsNull(phones.ExternalAddress);
+        Assert.AreEqual((10000, 10039), phones.RtpPorts);
+        Assert.AreEqual("201,202,203,204", string.Join(",", phones.Extensions));
+        env["SIP_EXTERNAL_ADDRESS"] = "203.0.113.10";
+        env["RTP_PORTS"] = "20000-20009";
+        phones = Config.From(env.GetValueOrDefault).Phones!;
+        Assert.AreEqual("203.0.113.10", phones.ExternalAddress!.ToString());
+        Assert.AreEqual((20000, 20009), phones.RtpPorts);
+        foreach (var (name, value) in new[] { ("RTP_PORTS", "10001-10039"), ("RTP_PORTS", "10000"), ("RTP_PORTS", "10000-10001"), ("SIP_ADDRESS", "koukan.local"), ("EXTENSIONS", "201,abc") })
+        {
+            var bad = new Dictionary<string, string>(env) { [name] = value };
+            Assert.Contains(name, Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(bad.GetValueOrDefault)).Message);
+        }
     }
 }

@@ -172,10 +172,10 @@ RTP と音の扱い:
 | Koukan.Fax | `IFaxSession`・`IFaxToneDetector` (spandsp の T.30) | Codecs |
 | Koukan | 通話の制御 (上をつなぐ)、ARI、画面 | 全部 |
 
-- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読む Codecs と Fax のテストは Dockerfile の `test` の段で流す (CI は check.yml の `build`)
+- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `build`)
 - Dockerfile・`Koukan.slnx`・csproj・check.yml は Codecs を持つ者が直す。ほかの部品の者は、要るものを PR に書いて頼む
 
-段階 3 の Asterisk とのつなぎ: koukan は内線の SIP (TLS の 5061・SRTP) と登録を持ち、Asterisk は HGW・FAX・ARI の着信の流れを持ったままにする。間は localhost の SIP トランク (UDP・G.711 μ-law・認証なし、127.0.0.1 からだけ受ける。2 つの Pod は同じノードの `hostNetwork`) にする。着信は ARI が内線を `PJSIP/<内線>@koukan` で呼び、koukan が登録先へ INVITE を出して音を変換する。内線からの発信は、koukan が Asterisk の `from-ext` へ INVITE を出す (010 などを断る決まりはそのまま)。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。Asterisk は 5061 を手放し、RTP のポートの範囲は koukan と重ねない。
+段階 3 の Asterisk とのつなぎ: koukan は内線の SIP (TLS の 5061・SRTP) と登録を持ち、Asterisk は HGW・FAX・ARI の着信の流れを持ったままにする。間は localhost の SIP トランク (UDP・G.711 μ-law・認証なし、127.0.0.1 からだけ受ける。2 つの Pod は同じノードの `hostNetwork`) にする。着信は ARI が内線を `PJSIP/<内線>@koukan` で呼び、koukan が登録先へ INVITE を出して音を変換する。内線からの発信は、koukan が Asterisk の `from-koukan` へ INVITE を出す。From の内線で外線の許可を決め、`from-ext` の決まり (010 などを断る) を通す。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。Asterisk は 5061 を手放し、RTP のポートの範囲は koukan と重ねない (この 2 つとつなぎ替えは、App に内線を組むときに入れる)。
 
 ### 段階 5: ひかり電話に直接つなぐ
 
