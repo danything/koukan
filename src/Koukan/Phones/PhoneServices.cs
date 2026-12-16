@@ -32,11 +32,12 @@ public static class PhoneServices
         });
         services.AddSingleton(sp =>
         {
-            // 網へは rport を付けず、セッションタイマを使う (docs/architecture.md の段階 5)
+            // 網へは rport を付けず、セッションタイマと 100rel を使う (docs/architecture.md の段階 5)
             var ua = new SipUserAgent([sp.GetRequiredService<UdpSipTransport>(), sp.GetRequiredService<TlsSipTransport>()], sp.GetRequiredService<SipRegistrar>())
             {
                 Rport = !config.Ngn,
                 SessionTimers = config.Ngn,
+                Prack = config.Ngn,
             };
             var log = sp.GetRequiredService<ILogger<SipUserAgent>>();
             ua.Error += ex => log.LogWarning(ex, "SIP の処理に失敗しました");

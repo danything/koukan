@@ -73,13 +73,14 @@ public interface ISipDialog : IAsyncDisposable
 
 public abstract record SipDialogEvent;
 
-/// <summary>発信: 1xx (180・183)。183 なら早期のメディアの SDP</summary>
+/// <summary>発信: 1xx (180・183)。183 なら早期のメディアの SDP (信頼できる 1xx で答えが済んだ後の 1xx では null)</summary>
 public sealed record SipProvisional(int StatusCode, string? Sdp) : SipDialogEvent;
 
 /// <summary>発信: 200 (ACK は送ってある)</summary>
-public sealed record SipAnswered(string Sdp) : SipDialogEvent;
+/// <param name="Early">答えは信頼できる 1xx (<see cref="SipProvisional"/>) の SDP で済んでいる。<paramref name="Sdp"/> は見ない (早期の UPDATE で変わっていることがある)</param>
+public sealed record SipAnswered(string Sdp, bool Early = false) : SipDialogEvent;
 
-/// <summary>相手の re-INVITE (保留・住所の変わり)。<see cref="ISipDialog.AnswerReofferAsync"/> か <see cref="ISipDialog.RejectReofferAsync"/> で答える</summary>
+/// <summary>相手の re-INVITE と SDP つきの UPDATE (保留・住所の変わり。発信では、鳴らしている間の網のトーキも)。<see cref="ISipDialog.AnswerReofferAsync"/> か <see cref="ISipDialog.RejectReofferAsync"/> で答える</summary>
 public sealed record SipReoffered(string Sdp) : SipDialogEvent;
 
 /// <param name="StatusCode">断られたときの応答 (486 など)。BYE・CANCEL なら null</param>
