@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!--
-    AOT の実行ファイルを小さくする (dotnet publish のときだけ。手元の dotnet run には効かない)。
+    AOT の実行ファイルを小さくする (dotnet publish のときだけ)。
     スタックトレースのフレームはアドレスだけになる。EventSource・Meter・デバッガ・HTTP の trace の伝播は使わない。
     UseSystemResourceKeys は例外の文がキーになるので使わない
   -->
