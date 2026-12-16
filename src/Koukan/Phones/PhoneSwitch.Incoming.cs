@@ -115,7 +115,8 @@ public sealed partial class PhoneSwitch
                 phoneMedia.Address = config.AddressFor(contact.Peer);
                 try
                 {
-                    var fork = await ua.InviteAsync(new SipInvite(contact.Uri, contact.Peer, number, name, phoneMedia.Offer()), ct);
+                    // 番号が無い (非通知) ときは、内線に anonymous と見せる (かけ直せる番号を見せない)
+                    var fork = await ua.InviteAsync(new SipInvite(contact.Uri, contact.Peer, number.Length > 0 ? number : "anonymous", name, phoneMedia.Offer()), ct);
                     forks[fork] = (phoneMedia.Address, contact.Extension);
                     _ = WatchAsync(fork, events.Writer, watch.Token);
                 }

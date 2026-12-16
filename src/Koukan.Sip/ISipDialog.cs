@@ -28,9 +28,10 @@ public interface ISipDialog : IAsyncDisposable
 {
     string CallId { get; }
 
-    /// <summary>相手。着信なら P-Asserted-Identity か From のユーザー (内線からなら認証した内線番号)、発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
+    /// <summary>相手。着信なら P-Asserted-Identity か From のユーザー (内線からなら認証した内線番号。非通知なら空)、発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
     string RemoteUser { get; }
 
+    /// <summary>相手の表示名。非通知なら null</summary>
     string? RemoteDisplayName { get; }
 
     /// <summary>こちら。着信なら Request-URI のユーザー (かけた先の番号)、発信なら <see cref="SipInvite.FromUser"/></summary>

@@ -68,6 +68,8 @@ internal sealed class SipDialog : ISipDialog
         var localTag = SipBuild.NewTag();
         // UDP (HGW) は相手の番号を P-Asserted-Identity で知らせる (無ければ From)。内線 (TLS) は認証した内線番号
         var asserted = extension is null && r.Headers.Get("P-Asserted-Identity") is { } pai ? SipSyntax.ParseNameAddr(SipSyntax.SplitList(pai)[0]) : null;
+        // 非通知 (Privacy: id・user・header か、From が anonymous) なら、PAI に番号があっても使わない (RFC 3323・3325)
+        var withheld = extension is null && Withheld(r, from);
         var contact = SipSyntax.ParseNameAddr(SipSyntax.SplitList(r.Headers.Get("Contact")!)[0])!;
         return new SipDialog(ua, ua.Layer.Transport(tx.Peer.Transport), tx.Peer, r.Headers.Get("Call-ID")!, localTag,
             r.Headers.Get("To")! + ";tag=" + localTag, r.Headers.Get("From")!, contact.Uri)
@@ -75,11 +77,21 @@ internal sealed class SipDialog : ISipDialog
             InviteTransaction = tx,
             remoteCseq = SipBuild.CSeq(r).Number,
             routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList)],
-            RemoteUser = extension ?? UserOf(asserted) ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
-            RemoteDisplayName = asserted?.DisplayName ?? from.DisplayName,
+            RemoteUser = withheld ? "" : extension ?? UserOf(asserted) ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
+            RemoteDisplayName = withheld ? null : asserted?.DisplayName ?? from.DisplayName,
             LocalUser = SipSyntax.ParseUri(r.RequestUri!)?.User ?? "",
             RemoteSdp = Encoding.UTF8.GetString(r.Body.Span),
         };
+    }
+
+    /// <summary>相手が番号を隠したか。Privacy に id・user・header があるか、From が anonymous (RFC 3323 の 4.1.1)</summary>
+    static bool Withheld(SipMessage r, SipNameAddr from)
+    {
+        var privacy = r.Headers.GetAll("Privacy").SelectMany(v => v.Split([';', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        if (privacy.Any(p => p.Equals("id", StringComparison.OrdinalIgnoreCase) || p.Equals("user", StringComparison.OrdinalIgnoreCase) || p.Equals("header", StringComparison.OrdinalIgnoreCase)))
+            return true;
+        var uri = SipSyntax.ParseUri(from.Uri);
+        return string.Equals(uri?.User, "anonymous", StringComparison.OrdinalIgnoreCase) || string.Equals(uri?.Host, "anonymous.invalid", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>sip: か tel: の URI のユーザー (番号)</summary>

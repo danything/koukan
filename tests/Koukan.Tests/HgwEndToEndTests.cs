@@ -187,9 +187,9 @@ public sealed class HgwEndToEndTests
             var ok = await rig.Hgw.FinalAsync(call, Ct);
             Assert.IsTrue(media.ApplyAnswer(Encoding.UTF8.GetString(ok.Body.Span)));
             await rig.Hgw.AckAsync(call, ok, Ct);
-            // ピー (1 kHz) を聞いてから 1.5 秒話す
+            // ピー (1 kHz) を聞いてから 3 秒話す (留守電として残る 1 秒より十分長く)
             Assert.IsGreaterThan(1000, await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1), 0));
-            await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1.5), 8000);
+            await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(3), 8000);
             await rig.Hgw.ByeAsync(call, ok, Ct);
         }
         var voicemail = await rig.OutcomeAsync(null, c => c.Outcome != Outcomes.Ringing && c.EndedAt is not null, Ct);
