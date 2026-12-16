@@ -97,16 +97,14 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 case { Type: "StasisEnd", Channel: { } ch } when incoming.TryGetValue(ch.Id, out var call):
                     // 切れたか、FAX で dialplan の fax へ移った。FAX は受け終わって channel が無くなるのを待つ
                     call.LeftStasis = true;
-                    if (ch.Dialplan?.Exten == "fax")
-                    {
-                        call.Fax = true;
-                        calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
-                    }
+                    call.Fax = ch.Dialplan?.Exten == "fax";
                     // もうつなげないので内線を切り、録音も止める (WAV は channel が無くなってから閉じる)
                     foreach (var leg in call.Legs.Keys.ToList()) await DropLegAsync(call, leg, ct);
                     call.Media?.End();
                     if (call.MediaChannel is { } media) await HangupQuietlyAsync(media, ct);
                     _ = WaitGoneAsync(call, ct);
+                    // 履歴は片付けの後 (DB が失敗しても内線は切る)
+                    if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxReceiving);
                     break;
                 case { Type: "StasisEnd" or "ChannelDestroyed", Channel: { } ch } when legs.TryGetValue(ch.Id, out var call):
                     await LegGoneAsync(call, ch.Id, ct);
@@ -270,7 +268,9 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
 
     async Task LegAnsweredAsync(string leg, string incomingId, CancellationToken ct)
     {
-        if (!incoming.TryGetValue(incomingId, out var call) || call.AnsweredLeg is not null || call.Voicemail || call.LeftStasis)
+        // つなぎ直しで先につないだ内線の StasisStart が後から届く
+        if (incoming.TryGetValue(incomingId, out var call) && call.AnsweredLeg == leg) return;
+        if (call is null || call.AnsweredLeg is not null || call.Voicemail || call.LeftStasis)
         {
             // 遅れて出た内線 (ほかが出た・留守電に回った・相手が切った)
             legs.Remove(leg);
