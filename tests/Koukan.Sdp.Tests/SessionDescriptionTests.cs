@@ -190,8 +190,9 @@ public sealed class SessionDescriptionTests
         // こちらが PCMU だけなら、Groundwire の申し出から 0 番を選び、8000 の telephone-event を付ける
         var answer = SessionDescription.Parse(Groundwire).Answer([new PayloadFormat(99, "pcmu", 8000)], "198.51.100.1", 20000, Ours)!;
         Assert.AreSequenceEqual(new[] { "0", "102" }, answer.Media[0].FormatTokens.ToArray());
-        // opus/48000/1 は opus/48000/2 に合わない
+        // opus/48000/1 は opus/48000/2 に、opus/16000/2 も合わない
         Assert.IsNull(SessionDescription.Parse(Groundwire).Answer([new PayloadFormat(111, "opus", 48000)], "198.51.100.1", 20000, Ours));
+        Assert.IsNull(SessionDescription.Parse(Groundwire).Answer([new PayloadFormat(111, "opus", 16000, 2)], "198.51.100.1", 20000, Ours));
     }
 
     [TestMethod]
