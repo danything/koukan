@@ -96,7 +96,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 - 開けるのは SIP の TLS (5061/TCP) と内線の RTP (`RTP_PORTS`、既定 10000〜10039/UDP) だけ
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、010・0570・0990 を 184・186 付きも断ること)。締め出し: ダイジェスト認証に 10 分で 5 回失敗したクライアント証明書は、1 時間受け付けない (`SipBans`。緊急通報は内線の証明書だけで通す)。住所では数えない (SIPIS や CGNAT の共有の住所を他人が締め出せないように)
+- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、00・010・0570・0990 を 184・186 付きも断ること)。締め出し: ダイジェスト認証に 10 分で 5 回失敗したクライアント証明書は、1 時間受け付けない (`SipBans`。緊急通報は内線の証明書だけで通す)。住所では数えない (SIPIS や CGNAT の共有の住所を他人が締め出せないように)
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
 - 内線の TLS はクライアント証明書 (自前の CA で内線ごとに出す) も求め、無いものはパスワードを試す前に切る。digest は残す。Groundwire へはアカウントの XML の `clientCertificates` (PEM の証明書と鍵) で入れ、SIPIS も同じ証明書でつなぐので鍵は Acrobits にも渡る ([Acrobits の説明](https://doc.acrobits.net/cloudsoftphone/account/))。.NET は `SslStream` の `ClientCertificateRequired` と、自前の CA だけを信じる `X509Chain` で足りる。Groundwire で通るかは実機で確かめる
 - 画面 (PWA と Web Push) は Gateway API の HTTPRoute (HTTPS) で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
@@ -119,25 +119,20 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | コーデック | 標本化 | Groundwire | 決め手 |
 |---|---|---|---|
 | Opus | 8〜48 kHz | ○ | 新しい。携帯の網でも欠けに強い (FEC・PLC)。ビットレートを下げられる |
-| G.722 | 16 kHz | ○ | 入れない。koukan は音を 8 kHz で回す (段階 3〜4 の作り) ので広帯域にならず、μ-law より良いところが無い |
+| G.722 | 16 kHz | ○ | 入れない。koukan は音を 8 kHz で回す ([作り](#作り)) ので広帯域にならず、μ-law より良いところが無い |
 | G.711 μ-law | 8 kHz | ○ | HGW と同じ。変換が要らない。帯域を食う |
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と koukan が持たない |
 | G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
 
 ## 置き換えの段階
 
-| 段階 | Asterisk | koukan (.NET) |
-|---|---|---|
-| 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
-| 1 | SIP・RTP・FAX | ARI で着信の流れを決める。画面、OIDC、Web Push |
-| 2 | SIP・RTP・FAX | 留守電の音 (ARI の外部メディアの WebSocket で受けて送る)。案内、録音 ([上](#留守電)) |
-| 3 | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
-| 4 (今) | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
-| 5 | なし | HGW を通さず、ひかり電話に直接つなぐ (ONU の先で NTT の技術的条件に合わせる)。NTT の適合検査を受ける ([下](#段階-5-ひかり電話に直接つなぐ)) |
+- 段階 0〜3: Asterisk と並べて動かし、少しずつ koukan に移した
+- 段階 4 (今): Asterisk を外し、koukan が HGW と直接話す
+- 段階 5: HGW を通さず、ひかり電話に直接つなぐ (ONU の先で NTT の技術的条件に合わせる)。NTT の適合検査を受ける ([下](#段階-5-ひかり電話に直接つなぐ))
 
 段階は順に進め、それぞれ手元で通して確かめてから出す。前の段階のための設定やコードは残さない (戻すときは git revert)。
 
-### 段階 3〜4 の作り
+### 作り
 
 部品をプロジェクトに分け、依存は下へだけ向ける。部品の間の約束 (interface と record) はコードのコメントに書く。
 
@@ -152,16 +147,16 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 - テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `build`)
 
-### 段階 4 の作り
+### HGW との話し方
 
-Asterisk がしていたことを koukan に移し、Asterisk に関わるものは全部消した。回線が来てから確かめることは [hgw.md](hgw.md)。
+回線が来てから確かめることは [hgw.md](hgw.md)。
 
 - HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After か、30 秒から倍にして 10 分までの待ち時間の後に登録し直す (32 条の 4)。HGW への INVITE も 401・407 に答え、From は `HGW_USER` にする
 - UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)。`Privacy` に id・user・header があるか From が anonymous (か anonymous.invalid) なら非通知とし、番号と名前を使わない (履歴・通知・画面・ログに残さず、内線には anonymous と見せる)
 - HGW との RTP は μ-law と telephone-event の RTP/AVP。ポートは内線と同じ `RTP_PORTS` から取り、HGW から来たものだけ受ける
-- 番号の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す。緊急通報をかけたときと切れたときの時刻は SQLite に残す
-- 留守電は HGW の側の RTP で案内と「ピー」を送り、届いた音を WAV に録る
-- FAX は HGW の側の届いた音を、出た後はずっと `IFaxToneDetector` に渡し、CNG を聞いたら内線を切って (留守電なら止めて) `IFaxSession` (ECM あり) で受ける。送るときは HGW へ INVITE し (60 秒で CANCEL)、出たら `IFaxSession` で送る
+- 番号の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す
+- FAX は `IFaxToneDetector` で CNG を聞き、`IFaxSession` (ECM あり) で送り受けする
+- HGW は TLS を持たないので、同じ LAN の機械は送り元を HGW の住所に騙れば着信や音を差し込める。LAN に知らない機械を置かないことで守る
 - 着信の id は koukan が作る (Guid。ファイル名に使うので、外から来る Call-ID は使わない)
 - 確かめは偽の HGW (ダイジェストを求める登録先、着信をかけ・発信を受け、spandsp で FAX を送り受けする) をテストの中に立て、本物のソケットで内線 (TLS・SRTP) までつなぐ
 
@@ -182,7 +177,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 |---|---|---|
 | 32 条の 2 | 呼の設定と切断のメッセージを送る | SIP の INVITE・BYE・CANCEL |
 | 32 条の 3 | 相手の応答を自動で確かめる発信は、応答が無ければ 2 分以内に切る。自動の掛け直しは、15 回を超えるなら 3 分に 2 回まで | FAX は 60 秒呼んで切る。掛け直しは作らない |
-| 32 条の 4 | 登録できなかったら、網が指す待ち時間 (Retry-After) か、決めた待ち時間の後に登録し直す | 段階 4 の SIP で作る |
+| 32 条の 4 | 登録できなかったら、網が指す待ち時間 (Retry-After) か、決めた待ち時間の後に登録し直す | HGW への登録で作った ([上](#hgw-との話し方)) |
 | 32 条の 5 | ふくそうの信号を受けたら、使う人に知らせる | 内線に断りの応答を返して知らせる |
 | 32 条の 6 | 緊急通報をかけられる | 外線を許していない内線からも出す |
 | 32 条の 7・8 | 電気的条件と、通話でない音 (FAX の信号など) の送出電力 | 市販の NIC を使う。送出電力は測る |
@@ -199,7 +194,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 - 画面は noren と同じく RazorSlices と最小 API (Blazor は Native AOT に対応しない)。PWA にする
 - ログインは Microsoft の OpenIdConnect で Entra ID
 - iPhone のホーム画面のアイコン (`apple-touch-icon.png`、180×180) は `icon.svg` の角を丸めない形を resvg (コンテナの中) で絵にしたもの。角は iOS が丸める
-- 画面は全部ログインの後ろ (`/healthz` と静的ファイルを除く)。通すのは ID トークンの `roles` に `OIDC_ROLE` (既定 `user`) がある人だけ (Entra ID のアプリのロール)。通した人はクッキー (30 日、使うたびに延びる) に持ち、鍵は DB と同じボリュームに置く。ロールを外してもクッキーが切れるまでは入れる (すぐ締め出すときは `keys/` を消す)
+- 画面は全部ログインの後ろ (`/healthz` と静的ファイルを除く)。通すのは ID トークンの `roles` に `OIDC_ROLE` (既定 `user`) がある人だけ (Entra ID のアプリのロール)。通した人はクッキー (30 日、使うたびに延びる) に持ち、鍵は DB と同じボリュームに置く。ロールを外してもクッキーが切れるまでは入れる (すぐ締め出すときは `keys/` と、その人の `push_subscription` の行を消す。残すと Web Push が届く)
 - 状態を変える要求 (POST など) は `PUBLIC_URL` の origin からだけ受ける
 - Web Push: VAPID の鍵は初めて使うときに作って DB に置く (環境変数にしない。DB を失えば購読も消えるので、鍵だけ残しても意味が無い)。知らせるのは留守電と FAX だけ。iPhone はホーム画面に入れた PWA で購読する。購読の送り先はブラウザが決めるので、Push のサービスの一覧で絞らない (https だけ・リダイレクトは追わない)。ログインした人はサーバーから好きな https の URL へ送らせられるが、使うのは家の者だけなので受け入れる
 - 画面のスクリプト (service worker の `sw.js` と、購読と FAX を送るフォームの `app.js`) は素の JS にする。2 つで 120 行ほどで、TypeScript にすると tsc を取ってきて確かめる仕組み (noren で csproj に 80 行ほど) のほうが大きい
@@ -219,12 +214,12 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
 | 留守電の音 | 自前 (HGW の側の RTP の上で、μ-law と WAV の頭 44 バイト) | NAudio.Core (MIT、★6.3k、3.3.0 は 2026 年 10 月。使うのは表 1 つと頭だけ)・SIPSorcery (追加の利用制限があり AGPL と両立しない) |
 | テスト | MSTest (MSTest.Sdk) | TUnit。Microsoft が保守し、4.4 から Native AOT に対応し、同じ Microsoft.Testing.Platform で動く。配るイメージには入らない |
-| SIP (段階 3〜4) | 自前。UDP と TLS (`SslStream`)、メッセージの読み書き、トランザクション、ダイアログ、登録 (受ける側と HGW へする側)、ダイジェスト認証 (MD5 は .NET にある)、SDP の申し出と答え。RFC 3261 の一部だけで、3,000〜5,000 行ほど。SIPIS も普通の SIP (TLS) で登録してくる | pjproject (GPL-2.0-or-later と商用、★2.7k、2.18 は 2026 年 11 月。C で大きく、包みの pjsua2 は電話機の側で登録を受け付けない)・sofia-sip (LGPL-2.1、★360、1.13.20 は 2026 年 12 月。C でコールバックが多い)・reSIProcate (BSD 系、★800、1.15.0 は 2026 年 12 月。C++ で P/Invoke できない)・re (baresip の土台、BSD-3、★199、4.14.0 は 2026 年 12 月。C で、包む量が自前と変わらない)・drachtio-server (MIT、★340、0.9.14 は 2026 年 12 月。sofia-sip の上の別プロセスで、指図の口を自前で書く)・SIPSorcery (★2.0k、10.0.22 は 2026 年 12 月。追加の利用制限があり AGPL と両立しない)。.NET で保守されているものはほかに無い |
-| RTP・SRTP (段階 3) | 自前。RTP の頭と、SDES (RFC 4568) の AES_CM_128_HMAC_SHA1_80 (RFC 3711。32 は扱わない)。鍵の列は `Aes.EncryptEcb`、認証は `HMACSHA1`。ROC と再送の窓も持ち、RFC 3711 の付録の値で試す。300 行ほど | libsrtp を P/Invoke (BSD-3、★1.4k、2.8.3 は 2026 年 12 月。koukan のイメージにも組んで足す)・SharpSRTP (MIT、★6、0.7.0 は 2026 年 12 月。BouncyCastle に依る)・pjmedia (pjproject の中。上と同じ)・SIPSorcery (上と同じ)。DTLS-SRTP は WebRTC 向けで、Groundwire とは SDES で足りるので作らない |
-| Opus (段階 3) | libopus 1.6.1 (BSD-3、★3.4k、2026 年 1 月) をソースから組み、自前の P/Invoke (関数は 6 個ほど)。8 kHz で入れて出せば、G.711 との間で標本化を変えずに済む | Concentus (BSD 系、★369、2.2.3 は 2026 年 11 月。C# の移植で、元は libopus 1.1.2、速さは 4〜5 割)・OpusSharp.Core (MIT、★39、1.6.1.4 は 2026 年 6 月。組んだ .so を同梱し、版は相手任せ)・OpusDotNet (MIT、2019 年から止まっている)・FFmpeg の libavcodec (LGPL、大きい)。符号化の自前は無理 |
-| G.711・DTMF (段階 3) | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
-| 揺らぎの吸収 (段階 3) | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
-| FAX の信号処理 (段階 4。T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
+| SIP | 自前。UDP と TLS (`SslStream`)、メッセージの読み書き、トランザクション、ダイアログ、登録 (受ける側と HGW へする側)、ダイジェスト認証 (MD5 は .NET にある)、SDP の申し出と答え。RFC 3261 の一部だけで、3,000〜5,000 行ほど。SIPIS も普通の SIP (TLS) で登録してくる | pjproject (GPL-2.0-or-later と商用、★2.7k、2.18 は 2026 年 11 月。C で大きく、包みの pjsua2 は電話機の側で登録を受け付けない)・sofia-sip (LGPL-2.1、★360、1.13.20 は 2026 年 12 月。C でコールバックが多い)・reSIProcate (BSD 系、★800、1.15.0 は 2026 年 12 月。C++ で P/Invoke できない)・re (baresip の土台、BSD-3、★199、4.14.0 は 2026 年 12 月。C で、包む量が自前と変わらない)・drachtio-server (MIT、★340、0.9.14 は 2026 年 12 月。sofia-sip の上の別プロセスで、指図の口を自前で書く)・SIPSorcery (★2.0k、10.0.22 は 2026 年 12 月。追加の利用制限があり AGPL と両立しない)。.NET で保守されているものはほかに無い |
+| RTP・SRTP | 自前。RTP の頭と、SDES (RFC 4568) の AES_CM_128_HMAC_SHA1_80 (RFC 3711。32 は扱わない)。鍵の列は `Aes.EncryptEcb`、認証は `HMACSHA1`。ROC と再送の窓も持ち、RFC 3711 の付録の値で試す。300 行ほど | libsrtp を P/Invoke (BSD-3、★1.4k、2.8.3 は 2026 年 12 月。koukan のイメージにも組んで足す)・SharpSRTP (MIT、★6、0.7.0 は 2026 年 12 月。BouncyCastle に依る)・pjmedia (pjproject の中。上と同じ)・SIPSorcery (上と同じ)。DTLS-SRTP は WebRTC 向けで、Groundwire とは SDES で足りるので作らない |
+| Opus | libopus 1.6.1 (BSD-3、★3.4k、2026 年 1 月) をソースから組み、自前の P/Invoke (関数は 6 個ほど)。8 kHz で入れて出せば、G.711 との間で標本化を変えずに済む | Concentus (BSD 系、★369、2.2.3 は 2026 年 11 月。C# の移植で、元は libopus 1.1.2、速さは 4〜5 割)・OpusSharp.Core (MIT、★39、1.6.1.4 は 2026 年 6 月。組んだ .so を同梱し、版は相手任せ)・OpusDotNet (MIT、2019 年から止まっている)・FFmpeg の libavcodec (LGPL、大きい)。符号化の自前は無理 |
+| G.711・DTMF | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
+| 揺らぎの吸収 | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
+| FAX の信号処理 (T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
 | 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼ぶ (認識と VAD の 15 個ほど)。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。モデルは ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0、170 MB) と silero VAD (MIT、0.6 MB) | whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上の表)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。自前は ONNX Runtime の上に特徴量と復号を書くことになり、sherpa-onnx の C API と同じものを持つだけ |
 | FAX の文字起こし (OCR) | PP-OCRv6 small (PaddleOCR 3.7 (2026 年 6 月) から、Apache-2.0、★94.5k。RapidOCR が配る ONNX (PaddleOCR の重みを変換したもの、検出と認識で 31 MB)。日本語を含む) を、上の ONNX Runtime の C API (関数表を `delegate* unmanaged` で呼ぶ。12 個ほど) と自前の前後の処理で動かす | Tesseract 5.5.5 (Apache-2.0、★77.9k、2026 年 11 月。表は上。縦書きの枠を読めない)・RapidOCR 3.10.1 (Apache-2.0、★8.8k、2026 年 12 月。Python と OpenCV)・RapidOcrNet (Apache-2.0、★109、4.2.0 は 2026 年 9 月。SkiaSharp を引き込む)・Microsoft.ML.OnnxRuntime (MIT、1.32.0 は 2026 年 11 月。`GetDelegateForFunctionPointer` を使い Native AOT で警告が出る)・NDLOCR-Lite (CC-BY-4.0、★1.5k、2.0.0 は 2026 年 11 月。Python で、試せていない)・YomiToku (非商用)・EasyOCR (Apache-2.0、★30.2k、2024 年 9 月から出ていない)・Azure と Google の OCR (FAX の中身が外に出る)。認識のモデルを自前で作るのは無理 |
 

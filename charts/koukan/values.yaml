@@ -23,7 +23,7 @@ oidc:
 # chart は Secret を作らない。名前だけを渡す (キーは README.md)
 secrets:
   koukan: koukan
-  # 内線のパスワード (password-201 など)・クライアント証明書 (cert-201.crt など) と、それを出す CA (client-ca.crt)、HGW のパスワード (hgw-password)
+  # 内線と HGW のパスワード・証明書 (キーは README.md)
   sip: koukan-sip
 
 # 内線の SIP の TLS (koukan の 5061) の証明書の Secret (kubernetes.io/tls)。無いと koukan は起動しない
@@ -61,7 +61,7 @@ persistence:
     size: 1Gi
     # 作るときに中身を埋める元 (VolSync の ReplicationDestination など)
     dataSourceRef: {}
-  # 留守電と FAX (/var/spool/koukan)
+  # 留守電と FAX (/var/spool/koukan/recording)
   spool:
     size: 10Gi
     dataSourceRef: {}
