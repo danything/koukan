@@ -55,6 +55,28 @@ RUN lib="/usr/lib/$(gcc -dumpmachine)" \
  && cp "spandsp-${SPANDSP_VERSION}/COPYING" /out/licenses/spandsp/ \
  && cp spandsp.tar.gz "/out/licenses/spandsp/spandsp-${SPANDSP_VERSION}.tar.gz"
 
+# 留守電と FAX を文字にする sherpa-onnx の C API と、中の ONNX Runtime 1.28 (docs/architecture.md の「文字起こし」)。
+# 組まずに配布物を版と sha256 で固定して取る。版を上げるときは、版と 2 つの sha256 と、Transcription/Sherpa.cs の構造体の位置を確かめる
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS sherpa
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -r /var/lib/apt/lists
+ARG TARGETARCH
+ARG SHERPA_VERSION=2.0.4
+ARG SHERPA_SHA256_X64=dcf27991f0c4becbc631087df6bb7459ebd9a87cbf7d92d5fbd4c77a7ba61293
+ARG SHERPA_SHA256_ARM64=1d2aa0aa974438cca101bb7cbf54995bf305ac0f6992d058f2b3fe29b5c2008c
+ARG ONNXRUNTIME_VERSION=1.28.2
+RUN case "$TARGETARCH" in \
+      amd64|"") name=linux-x64-shared-no-tts-lib; sha=$SHERPA_SHA256_X64 ;; \
+      arm64) name=linux-aarch64-shared-cpu-lib; sha=$SHERPA_SHA256_ARM64 ;; \
+    esac \
+ && curl -fsSL -o /tmp/sherpa.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-v${SHERPA_VERSION}-${name}.tar.bz2" \
+ && echo "${sha}  /tmp/sherpa.tar.bz2" | sha256sum -c - \
+ && mkdir -p /out/sherpa/licenses/sherpa-onnx /out/sherpa/licenses/onnxruntime \
+ && tar xjf /tmp/sherpa.tar.bz2 -C /tmp \
+ && cp /tmp/sherpa-onnx-*/lib/libsherpa-onnx-c-api.so /tmp/sherpa-onnx-*/lib/libonnxruntime.so /out/sherpa/ \
+ && curl -fsSL -o /out/sherpa/licenses/sherpa-onnx/LICENSE "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VERSION}/LICENSE" \
+ && curl -fsSL -o /out/sherpa/licenses/onnxruntime/LICENSE "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE" \
+ && curl -fsSL -o /out/sherpa/licenses/onnxruntime/ThirdPartyNotices.txt "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt"
+
 # libopus と spandsp を使うテスト (Koukan.Codecs・Koukan.Fax・Koukan.Tests)。CI の check.yml が組む
 FROM native AS test
 WORKDIR /src
@@ -133,6 +155,8 @@ COPY --from=build /out/licenses ./licenses
 # libopus・spandsp・libtiff と、その依存 (multiarch の場所)。ライセンスと spandsp のソース
 COPY --from=native /out/rootfs/ /
 COPY --from=native /out/licenses ./licenses
+# sherpa-onnx と ONNX Runtime (アプリの隣) と、そのライセンス (licenses/)
+COPY --from=sherpa /out/sherpa/ ./
 USER 1000:1000
 VOLUME ["/usr/src/app/data"]
 ENTRYPOINT ["./Koukan"]

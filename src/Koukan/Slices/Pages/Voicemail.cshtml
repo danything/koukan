@@ -20,6 +20,10 @@ else
                 <span>@Format.Who(c)</span>
                 <span class="small muted num">@Format.Time(c.StartedAt)</span>
                 <audio controls preload="none" src="/voicemail/@(Uri.EscapeDataString(c.Id)).wav" aria-label="@Format.Who(c) の留守電"></audio>
+                @if (c.Transcript is { Length: > 0 } text)
+                {
+                    <p class="transcript">@text</p>
+                }
             </li>
         }
     </ul>

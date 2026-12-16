@@ -10,6 +10,8 @@
 !/tests/Koukan.Fax.Tests
 !/tests/Koukan.Tests
 /docs
+# モデルのイメージ (models.yml が組む)
+/models
 /README.md
 /LICENSE
 /renovate.json
