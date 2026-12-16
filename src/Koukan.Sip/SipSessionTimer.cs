@@ -39,17 +39,19 @@ internal static class SipSessionTimer
 
     /// <summary>
     /// 届いた要求 (INVITE・re-INVITE・UPDATE) への 2xx にタイマのヘッダーを付ける (RFC 4028 の 9 章)。
-    /// 相手が timer を持たなければ何もせず null。refresher は要求のものに従い、無ければ相手 (uac)。こちらが refresher なら LocalRefresh
+    /// 相手が timer を持たず Session-Expires も無ければ何もせず null。refresher は要求のものに従い、無ければ相手 (uac)。
+    /// 相手が timer を持たないのに Session-Expires がある (途中の要素が足した) なら、こちらが更新する (uas、Require は付けない)
     /// </summary>
     public static (int Interval, bool LocalRefresh)? Answer(SipMessage request, SipMessage ok)
     {
-        if (!Supports(request)) return null;
         var asked = Parse(request);
+        var supported = Supports(request);
+        if (!supported && asked is null) return null;
         var interval = asked?.Interval ?? DefaultInterval;
-        var refresher = asked?.Refresher ?? "uac";
+        var refresher = supported ? asked?.Refresher ?? "uac" : "uas";
         ok.Headers.Add("Session-Expires", $"{interval.ToString(CultureInfo.InvariantCulture)};refresher={refresher}");
         ok.Headers.Add("Supported", "timer");
-        ok.Headers.Add("Require", "timer");
+        if (supported) ok.Headers.Add("Require", "timer");
         return (interval, refresher == "uas");
     }
 
