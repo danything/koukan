@@ -72,7 +72,7 @@ public sealed partial class PhoneSwitch
             // SDP の無い INVITE (遅い申し出) は受けない
             if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)
             {
-                await RejectAsync(hgw, 488);
+                await RejectAsync(hgw, 488, hgwMedia.Refusal);
                 return;
             }
             await hgw.RingAsync(null, ct);

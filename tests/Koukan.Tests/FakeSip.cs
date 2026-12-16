@@ -58,7 +58,8 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
         Actions.Writer.TryWrite(("accept", sdp));
         return AcceptFails ? ValueTask.FromException(new IOException("ACK が来ない")) : ValueTask.CompletedTask;
     }
-    public ValueTask RejectAsync(int statusCode, CancellationToken ct) => End($"reject {statusCode}");
+    public ValueTask RejectAsync(int statusCode, CancellationToken ct) => RejectAsync(statusCode, null, ct);
+    public ValueTask RejectAsync(int statusCode, int? warning, CancellationToken ct) => End(warning is { } w ? $"reject {statusCode} {w}" : $"reject {statusCode}");
     /// <summary>相手が re-INVITE を取り消した (答えるときに InvalidOperationException)</summary>
     public bool ReofferCancelled { get; set; }
 
@@ -67,7 +68,8 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
         Actions.Writer.TryWrite(("reanswer", sdp));
         return ReofferCancelled ? ValueTask.FromException(new InvalidOperationException("re-INVITE が無い")) : ValueTask.CompletedTask;
     }
-    public ValueTask RejectReofferAsync(int statusCode, CancellationToken ct) => Act($"rejectreoffer {statusCode}");
+    public ValueTask RejectReofferAsync(int statusCode, CancellationToken ct) => RejectReofferAsync(statusCode, null, ct);
+    public ValueTask RejectReofferAsync(int statusCode, int? warning, CancellationToken ct) => Act(warning is { } w ? $"rejectreoffer {statusCode} {w}" : $"rejectreoffer {statusCode}");
     public ValueTask HangUpAsync(CancellationToken ct) => End("hangup");
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 

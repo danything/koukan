@@ -143,7 +143,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
     {
         if (caller.RemoteSdp is not { } offer || callerMedia.Answer(offer) is not { } callerAnswer)
         {
-            await RejectAsync(caller, 488);
+            await RejectAsync(caller, 488, callerMedia.Refusal);
             return;
         }
         // 見張りは止めるときも、両側を切り終えるまで回す。音は通話が終わるか止めるときに止める
@@ -304,11 +304,11 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
     }
 
-    /// <summary>re-INVITE (保留・住所の変わり) に答える。合うものが無ければ 488 で断り、前の設定のまま続ける</summary>
+    /// <summary>re-INVITE (保留・住所の変わり) に答える。合うものが無ければ 488 (と Warning) で断り、前の設定のまま続ける</summary>
     void Reanswer(ISipDialog dialog, MediaLeg leg, string sdp, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
         if (leg.Answer(sdp) is { } answer) Respond(() => dialog.AnswerReofferAsync(answer, ct).AsTask(), leg.Revert, writer, ct);
-        else Respond(() => dialog.RejectReofferAsync(488, ct).AsTask(), null, writer, ct);
+        else Respond(() => dialog.RejectReofferAsync(488, leg.Refusal, ct).AsTask(), null, writer, ct);
     }
 
     /// <summary>
@@ -378,11 +378,11 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
     }
 
     /// <summary>答える前の着信を断る。もう終わっていれば (CANCEL と行き違い) 何もしない</summary>
-    async Task RejectAsync(ISipDialog dialog, int status)
+    async Task RejectAsync(ISipDialog dialog, int status, int? warning = null)
     {
         try
         {
-            await dialog.RejectAsync(status, CancellationToken.None);
+            await dialog.RejectAsync(status, warning, CancellationToken.None);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {

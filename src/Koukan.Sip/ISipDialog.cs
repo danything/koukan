@@ -53,13 +53,19 @@ public interface ISipDialog : IAsyncDisposable
     ValueTask AcceptAsync(string sdp, CancellationToken ct);
 
     /// <summary>着信: 断る (486・603 など)</summary>
-    ValueTask RejectAsync(int statusCode, CancellationToken ct);
+    ValueTask RejectAsync(int statusCode, CancellationToken ct) => RejectAsync(statusCode, null, ct);
+
+    /// <summary>着信: 断る。<paramref name="warning"/> があれば Warning (RFC 3261 の 20.43。488 なら 300・302・304・305) を付ける</summary>
+    ValueTask RejectAsync(int statusCode, int? warning, CancellationToken ct);
 
     /// <summary>re-INVITE (<see cref="SipReoffered"/>) に 200 と答えの SDP を返す</summary>
     ValueTask AnswerReofferAsync(string sdp, CancellationToken ct);
 
     /// <summary>re-INVITE (<see cref="SipReoffered"/>) を断る (488 など)。通話は前の SDP のまま続く</summary>
-    ValueTask RejectReofferAsync(int statusCode, CancellationToken ct);
+    ValueTask RejectReofferAsync(int statusCode, CancellationToken ct) => RejectReofferAsync(statusCode, null, ct);
+
+    /// <summary>re-INVITE を断る。<paramref name="warning"/> は <see cref="RejectAsync(int, int?, CancellationToken)"/> と同じ</summary>
+    ValueTask RejectReofferAsync(int statusCode, int? warning, CancellationToken ct);
 
     /// <summary>切る。つながる前なら CANCEL (発信) か 487 (着信)、つながった後は BYE。<see cref="SipEnded"/> はすぐ出し、相手の応答は待たない</summary>
     ValueTask HangUpAsync(CancellationToken ct);
