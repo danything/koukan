@@ -5,7 +5,7 @@
 ## 目的
 
 - ひかり電話の着信を、スマホの内線 (Groundwire) で受けて、かける
-- 留守電と FAX は koukan の画面 (PWA) で聞いて読む。届いたら Web Push で知らせる。どちらも文字にして、画面と知らせに出す ([文字起こし](#文字起こし))
+- 留守電と FAX は koukan の画面 (PWA) で聞いて読む。届いたら Web Push で知らせる。どちらも文字にして画面に出す ([文字起こし](#文字起こし))
 - 設定は全部 Git に置く (gitops)。画面は見るためだけにし、ログインは OIDC
 - 1 回線・内線 3〜4 台の規模。業務用の機能 (キュー・会議・課金) は作らない
 
@@ -89,7 +89,7 @@ RTP と音の扱い:
 3. FAX: TIFF を libtiff で開き、normal (98 dpi) は縦に 2 倍にしてから、PP-OCRv6 small の検出と認識を ONNX Runtime (4 スレッド) で動かす。前後の処理 (縮め・枠を拾う・CTC の復号・縦長の枠を回す・上から順に並べる) は自前で、400 行ほど。1 ページ目の上の端の帯 (相手の機械が刷る日時と番号) は除く
 4. 留守電と受けた FAX の Web Push は、文字起こしを 30 秒まで待ち、間に合えば 1 行目 (60 字まで) を本文に付けて送る。間に合わなければ文字なしで送り、2 度目は送らない
 
-モデルは koukan のイメージに入れず、取ってくるコードも持たない。`ghcr.io/danything/koukan-models` (`models/Dockerfile`、このリポジトリの CI で組む。中身はモデルとライセンスのファイルだけで 200 MB ほど。版と sha256 は Dockerfile で固定) を、chart が Pod に image volume (読むだけ。Kubernetes 1.35 から既定で使える) で `/models` に付ける。digest は koukan と同じく chart.yml が出すときに書く。values で外せる。`/models` が無いときは文字起こしをせず、順番待ちにも入れず、Push も待たない。
+モデルは koukan のイメージに入れず、取ってくるコードも持たない。`ghcr.io/danything/koukan-models` (`models/Dockerfile`、このリポジトリの CI で組む。中身はモデルとライセンスのファイルだけで 200 MB ほど。版と sha256 は Dockerfile で固定) を、chart が Pod に image volume (読むだけ。Kubernetes 1.35 から既定で使える) で `/models` に付ける。digest は koukan と同じく chart.yml が出すときに書く。values で外せる。`/models` が無いときは文字起こしをせず、順番待ちにも入れず、Push も待たない (NULL のまま残り、付けた後の起動で入れ直す)。
 
 合成の音と紙で測った (VOICEVOX の声を 300〜3400 Hz・μ-law にしたもの。手書き風のフォントで書いた紙と縦書きの枠のある紙もある。Ryzen 5 5600X。CER は句読点と空白を除き、数字の書き方の違いを揃えた値。OCR は RapidOCR (Python) で、下の依存の表の ONNX を動かして測った):
 
