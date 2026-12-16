@@ -122,7 +122,7 @@ public sealed partial class PhoneSwitch
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    log.LogInformation("{Contact} へ INVITE を出せませんでした: {Message}", contact.Uri, ex.Message);
+                    log.LogInformation("{Contact} へ INVITE を出せませんでした: {Message}", LogText.Safe(contact.Uri), LogText.Safe(ex.Message));
                 }
             }
             if (forks.Count == 0) await NobodyAsync();
@@ -147,7 +147,7 @@ public sealed partial class PhoneSwitch
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                log.LogWarning("留守電の案内を読めません。切ります: {Message}", ex.Message);
+                log.LogWarning("留守電の案内を読めません。切ります: {Message}", LogText.Safe(ex.Message));
                 // 断ると HGW の側の SipEnded が届き、ループを抜ける
                 await RejectAsync(hgw, 480);
                 return;

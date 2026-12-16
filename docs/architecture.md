@@ -228,6 +228,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 - iPhone のホーム画面のアイコン (`apple-touch-icon.png`、180×180) は `icon.svg` の角を丸めない形を resvg (コンテナの中) で絵にしたもの。角は iOS が丸める
 - 画面は全部ログインの後ろ (`/healthz` と静的ファイルを除く)。通すのは ID トークンの `roles` に `OIDC_ROLE` (既定 `user`) がある人だけ (Entra ID のアプリのロール)。通した人はクッキー (30 日、使うたびに延びる) に持ち、鍵は DB と同じボリュームに置く。ロールを外してもクッキーが切れるまでは入れる (すぐ締め出すときは `keys/` と、その人の `push_subscription` の行を消す。残すと Web Push が届く)
 - 状態を変える要求 (POST など) は `PUBLIC_URL` の origin からだけ受ける
+- 外から来た文字 (URL の id・SIP の Call-ID や Contact・相手の返した理由・IdP の失敗の文・例外の文・子の stderr) は `LogText.Safe` を通してからログに出す (改行と制御文字を `\uXXXX` にし、行を偽らせない)
 - Web Push: VAPID の鍵は初めて使うときに作って DB に置く (環境変数にしない。DB を失えば購読も消えるので、鍵だけ残しても意味が無い)。知らせるのは留守電と FAX だけ。iPhone はホーム画面に入れた PWA で購読する。購読の送り先はブラウザが決めるので、Push のサービスの一覧で絞らない (https だけ・リダイレクトは追わない)。ログインした人はサーバーから好きな https の URL へ送らせられるが、使うのは家の者だけなので受け入れる
 - 画面のスクリプト (service worker の `sw.js` と、購読と FAX を送るフォームの `app.js`) は素の JS にする。2 つで 120 行ほどで、TypeScript にすると tsc を取ってきて確かめる仕組み (noren で csproj に 80 行ほど) のほうが大きい
 - 画面は履歴・留守電 (その場で聞ける)・FAX (PDF で開く。送ったものも状態と並べる)・FAX を送るフォーム・設定 (この端末への通知のスイッチとログアウト)。見た目は denpa の [docs/design.md](https://github.com/danything/denpa/blob/main/docs/design.md) に合わせ、狭い画面はナビを下のタブにする。WAV と TIFF は `SPOOL_DIR` から、履歴にある着信のものだけ出す。FAX の PDF は開くたびに作る (符号を包み直すだけで軽いので、取っておかない)

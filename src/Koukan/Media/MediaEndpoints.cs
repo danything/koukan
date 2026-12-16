@@ -37,7 +37,7 @@ public static class MediaEndpoints
             }
             catch (InvalidDataException ex)
             {
-                log.CreateLogger(typeof(MediaEndpoints)).LogWarning("FAX {Id} の TIFF を読めませんでした: {Message}", id, ex.Message);
+                log.CreateLogger(typeof(MediaEndpoints)).LogWarning("FAX {Id} の TIFF を読めませんでした: {Message}", LogText.Safe(id), LogText.Safe(ex.Message));
                 return Results.Problem("FAX のファイルを読めませんでした", statusCode: 500);
             }
         });

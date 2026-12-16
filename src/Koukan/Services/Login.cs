@@ -108,7 +108,7 @@ public static class Login
                     OnRemoteFailure = async ctx =>
                     {
                         var log = ctx.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Login));
-                        log.LogWarning("ログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
+                        log.LogWarning("ログインを断りました: {Reason}", LogText.Safe(ctx.Failure?.Message ?? "不明な理由"));
                         ctx.HandleResponse();
                         ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                         ctx.Response.ContentType = "text/plain; charset=utf-8";

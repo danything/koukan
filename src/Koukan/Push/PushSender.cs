@@ -71,7 +71,7 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
             // 1 台が遅い・壊れていても、残りの端末には送る
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                log.LogWarning("Push を送れませんでした: {Message}", ex.Message);
+                log.LogWarning("Push を送れませんでした: {Message}", LogText.Safe(ex.Message));
             }
         }
     }
