@@ -9,8 +9,7 @@ services:
         ipv4_address: 10.231.7.10
     ports:
       - "127.0.0.1:5060:5060/udp"
-      - "5061:5061/tcp"
-      - "10000-10039:10000-10039/udp"
+      - "20000-20039:20000-20039/udp"
     volumes:
       - ./config:/etc/asterisk:ro
       - ./secrets:/run/secrets/koukan:ro

@@ -41,7 +41,7 @@ jobs:
           cache-from: type=gha,scope=asterisk
           cache-to: type=gha,scope=asterisk,mode=max
 
-      # 設定のひな形を、秘密の例 (値はすべて例) と一緒に読ませる。TLS の証明書は無いので 5061 は開かない
+      # 設定のひな形を、秘密の例 (値はすべて例) と一緒に読ませる
       - name: Smoke test
         run: sh asterisk/smoke-test.sh koukan-asterisk:check "$PWD/asterisk/config" "$PWD/asterisk/config/secrets.example"
 
