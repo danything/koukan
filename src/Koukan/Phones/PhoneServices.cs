@@ -75,7 +75,7 @@ public sealed class ServerCertificate
                 var now = Hash();
                 if (!now.AsSpan().SequenceEqual(written))
                 {
-                    // 読めなくても、次に替わるまでは読み直さない (つながりごとに警告を出さない)
+                    // 読めなくても、次に替わるまでは読み直さない (つながりごとに警告を出さない。Secret の volume は crt と key をまとめて替える)
                     written = now;
                     current = config.ServerCertificate();
                     log.LogInformation("TLS の証明書を読み直しました");
