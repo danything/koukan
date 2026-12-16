@@ -65,7 +65,7 @@ public sealed class SipPrackTests
         line.Deliver(progress);
         Assert.IsNull(await line.NothingAsync());
 
-        // 出る前の UPDATE (網のトーキ) に答える。2xx にタイマのヘッダーは書くが (付表 ii-12)、タイマはまだ張らない
+        // 出る前の UPDATE (網のトーキ) に答える。2xx にタイマのヘッダーを書く (付表 ii-12)
         var update = WithSdp(new SipMessage { Method = "UPDATE", RequestUri = "sip:0300000000@127.0.0.1:5070" });
         update.Headers.Add("Via", $"SIP/2.0/UDP 192.0.2.10:5060;branch={SipBuild.NewBranch()}");
         update.Headers.Add("From", progress.Headers.Get("To")!);

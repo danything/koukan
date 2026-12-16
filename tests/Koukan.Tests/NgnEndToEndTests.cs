@@ -549,7 +549,9 @@ public sealed partial class HgwEndToEndTests
         public async Task<SipMessage> FinalAsync(SipMessage invite, CancellationToken ct)
         {
             var m = await TakeAsync(m => !m.IsRequest && m.StatusCode >= 200 && m.Headers.Get("Call-ID") == invite.Headers.Get("Call-ID"), ct);
-            if (m.StatusCode < 300) SameAsOffer(Encoding.UTF8.GetString(invite.Body.Span), Encoding.UTF8.GetString(m.Body.Span));
+            if (m.StatusCode >= 300) return m;
+            SameAsOffer(Encoding.UTF8.GetString(invite.Body.Span), Encoding.UTF8.GetString(m.Body.Span));
+            Assert.AreEqual("timer", m.Headers.Get("Supported"));
             return m;
         }
 
