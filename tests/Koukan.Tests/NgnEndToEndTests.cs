@@ -148,12 +148,17 @@ public sealed partial class HgwEndToEndTests
             Assert.AreEqual("id", ngnInvite.Headers.Get("Privacy"));
             Assert.AreEqual($"<sip:{NgnNumber}@{NgnDomain}>", ngnInvite.Headers.Get("P-Preferred-Identity"));
             await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
-            await rig.Ngn.AnswerAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
+            // 網は信頼できる 183 で答え (PRACK を求める)、出る前の UPDATE でトーキの行き先を替える。2xx の SDP は 183 と同じで、見られない
+            var ngnAnswer = ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!;
+            await rig.Ngn.ProgressAsync(ngnInvite, ngnAnswer, Ct);
+            await using var talkie = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+            Assert.IsTrue(talkie.ApplyAnswer(await rig.Ngn.EarlyUpdateAsync(ngnInvite, talkie.Offer(), Ct)));
+            await rig.Ngn.AnswerAsync(ngnInvite, ngnAnswer, Ct);
             var answer = await phone.FinalAsync(outgoing, Ct);
             Assert.AreEqual(200, answer.StatusCode);
             Assert.IsTrue(callerMedia.ApplyAnswer(Encoding.UTF8.GetString(answer.Body.Span)));
             await phone.AckAsync(outgoing, answer, Ct);
-            await BothWaysAsync(ngnSide.Rtp, callerMedia.Rtp);
+            await BothWaysAsync(talkie.Rtp, callerMedia.Rtp);
             await phone.ByeAsync(outgoing, answer, Ct);
             await rig.Ngn.NextRequestAsync("BYE", Ct);
         }
@@ -408,6 +413,9 @@ public sealed partial class HgwEndToEndTests
             Assert.AreEqual(ServiceRoute, m.Headers.Get("Route"));
             Assert.AreEqual($"sip:{NgnNumber}@{NgnDomain}", Uri(m, "From"));
             Assert.Contains("timer", m.Headers.Get("Supported")!);
+            Assert.Contains("100rel", m.Headers.Get("Supported")!);
+            Assert.Contains("PRACK", m.Headers.Get("Allow")!);
+            Assert.Contains("UPDATE", m.Headers.Get("Allow")!);
             Assert.IsNotNull(m.Headers.Get("Session-Expires"));
             var sdp = Encoding.UTF8.GetString(m.Body.Span);
             Assert.Contains(" RTP/AVP 0 101\r\n", sdp, "網へは μ-law と telephone-event だけ");
@@ -434,6 +442,42 @@ public sealed partial class HgwEndToEndTests
                 await SendAsync(SipBuild.Response(bye, 200), CancellationToken.None);
                 lock (inbox) inbox.Add(bye);
             }, CancellationToken.None);
+        }
+
+        /// <summary>信頼できる 183 (RSeq 1) と答えの SDP を送り、PRACK を確かめて 200 を返す (付表 ii-6 の 3・4)</summary>
+        public async Task ProgressAsync(SipMessage invite, string sdp, CancellationToken ct)
+        {
+            var progress = SipBuild.Response(invite, 183, "ngn-answer");
+            progress.Headers.Add("Contact", "<sip:127.0.5.2:5060>");
+            progress.Headers.Add("Require", "100rel");
+            progress.Headers.Add("RSeq", "1");
+            progress.Headers.Add("Content-Type", "application/sdp");
+            progress.Body = Encoding.UTF8.GetBytes(sdp);
+            await SendAsync(progress, ct);
+            var prack = await NextRequestAsync("PRACK", ct);
+            Assert.AreEqual("sip:127.0.5.2:5060", prack.RequestUri);
+            Assert.AreEqual($"1 {SipBuild.CSeq(invite).Number} INVITE", prack.Headers.Get("RAck"));
+            Assert.AreEqual(progress.Headers.Get("To"), prack.Headers.Get("To"));
+            await SendAsync(SipBuild.Response(prack, 200), ct);
+        }
+
+        /// <summary>出る前の UPDATE で網のトーキの SDP を申し出る。koukan の答えを返す</summary>
+        public async Task<string> EarlyUpdateAsync(SipMessage invite, string sdp, CancellationToken ct)
+        {
+            var m = new SipMessage { Method = "UPDATE", RequestUri = SipSyntax.ParseNameAddr(invite.Headers.Get("Contact")!)!.Uri };
+            m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.5.2:5060;branch={SipBuild.NewBranch()}");
+            m.Headers.Add("Max-Forwards", "70");
+            m.Headers.Add("From", $"{invite.Headers.Get("To")};tag=ngn-answer");
+            m.Headers.Add("To", invite.Headers.Get("From")!);
+            m.Headers.Add("Call-ID", invite.Headers.Get("Call-ID")!);
+            m.Headers.Add("CSeq", "1 UPDATE");
+            m.Headers.Add("Contact", "<sip:127.0.5.2:5060>");
+            m.Headers.Add("Content-Type", "application/sdp");
+            m.Body = Encoding.UTF8.GetBytes(sdp);
+            await SendAsync(m, ct);
+            var ok = await TakeAsync(r => !r.IsRequest && r.Headers.Get("Call-ID") == m.Headers.Get("Call-ID") && SipBuild.CSeq(r).Method == "UPDATE", ct);
+            Assert.AreEqual(200, ok.StatusCode);
+            return Encoding.UTF8.GetString(ok.Body.Span);
         }
 
         /// <summary>koukan へ着信を作る。Request-URI は登録の Contact、To は番号。番号は P-Asserted-Identity で渡す</summary>

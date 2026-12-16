@@ -133,13 +133,30 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         {
             using var ring = CancellationTokenSource.CreateLinkedTokenSource(ct);
             ring.CancelAfter(TimeSpan.FromSeconds(RingSeconds));
+            // 信頼できる 1xx の答え (網)。2xx の SDP は見ない
+            var early = false;
             try
             {
                 while (true)
                 {
                     switch (await dialog.Events.ReadAsync(ring.Token))
                     {
-                        case SipAnswered a when media.ApplyAnswer(a.Sdp):
+                        case SipProvisional { Sdp: { } sdp }:
+                            early = media.ApplyAnswer(sdp);
+                            break;
+                        case SipReoffered r:
+                            // 出る前の UPDATE (網のトーキ) に答える。FAX の音はまだ出さない
+                            try
+                            {
+                                if (media.Answer(r.Sdp) is { } answer) await dialog.AnswerReofferAsync(answer, ring.Token);
+                                else await dialog.RejectReofferAsync(488, media.Refusal, ring.Token);
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                // 相手が取り消した・もう終わった。終わりは SipEnded で届く
+                            }
+                            break;
+                        case SipAnswered a when a.Early ? early : media.ApplyAnswer(a.Sdp):
                             return await TransmitAsync(id, dialog, media, ct);
                         case SipAnswered:
                             return (Outcomes.FaxSendFailed, null, "相手の音の形が合いませんでした");

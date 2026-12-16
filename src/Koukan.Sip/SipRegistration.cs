@@ -187,7 +187,7 @@ public sealed class SipRegistration
         if (account.Domain is not null)
         {
             m.Headers.Add("Supported", "path");
-            m.Headers.Add("Allow", SipUserAgent.Allow);
+            m.Headers.Add("Allow", ua.Allows);
         }
         if (auth is { } a) m.Headers.Add(a.Name, a.Value);
         return m;

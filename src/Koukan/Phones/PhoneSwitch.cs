@@ -204,6 +204,8 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         var ringing = new List<ISipDialog>(forks.Keys);
         ISipDialog? callee = null;
         var rang = false;
+        // 早期のメディアの答えを使った (信頼できる 1xx なら 2xx の SDP は見ない)
+        var early = false;
         int? status = null;
         void Pump()
         {
@@ -252,9 +254,10 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
             {
                 switch (e)
                 {
-                    case SipProvisional { Sdp: { } early } when forks.Count == 1 && calleeMedia.ApplyAnswer(early):
+                    case SipProvisional { Sdp: { } sdp } when forks.Count == 1 && calleeMedia.ApplyAnswer(sdp):
                         // 早期のメディア (話し中や案内の音)。かけた側にも 183 と答えを返し、音を流し始める。
                         // 複数の登録先を同時に鳴らすときは、どれの音か決まらないので使わない (180 として扱う)
+                        early = true;
                         Pump();
                         rang = true;
                         await caller.RingAsync(callerAnswer, ct);
@@ -263,7 +266,14 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
                         rang = true;
                         await caller.RingAsync(null, ct);
                         break;
-                    case SipAnswered a when calleeMedia.ApplyAnswer(a.Sdp):
+                    case SipReoffered r when early:
+                        // 出る前の UPDATE (網のトーキ)。答えて音の行き先を替える
+                        Reanswer(from, calleeMedia, r.Sdp, events.Writer, ct);
+                        break;
+                    case SipReoffered:
+                        Respond(() => from.RejectReofferAsync(488, ct).AsTask(), null, events.Writer, ct);
+                        break;
+                    case SipAnswered a when a.Early ? early : calleeMedia.ApplyAnswer(a.Sdp):
                         callee = from;
                         // 後の re-INVITE の答えには、出た相手に見せた住所を書く
                         calleeMedia.Address = forks[from];
