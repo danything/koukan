@@ -13,7 +13,7 @@ internal sealed record SipRegistrationTimers(TimeSpan RetryBase, TimeSpan RetryM
 /// <summary>
 /// 登録先 (HGW) へ内線として登録する (UAC の REGISTER。RFC 3261 の 10.2)。401・407 にダイジェストで答え、期限の半分で登録し直す。
 /// 失敗したら、Retry-After と決めた待ち時間 (30 秒から倍にして 10 分まで) の長いほうの後に登録し直す (端末設備等規則 32 条の 4)。
-/// <see cref="RunAsync"/> を止めると、一度でも登録できていれば消す (Expires: 0)
+/// <see cref="RunAsync"/> を止めると、一度でも登録できていれば消す (Expires: 0。最初の 200 の前に止めたら消さない)
 /// </summary>
 public sealed class SipRegistration
 {
@@ -131,7 +131,8 @@ public sealed class SipRegistration
                 auth = a;
                 continue;
             }
-            var retryAfter = int.TryParse(response.Headers.Get("Retry-After")?.Split(';')[0].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var s)
+            // 頭の数字だけ読む (後ろに ;duration や (コメント) が付く)
+            var retryAfter = int.TryParse(new string([.. (response.Headers.Get("Retry-After") ?? "").TrimStart().TakeWhile(char.IsAsciiDigit)]), NumberStyles.None, CultureInfo.InvariantCulture, out var s)
                 ? TimeSpan.FromSeconds(Math.Min(s, 86_400)) : (TimeSpan?)null;
             return (null, retryAfter, $"{code} {response.ReasonPhrase}");
         }
