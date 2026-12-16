@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Threading.Channels;
 
@@ -46,6 +47,11 @@ internal sealed class SipDialog : ISipDialog
     bool cancelRequested;
     bool cancelSent;
     SipMessage? ack2xx;
+
+    /// <summary>セッションタイマ (更新を送るか、来なければ切る)。張り直すたびに前のものを止める</summary>
+    CancellationTokenSource? sessionTimer;
+    /// <summary>422 で受けた Min-SE。更新の UPDATE に付ける (RFC 4028 の 7.4)</summary>
+    int minSE;
 
     SipDialog(SipUserAgent ua, ISipTransport transport, SipPeer peer, string callId, string localTag, string localHeader, string remoteHeader, string remoteTarget)
     {
@@ -118,6 +124,7 @@ internal sealed class SipDialog : ISipDialog
         var m = d.NewRequest("INVITE", 1);
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
         m.Headers.Add("Allow", SipUserAgent.Allow);
+        if (ua.SessionTimers) SipSessionTimer.Offer(m, SipSessionTimer.DefaultInterval, withRefresher: false);
         m.Headers.Add("Content-Type", "application/sdp");
         m.Body = SipUserAgent.Body(i.Sdp);
         d.invite = m;
@@ -210,6 +217,7 @@ internal sealed class SipDialog : ISipDialog
             events.Writer.TryComplete();
         }
         ended.TrySetResult();
+        StopSessionTimer();
         // 2xx への ACK を待っている間は、ACK が届くように残す (WaitAckAsync が消す)
         if (!waitingAck) ua.Remove(this);
         // 答えていない INVITE (着信の最初のものと re-INVITE) を残さない
@@ -275,6 +283,7 @@ internal sealed class SipDialog : ISipDialog
     {
         var tx = IncomingTx();
         var ok = InviteResponse(tx, 200, sdp);
+        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok) : null;
         TaskCompletionSource<bool> wait;
         lock (gate)
         {
@@ -284,6 +293,7 @@ internal sealed class SipDialog : ISipDialog
             ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         await SendOkAsync(tx, ok, wait);
+        ApplySessionTimer(timer);
         // 再送と時間切れは呼ぶ側の ct で止めない。終わったら (BYE・切った) 待たない
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
@@ -408,6 +418,7 @@ internal sealed class SipDialog : ISipDialog
                 await tx.RespondAsync(SipBuild.Response(r, 200), ct);
                 break;
             case "INVITE":
+            case "UPDATE":
                 await OnReInviteAsync(tx, ct);
                 break;
             case "OPTIONS":
@@ -421,13 +432,37 @@ internal sealed class SipDialog : ISipDialog
         }
     }
 
+    /// <summary>re-INVITE と UPDATE (RFC 3311)。SDP があれば <see cref="SipReoffered"/> で答えを待ち、SDP の無い UPDATE (タイマの更新) にはすぐ 200</summary>
     async ValueTask OnReInviteAsync(SipServerTransaction tx, CancellationToken ct)
     {
         var r = tx.Request;
+        if (ua.SessionTimers && SipSessionTimer.TooBrief(r) is { } brief)
+        {
+            await tx.RespondAsync(brief, ct);
+            return;
+        }
+        var update = r.Method == "UPDATE";
+        if (update && !SipUserAgent.IsSdp(r))
+        {
+            bool confirmed;
+            lock (gate)
+            {
+                confirmed = state == State.Confirmed;
+                // UPDATE は相手の宛先を替える (RFC 3311 の 5.2)
+                if (confirmed && r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+            }
+            var ok = SipBuild.Response(r, 200);
+            ok.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+            var timer = ua.SessionTimers && confirmed ? SipSessionTimer.Answer(r, ok) : null;
+            await tx.RespondAsync(ok, ct);
+            ApplySessionTimer(timer);
+            return;
+        }
         int? refuse = null;
         lock (gate)
         {
-            if (state != State.Confirmed || reoffer is not null || ackWait is { Task.IsCompleted: false }) refuse = 491;
+            // UPDATE は ACK が無いので、2xx への ACK を待っていても受ける
+            if (state != State.Confirmed || reoffer is not null || (!update && ackWait is { Task.IsCompleted: false })) refuse = update ? 500 : 491;
             else if (!SipUserAgent.IsSdp(r)) refuse = 488;
             else
             {
@@ -437,7 +472,10 @@ internal sealed class SipDialog : ISipDialog
         }
         if (refuse is { } code)
         {
-            await tx.RespondAsync(SipBuild.Response(r, code), ct);
+            var refused = SipBuild.Response(r, code);
+            // 答えていない申し出があるときの UPDATE は 500 と 0〜10 秒の Retry-After (RFC 3311 の 5.2)
+            if (code == 500) refused.Headers.Add("Retry-After", Random.Shared.Next(0, 11).ToString(CultureInfo.InvariantCulture));
+            await tx.RespondAsync(refused, ct);
             return;
         }
         Emit(new SipReoffered(Encoding.UTF8.GetString(r.Body.Span)));
@@ -446,17 +484,29 @@ internal sealed class SipDialog : ISipDialog
     public async ValueTask AnswerReofferAsync(string sdp, CancellationToken ct)
     {
         SipServerTransaction tx;
-        TaskCompletionSource<bool> wait;
+        TaskCompletionSource<bool>? wait = null;
         lock (gate)
         {
             tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
             reoffer = null;
             if (reofferTarget is { } target) remoteTarget = target;
-            ackCseq = SipBuild.CSeq(tx.Request).Number;
-            ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (tx.Request.Method == "INVITE")
+            {
+                ackCseq = SipBuild.CSeq(tx.Request).Number;
+                ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
         }
         var ok = InviteResponse(tx, 200, sdp);
+        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok) : null;
+        if (wait is null)
+        {
+            // UPDATE には ACK が来ない
+            await tx.RespondAsync(ok, ct);
+            ApplySessionTimer(timer);
+            return;
+        }
         await SendOkAsync(tx, ok, wait);
+        ApplySessionTimer(timer);
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
 
@@ -558,7 +608,11 @@ internal sealed class SipDialog : ISipDialog
         _ = layer.SendQuietlyAsync(ack, Peer);
         if (forkedBye is not null) layer.Send(forkedBye, Peer, _ => { }, () => { });
         if (hangUp) SendBye();
-        else if (first) Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span)));
+        else if (first)
+        {
+            if (ua.SessionTimers && SipSessionTimer.FromAnswer(r) is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+            Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span)));
+        }
     }
 
     /// <summary>401・407 に 1 回だけ答えて INVITE を送り直す (同じ Call-ID と From の tag、CSeq は次)。答えられない・もう答えた・切ったなら false</summary>
@@ -574,7 +628,8 @@ internal sealed class SipDialog : ISipDialog
             // 断られた INVITE の 1xx の tag は使わない
             remoteHeader = $"<{invite.RequestUri}>";
             var m = NewRequest("INVITE", ++localCseq);
-            foreach (var name in (string[])["Contact", "Allow", "Content-Type"]) m.Headers.Add(name, invite.Headers.Get(name)!);
+            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "Content-Type"])
+                if (invite.Headers.Get(name) is { } value) m.Headers.Add(name, value);
             m.Headers.Add(auth.Name, auth.Value);
             m.Body = invite.Body;
             invite = m;
@@ -620,6 +675,93 @@ internal sealed class SipDialog : ISipDialog
             again.Headers.Add(auth.Name, auth.Value);
             layer.Send(again, Peer, _ => { }, () => { });
         }, () => { });
+    }
+
+    // ---- セッションタイマ (RFC 4028 の 10 章) ----
+
+    /// <summary>張り直す。こちらが refresher なら半分で UPDATE を送り、相手なら期限の少し前 (32 秒か 3 分の 1 の短いほう) までに来なければ切る</summary>
+    void StartSessionTimer(int interval, bool localRefresh)
+    {
+        if (localRefresh) After(interval / 2.0, () => SendRefresh(interval, interval / 2.0));
+        else After(interval - Math.Min(32, interval / 3.0), ExpireSession);
+    }
+
+    /// <summary>前のタイマを止め、決めた秒の後に動かす</summary>
+    void After(double seconds, Action action)
+    {
+        CancellationToken token;
+        lock (gate)
+        {
+            if (state == State.Ended) return;
+            sessionTimer?.Cancel();
+            sessionTimer?.Dispose();
+            sessionTimer = CancellationTokenSource.CreateLinkedTokenSource(layer.Stopping);
+            token = sessionTimer.Token;
+        }
+        // 待ち終わりと張り直しが重なったら、古いほうは動かさない
+        _ = layer.AfterAsync(ua.SessionTimerUnit * Math.Max(0, seconds), token, () =>
+        {
+            if (!token.IsCancellationRequested) action();
+        });
+    }
+
+    /// <summary>2xx に付けたもので張り直す。Session-Expires の無い 2xx を返したら、タイマは無くなる (RFC 4028 の 9 章)</summary>
+    void ApplySessionTimer((int Interval, bool LocalRefresh)? timer)
+    {
+        if (!ua.SessionTimers) return;
+        if (timer is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+        else StopSessionTimer();
+    }
+
+    void StopSessionTimer()
+    {
+        lock (gate)
+        {
+            sessionTimer?.Cancel();
+            sessionTimer?.Dispose();
+            sessionTimer = null;
+        }
+    }
+
+    /// <summary>更新が来なかった・更新できなかった。BYE で切る</summary>
+    void ExpireSession()
+    {
+        if (End(SipEndReason.Failed) == State.Confirmed) SendBye();
+    }
+
+    /// <summary>SDP の無い UPDATE で更新する。2xx の Session-Expires で張り直し、無ければタイマをやめる。408・481・時間切れなら切る</summary>
+    /// <param name="left">今の期限までの残りの秒</param>
+    void SendRefresh(int interval, double left, bool retry = true)
+    {
+        SipMessage m;
+        lock (gate)
+        {
+            if (state != State.Confirmed) return;
+            m = NewRequest("UPDATE", ++localCseq);
+        }
+        m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+        SipSessionTimer.Offer(m, interval, withRefresher: true);
+        if (Volatile.Read(ref minSE) > 0) m.Headers.Add("Min-SE", Volatile.Read(ref minSE).ToString(CultureInfo.InvariantCulture));
+        layer.Send(m, Peer, r =>
+        {
+            var code = r.Message.StatusCode;
+            if (code is >= 200 and < 300)
+            {
+                if (SipSessionTimer.FromAnswer(r.Message) is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+                else StopSessionTimer();
+            }
+            else if (code is 408 or 481) ExpireSession();
+            // 短すぎると言われたら Min-SE で 1 回だけ送り直す (RFC 4028 の 7.4)
+            else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && retry && min > interval && min <= SipSessionTimer.MaxInterval)
+            {
+                Volatile.Write(ref minSE, Math.Max(min, Volatile.Read(ref minSE)));
+                SendRefresh(min, left, retry: false);
+            }
+            // ほかの断りでは、前の期限 (残りは半分) の少し前に切る
+            // UPDATE を持たない相手 (405・501) は更新できないのでタイマをやめる (網は UPDATE を持つ、付表 ii-10)
+            else if (code is 405 or 501) StopSessionTimer();
+            else if (code >= 300) After(left - Math.Min(32, left / 1.5), ExpireSession);
+        }, ExpireSession);
     }
 
     // ---- 共通 ----

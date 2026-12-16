@@ -9,8 +9,8 @@ namespace Koukan.Sip;
 /// </summary>
 public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransactionUser
 {
-    /// <summary>Allow に書くもの。REGISTER は TLS だけで受けるので書かない</summary>
-    internal const string Allow = "INVITE, ACK, CANCEL, BYE, OPTIONS";
+    /// <summary>Allow に書くもの。REGISTER は TLS だけで受けるので書かない。UPDATE はダイアログの中だけ受ける</summary>
+    internal const string Allow = "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE";
 
     readonly SipTransactionLayer layer;
     readonly SipRegistrar registrar;
@@ -138,6 +138,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
                 case "INVITE":
                     await NewInviteAsync(tx, ct);
                     break;
+                case "UPDATE":
+                    // ダイアログの外の UPDATE (RFC 3311 の 5.2)
+                    await tx.RespondAsync(SipBuild.Response(request, 481), ct);
+                    break;
                 case "OPTIONS":
                     await tx.RespondAsync(WithAllow(SipBuild.Response(request, 200)), ct);
                     break;
@@ -171,6 +175,11 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         {
             extension = await registrar.Authenticator.AuthenticateAsync(tx, ct);
             if (extension is null) return;
+        }
+        if (SessionTimers && SipSessionTimer.TooBrief(request) is { } brief)
+        {
+            await tx.RespondAsync(brief, ct);
+            return;
         }
         if (!IsSdp(request))
         {
@@ -237,6 +246,12 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
 
     /// <summary>Via に rport を付けるか (RFC 3581)。ひかり電話の網へは付けない (資料に無いパラメータは使わない)</summary>
     public bool Rport { get; init; } = true;
+
+    /// <summary>セッションタイマ (RFC 4028) を使うか。ひかり電話の網へは使う (UNI 別表 1 の付表 ii-6・ii-10〜12)</summary>
+    public bool SessionTimers { get; init; }
+
+    /// <summary>セッションタイマの 1 秒 (テストでは縮める)</summary>
+    internal TimeSpan SessionTimerUnit { get; init; } = TimeSpan.FromSeconds(1);
 
     internal string Via(ISipTransport t) =>
         $"SIP/2.0/{(t.Kind == SipTransportKind.Tls ? "TLS" : "UDP")} {t.Host}:{t.LocalEndPoint.Port};branch={SipBuild.NewBranch()}{(Rport ? ";rport" : "")}";
