@@ -180,7 +180,7 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
                     {
                         await dialog.RejectReofferAsync(488, CancellationToken.None);
                     }
-                    catch (Exception ex) when (ex is IOException or InvalidOperationException)
+                    catch (Exception)
                     {
                     }
             }
@@ -198,14 +198,14 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         if (error is not null) log.LogInformation("FAX {Id} を送れませんでした: {Error}", id, error);
         try
         {
-            // TIFF は送るためだけのもの。見るのは PDF
-            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
             calls.FinishFax(id, outcome, pages, error, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             if (calls.Get(id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+            // TIFF は送るためだけのもの。見るのは PDF
+            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
         }
         catch (Exception ex)
         {
-            log.LogWarning(ex, "FAX {Id} の履歴を書けませんでした", id);
+            log.LogWarning(ex, "FAX {Id} の履歴を書けないか、TIFF を消せませんでした", id);
         }
     }
 
