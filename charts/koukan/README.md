@@ -11,7 +11,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 ## 動かす前に
 
 - **namespace の PSA は `privileged`。** どちらの Pod も `hostNetwork` (SIP と RTP を NAT させない・koukan は Asterisk の `127.0.0.1:8088` の ARI につなぐ) で、baseline に通らない
-- ノードで待つポート: Asterisk は 5060/UDP (HGW。LAN だけ)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP)、koukan は `port` (既定 8080)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([asterisk.md](../../docs/asterisk.md#hgw-で開けるポート))
+- ノードで待つポート: Asterisk は 5060/UDP (HGW とトランク)・20000〜20039/UDP (RTP。どちらも LAN だけ)、koukan は `port` (既定 8080)・5061/TCP (内線の TLS)・10000〜10039/UDP (内線の RTP)・127.0.0.1:5070/UDP (トランク)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([asterisk.md](../../docs/asterisk.md#hgw-で開けるポート))
 - koukan は Asterisk と同じノードに置く (podAffinity)。spool の PVC (RWO) も分け合う
 - Secret は chart の外で作る:
 
@@ -19,7 +19,8 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 |---|---|
 | `secrets.koukan` (`koukan`) | `oidc-client-secret`・`ari-password` (`ari.conf` の password と同じ値) |
 | `secrets.asterisk` (`koukan-asterisk`) | `pjsip.conf`・`ari.conf` ([例](../../asterisk/config/secrets.example/))。Asterisk の `/run/secrets/koukan/` に出る |
-| `tls.secretName` (`koukan-sip-tls`) | `tls.crt`・`tls.key`。`tls.certificate.enabled` なら cert-manager が作る |
+| `secrets.sip` (`koukan-sip`) | `password-201` など内線ごとのパスワード (長いランダム)・`client-ca.crt` (内線のクライアント証明書を出す自前の CA。証明書の CN は内線の番号) |
+| `tls.secretName` (`koukan-sip-tls`) | `tls.crt`・`tls.key` (内線の TLS。無いと koukan は起動しない)。`tls.certificate.enabled` なら cert-manager が作る |
 
 ## values
 
@@ -28,9 +29,10 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | `publicUrl`・`oidc.issuer`・`oidc.clientId` | 必須 ([README](../../README.md#環境変数)) |
 | `extraEnv` | koukan に足す環境変数 (`EXTENSIONS`・`RING_SECONDS` など) |
 | `tls.certificate` | SIP の TLS の証明書を cert-manager で取る。`dnsNames` は外から内線が引く名前 |
+| `sip.externalAddress` | 外の内線に SDP で見せる住所 (HGW の静的 IP マスカレード) |
 | `httpRoute` | 画面を Gateway API で出す |
 | `persistence` | `data` (DB とログインの鍵) と `spool` (留守電・FAX)。どちらも Helm と Argo CD に消させない。`dataSourceRef` で VolSync から戻せる |
 | `fsGroup` | 両方の Pod の fsGroup (`fax/` を両方が書く) |
-| `deploymentAnnotations` | 証明書や Secret が変わったら入れ替える注釈 (Reloader など)。Asterisk は証明書を起動のときにしか読まない |
+| `deploymentAnnotations` | 証明書や Secret が変わったら入れ替える注釈 (Reloader など)。koukan は証明書を起動のときにしか読まない |
 
 ほかは [values.yaml](values.yaml)。

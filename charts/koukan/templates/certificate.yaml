@@ -1,6 +1,6 @@
 {{- if .Values.tls.certificate.enabled }}
 {{- if not .Values.tls.certificate.dnsNames }}{{ fail "tls.certificate.dnsNames が要ります" }}{{ end }}
-# SIP の TLS の証明書 (cert-manager)。Asterisk は起動のときに読むので、更新したら Asterisk を入れ替える (Reloader など)
+# 内線の SIP の TLS の証明書 (cert-manager)。koukan は起動のときに読むので、更新したら koukan を入れ替える (Reloader など)
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
