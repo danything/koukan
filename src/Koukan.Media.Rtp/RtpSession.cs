@@ -175,7 +175,7 @@ internal sealed class RtpSession : IRtpSession
         BinaryPrimitives.WriteUInt16BigEndian(payload[2..], (ushort)Math.Min(duration, ushort.MaxValue));
         lock (_sendLock)
         {
-            if (_disposed) return;
+            if (_disposed || _parameters is { Sends: false }) return;
             SendPacket(packet, RtpPacket.HeaderLength + 4, payloadType, marker, timestamp);
         }
     }

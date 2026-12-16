@@ -325,6 +325,35 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task 早期のメディアの途中で音を渡せなくなったら503で断り相手を切る()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        trunk.Raise(new SipProvisional(183, AsteriskOffer));
+        Assert.AreEqual("progress", (await phone.NextAsync(Ct)).Action);
+        rig.Opened(IPAddress.Loopback).ReadFails = true;
+        Assert.AreEqual("reject 503", (await phone.NextAsync(Ct)).Action);
+        Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 同時に鳴らす登録先の早期のメディアは使わない()
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (first, firstDialog) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        firstDialog.Raise(new SipProvisional(183, PhoneAnswer(first.Sdp)));
+        Assert.AreEqual("ring", (await trunk.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
     public async Task 答えの向きは逆にし古い書き方の保留では送り先を変えず送らない()
     {
         await using var rig = new Rig();

@@ -225,6 +225,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         // 早期のメディア (話し中や案内の音)。かけた側にも 183 と答えを返し、音を流し始める。
                         // 複数の登録先を同時に鳴らすときは、どれの音か決まらないので使わない (180 として扱う)
                         Pump();
+                        rang = true;
                         await caller.RingAsync(callerAnswer, ct);
                         break;
                     case SipProvisional when !rang:
