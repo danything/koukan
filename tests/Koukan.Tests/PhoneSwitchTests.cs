@@ -141,7 +141,7 @@ public sealed class PhoneSwitchTests
         firstDialog.Raise(new SipAnswered(PhoneAnswer(first.Sdp)));
         secondDialog.Raise(new SipAnswered(PhoneAnswer(second.Sdp)));
         Assert.AreEqual("accept", (await trunk.NextAsync(Ct)).Action);
-        // どちらが先に読まれても、後のほうは切る (BYE)。つないだほうには何もしない
+        // 出た相手が決まったら、ほかは全部切る (出ていれば UA が BYE を送る)
         var hung = await Task.WhenAny(firstDialog.NextAsync(Ct), secondDialog.NextAsync(Ct));
         Assert.AreEqual("hangup", (await hung).Action);
     }

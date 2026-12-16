@@ -45,8 +45,8 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     {
         if (Read(sdp) is not { } answer
             || answer.Media.FirstOrDefault(m => m.Kind == "audio" && m.Port != 0 && m.Protocol == Protocol) is not { } media) return false;
-        // 申し出た a=crypto は 1 つ (suite も 1 つ) なので、読める最初のものが相手の鍵
-        var their = media.Crypto?.Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null);
+        // 申し出た a=crypto は tag 1 の 1 つだけ。答えも同じ tag と suite で来る
+        var their = secure ? media.Crypto?.Where(c => c.Tag == 1).Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null && k.Suite == localKey!.Suite) : null;
         if (secure && their is null) return false;
         return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their);
     }
