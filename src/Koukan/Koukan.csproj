@@ -7,11 +7,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!--
-    AOT の実行ファイルを小さくする。
+    AOT の実行ファイルを小さくする (dotnet publish のときだけ。手元の dotnet run には効かない)。
     スタックトレースのフレームはアドレスだけになる。EventSource・Meter・デバッガ・HTTP の trace の伝播は使わない。
     UseSystemResourceKeys は例外の文がキーになるので使わない
   -->
-  <PropertyGroup>
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
     <OptimizationPreference>Size</OptimizationPreference>
     <StackTraceSupport>false</StackTraceSupport>
     <EventSourceSupport>false</EventSourceSupport>

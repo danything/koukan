@@ -56,8 +56,7 @@ RUN lib="/usr/lib/$(gcc -dumpmachine)" \
  && cp spandsp.tar.gz "/out/licenses/spandsp/spandsp-${SPANDSP_VERSION}.tar.gz"
 
 # 留守電と FAX を文字にする sherpa-onnx の C API と、中の ONNX Runtime 1.28 (docs/architecture.md の「文字起こし」)。
-# 組まずに配布物を版と sha256 で固定して取る。版を上げるときは、版と 2 つの sha256 と、Transcription/Sherpa.cs の構造体の位置を確かめる。
-# 配布物は symbol 付きなので strip する
+# 組まずに配布物を版と sha256 で固定して取る。版を上げるときは、版と 2 つの sha256 と、Transcription/Sherpa.cs の構造体の位置を確かめる
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS sherpa
 RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -r /var/lib/apt/lists
 ARG TARGETARCH
