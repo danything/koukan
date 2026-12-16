@@ -248,7 +248,7 @@ public sealed partial class HgwEndToEndTests
                         var res = SipBuild.Response(m, 200);
                         res.Headers.Add("Contact", $"{m.Headers.Get("Contact")};expires=3600");
                         res.Headers.Add("Service-Route", ServiceRoute);
-                        res.Headers.Add("P-Associated-URI", $"<sip:{NgnNumber}@{NgnDomain}>, <tel:{NgnNumber}>");
+                        res.Headers.Add("P-Associated-URI", $"<tel:+81{NgnNumber[1..]}>");
                         if (m.Headers.Get("Expires") != "0") Interlocked.Increment(ref registered);
                         await transport.SendAsync(res, Koukan, stop.Token);
                         continue;

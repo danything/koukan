@@ -353,7 +353,7 @@ public sealed class SipRegistrationTests
         var ok = Ok(longer, 7200);
         ok.Headers.Add("Service-Route", "<sip:orig@192.0.2.1;lr>");
         // 網が別の番号だけを返したら、番号が違うと分かる
-        ok.Headers.Add("P-Associated-URI", "<sip:0399999999@example.ne.jp>, <tel:0399999998>");
+        ok.Headers.Add("P-Associated-URI", "<sip:0399999999@example.ne.jp>, <tel:+81399999998>");
         udp.Deliver(ok);
         await Until(() => registration.Registered);
         Assert.AreSequenceEqual(new[] { "<sip:orig@192.0.2.1;lr>" }, registration.ServiceRoute.ToArray());

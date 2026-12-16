@@ -212,7 +212,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 - 適合検査をどちらで受けるか (自営端末かソフトフォンか)。光コラボの契約で自前の機器をつなげるか ([法律と認証](legal.md#ひかり電話に直接つなぐとき))
 - ホストの DHCP クライアントで足りるか (option 55 で 120・121・125 を求め、57 に 888 か 1200 を書き、124 に何を入れるか)。足りなければ koukan (hostNetwork と NET_ADMIN) が DHCP をする
 - `#` で始まる番号を断ってよいか
-- 184・186 を Privacy にするか番号に残すか、REGISTER の期限の値、網が認証を問うか、Service-Route と Path の実物、P-Called-Party-ID が来るか
+- 184・186 を Privacy にするか番号に残すか、REGISTER の期限の値、網が認証を問うか、Service-Route・Path・P-Associated-URI・着信の Request-URI の実物 (書式が違えば番号の警告と 404 を直す)、P-Called-Party-ID が来るか
 - ふくそうの信号 (記入要領の例では Warning 399) と、緊急機関からの呼び返しの見分け方
 - 網が refresher を誰にするか、更新の間隔 (Min-SE)。網のトーキが信頼できる 18x と UPDATE のどちらで来るか
 - 通話を切る RTP・RTCP の無音の長さ (koukan は RTCP を送らない。網は受けた後にだけ見る)

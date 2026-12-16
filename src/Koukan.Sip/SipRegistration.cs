@@ -193,12 +193,15 @@ public sealed class SipRegistration
         return m;
     }
 
-    /// <summary>P-Associated-URI が無いか、その sip: のユーザーか tel: の番号に登録した番号がある</summary>
+    /// <summary>P-Associated-URI が無いか、その sip: のユーザーか tel: の番号 (+81 は 0 に直す) に登録した番号がある</summary>
     bool Owns(SipMessage ok)
     {
         var uris = ok.Headers.GetAll("P-Associated-URI").SelectMany(SipSyntax.SplitList).Select(SipSyntax.ParseNameAddr).OfType<SipNameAddr>().ToList();
-        return uris.Count == 0 || uris.Any(a => (a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : SipSyntax.ParseUri(a.Uri)?.User) == account.User);
+        return uris.Count == 0 || uris.Any(a => National(a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : SipSyntax.ParseUri(a.Uri)?.User) == account.User);
     }
+
+    /// <summary>+81 で始まる番号を 0 で始まる形にする</summary>
+    static string? National(string? number) => number?.StartsWith("+81", StringComparison.Ordinal) == true ? "0" + number[3..] : number;
 
     /// <summary>200 で認められた期限。こちらの Contact (ユーザー・住所・ポートで見る。1 つだけならそれ) の expires、無ければ Expires</summary>
     static int? Granted(SipMessage ok, SipMessage request)
