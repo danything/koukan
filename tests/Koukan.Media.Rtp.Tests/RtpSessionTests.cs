@@ -222,11 +222,21 @@ public sealed class RtpSessionTests
     [TestMethod]
     public async Task 範囲の偶数のポートを使い_無くなれば断る()
     {
-        var factory = new RtpSessionFactory(20011, 20014);
-        await using var a = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
-        await using var b = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
-        Assert.AreSequenceEqual(new[] { 20012, 20014 }, new[] { a.LocalEndPoint.Port, b.LocalEndPoint.Port }.Order());
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken).AsTask());
+        var factory = new RtpSessionFactory(22011, 22014);
+        await using var a = await factory.OpenAsync(IPAddress.Any, TestContext.CancellationToken);
+        await using var b = await factory.OpenAsync(IPAddress.Any, TestContext.CancellationToken);
+        Assert.AreSequenceEqual(new[] { 22012, 22014 }, new[] { a.LocalEndPoint.Port, b.LocalEndPoint.Port }.Order());
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => factory.OpenAsync(IPAddress.Any, TestContext.CancellationToken).AsTask());
+    }
+
+    [TestMethod]
+    public async Task Asteriskとのトランクは範囲のポートを使わない()
+    {
+        var factory = new RtpSessionFactory(22021, 22022);
+        await using var phone = await factory.OpenAsync(IPAddress.Any, TestContext.CancellationToken);
+        await using var trunk = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
+        Assert.AreEqual(22022, phone.LocalEndPoint.Port);
+        Assert.AreNotEqual(22022, trunk.LocalEndPoint.Port);
     }
 
     [TestMethod]

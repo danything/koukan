@@ -64,7 +64,7 @@ public sealed record Config
             // 内線の番号はファイル名と SIP の宛先に使うので数字だけ
             if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
                 throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
-            // 1 つの通話で 2 つ (内線の側と Asterisk の側) 使う
+            // 内線の側だけが使う (Asterisk の側は 127.0.0.1 で OS が選ぶ)。内線 1 台の通話で 1 つ
             var rtpPorts = (Get("RTP_PORTS") ?? "10000-10039").Split('-');
             if (rtpPorts is not [var min, var max] || !int.TryParse(min, CultureInfo.InvariantCulture, out var lo) || !int.TryParse(max, CultureInfo.InvariantCulture, out var hi)
                 || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 2)
@@ -80,8 +80,7 @@ public sealed record Config
             Ari = ari,
             Phones = phones,
             Calls = new CallFlowConfig(
-                // Asterisk は内線を koukan へのトランクの先として呼ぶ
-                Extensions: [.. extensions.Select(e => $"PJSIP/{e}@koukan")],
+                Extensions: extensions,
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",

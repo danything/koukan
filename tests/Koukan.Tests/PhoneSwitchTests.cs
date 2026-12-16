@@ -407,11 +407,21 @@ public sealed class PhoneSwitchTests
     {
         await using var rig = new Rig();
         await rig.StartAsync(Ct);
-        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("192.168.1.20"), 40000), "c1"), "201", "*31#0101234567", PhoneOffer());
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("192.168.1.20"), 40000), "c1"), "201", "0101234567", PhoneOffer());
         await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
         var (invite, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        Assert.AreEqual("sip:*31%230101234567@127.0.0.1:5060", invite.RequestUri);
+        Assert.AreEqual("sip:0101234567@127.0.0.1:5060", invite.RequestUri);
         trunk.Raise(new SipEnded(SipEndReason.Rejected, 404));
+        Assert.AreEqual("reject 404", (await phone.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 数字でない宛先はAsteriskへ送らずに断る()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("192.168.1.20"), 40000), "c1"), "201", "*31#0101234567", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
         Assert.AreEqual("reject 404", (await phone.NextAsync(Ct)).Action);
     }
 }

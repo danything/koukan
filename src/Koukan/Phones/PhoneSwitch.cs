@@ -100,8 +100,9 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     /// <summary>内線 (登録で認証済み) から Asterisk の <c>from-koukan</c> へ。外線・内線どうし・緊急通報の決まりは dialplan が持つ</summary>
     async Task FromPhoneAsync(ISipDialog phone, CancellationToken ct)
     {
+        // from-koukan は数字だけを受ける
         var number = phone.LocalUser;
-        if (number.Length == 0 || !number.All(c => char.IsAsciiDigit(c) || c is '*' or '#' or '+'))
+        if (number.Length == 0 || !number.All(char.IsAsciiDigit))
         {
             await RejectAsync(phone, 404);
             return;
@@ -110,7 +111,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         await using var trunkMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Loopback, ct), [UlawCodec.Codec], secure: false);
         var asterisk = new SipPeer(SipTransportKind.Udp, config.Asterisk);
         await BridgeAsync(phone, phoneMedia, trunkMedia, [(trunkMedia.Address, sdp =>
-            new SipInvite($"sip:{number.Replace("#", "%23", StringComparison.Ordinal)}@{config.Asterisk}", asterisk, phone.RemoteUser, null, sdp))], ct);
+            new SipInvite($"sip:{number}@{config.Asterisk}", asterisk, phone.RemoteUser, null, sdp))], ct);
     }
 
     /// <summary>
