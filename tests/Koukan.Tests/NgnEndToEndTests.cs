@@ -1,0 +1,376 @@
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using Koukan.Calls;
+using Koukan.Codecs;
+using Koukan.Data;
+using Koukan.Fax;
+using Koukan.Media.Rtp;
+using Koukan.Phones;
+using Koukan.Sip;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Koukan.Tests;
+
+/// <summary>
+/// 段階 5 の通し: 本物の koukan を、偽の網 (127.0.5.2:5060/UDP) と偽の内線で挟む (住所は Net(5))。
+/// 偽の網は docs/architecture.md の「段階 4 から変えること」の作法を守らせ、外れたら Assert で落とす。
+/// 決まったポートを使うので、HGW の通しと同じクラスにして並べない
+/// </summary>
+public sealed partial class HgwEndToEndTests
+{
+    const string NgnDomain = "ngn.test";
+    const string NgnNumber = "0300000000";
+
+    static readonly Net NgnNet = new(5);
+
+    /// <summary>koukan の網の側の住所 (内線の側の 127.0.5.1 と分ける)</summary>
+    static readonly IPAddress NgnLocal = IPAddress.Parse("127.0.5.4");
+
+    /// <summary>どこでも (Any) なら koukan の住所で、決めた住所ならそこで RTP を開く</summary>
+    sealed class LineRtp(IRtpSessionFactory inner, IPAddress fallback) : IRtpSessionFactory
+    {
+        public ValueTask<IRtpSession> OpenAsync(IPAddress localAddress, CancellationToken ct) =>
+            inner.OpenAsync(localAddress.Equals(IPAddress.Any) ? fallback : localAddress, ct);
+    }
+
+    sealed class NgnRig : IAsyncDisposable
+    {
+        public required AppHost Host { get; init; }
+        public required FakeNgn Ngn { get; init; }
+        public required string Dir { get; init; }
+        public required Rig Base { get; init; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Host.DisposeAsync();
+            await Ngn.DisposeAsync();
+            Directory.Delete(Dir, recursive: true);
+        }
+    }
+
+    async Task<NgnRig> StartNgnAsync()
+    {
+        var dir = Directory.CreateTempSubdirectory("koukan-ngn-").FullName;
+        var secrets = Directory.CreateDirectory(Path.Combine(dir, "sip")).FullName;
+        var ca = Ca();
+        var server = Issue(ca, "koukan.test", server: true);
+        var phone = Issue(ca, "201", server: false);
+        await File.WriteAllTextAsync(Path.Combine(secrets, "tls.crt"), server.ExportCertificatePem(), Ct);
+        await File.WriteAllTextAsync(Path.Combine(secrets, "tls.key"), server.GetECDsaPrivateKey()!.ExportPkcs8PrivateKeyPem(), Ct);
+        await File.WriteAllTextAsync(Path.Combine(secrets, "client-ca.crt"), ca.ExportCertificatePem(), Ct);
+        await File.WriteAllTextAsync(Path.Combine(secrets, "cert-201.crt"), phone.ExportCertificatePem(), Ct);
+        await File.WriteAllTextAsync(Path.Combine(secrets, "password-201"), PhonePassword, Ct);
+        var greeting = Path.Combine(dir, "greeting.ulaw");
+        await File.WriteAllBytesAsync(greeting, Enumerable.Repeat(Ulaw.Encode(0), 12_000).ToArray(), Ct);
+        var tiff = Path.Combine(dir, "send.tif");
+        TestTiff.Write(tiff, pages: 1);
+
+        var ngn = new FakeNgn();
+        var host = await AppHost.StartAsync(Ct,
+            c => c with
+            {
+                Phones = new PhoneConfig(["201"], ["201"], NgnNet.Koukan, null, secrets, (10000, 10039), NgnNet.Hgw, NgnNumber, NgnDomain, NgnLocal) { TlsPort = NgnNet.TlsPort },
+                Calls = c.Calls with { RingTimeout = TimeSpan.FromSeconds(3), Greeting = greeting },
+            },
+            b =>
+            {
+                // 内線の側は koukan の住所 (127.0.5.1)、網の側は決めた住所 (LineBind) で開く
+                b.Services.AddSingleton<IRtpSessionFactory>(new LineRtp(new RtpSessionFactory(10000, 10039, time: Clock), NgnNet.Koukan));
+                b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", $"""cp "{tiff}" "$2"; echo "page 1" """, "sh"], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance));
+            });
+        // Rig は内線と履歴を使うためだけ (HGW は立てない)
+        return new NgnRig { Host = host, Ngn = ngn, Dir = dir, Base = new Rig { Net = NgnNet, Host = host, Hgw = null!, Dir = dir, Ca = ca, Phone201 = phone } };
+    }
+
+    [TestMethod]
+    [Timeout(180_000, CooperativeCancellation = true)]
+    public async Task 網に登録し着信発信緊急通報非通知FAXと話し中を網の作法で通す()
+    {
+        await using var rig = await StartNgnAsync();
+        await rig.Ngn.RegisteredAsync(Ct);
+        await using var phone = await rig.Base.PhoneAsync(Ct);
+        await phone.RegisterAsync(Ct);
+
+        // 網から着信。内線が出て、音が両方へ渡る。2xx はセッションタイマを書く
+        await using var ngnMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+        var incoming = await rig.Ngn.InviteAsync("0312345678", NgnNumber, ngnMedia.Offer(), Ct);
+        var invite = await phone.NextRequestAsync("INVITE", Ct);
+        await using var phoneMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() };
+        await phone.AnswerAsync(invite, phoneMedia.Answer(Encoding.UTF8.GetString(invite.Body.Span))!, Ct);
+        var ok = await rig.Ngn.FinalAsync(incoming, Ct);
+        Assert.AreEqual(200, ok.StatusCode);
+        Assert.AreEqual("timer", ok.Headers.Get("Require"));
+        Assert.AreEqual("1800;refresher=uac", ok.Headers.Get("Session-Expires"));
+        Assert.IsTrue(ngnMedia.ApplyAnswer(Encoding.UTF8.GetString(ok.Body.Span)));
+        await rig.Ngn.AckAsync(incoming, ok, Ct);
+        await BothWaysAsync(ngnMedia.Rtp, phoneMedia.Rtp);
+
+        // 話している間の 2 本目は鳴らさず 486。登録していない番号へは 404
+        await using (var second = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
+        {
+            Assert.AreEqual(486, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", NgnNumber, second.Offer(), Ct), Ct)).StatusCode);
+            Assert.AreEqual(404, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", "0399999999", second.Offer(), Ct), Ct)).StatusCode);
+        }
+        await rig.Ngn.ByeAsync(incoming, ok, Ct);
+        await phone.NextRequestAsync("BYE", Ct);
+        Assert.AreEqual(Outcomes.Answered, (await rig.Base.OutcomeAsync(null, c => c.Number == "0312345678" && c.EndedAt is not null, Ct)).Outcome);
+
+        // 内線から 184 付きで発信。網へは 184 を外し Privacy: id、Route は登録の Service-Route
+        await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
+        {
+            var outgoing = await phone.InviteAuthorizedAsync("1840451234567", callerMedia.Offer(), Ct);
+            var toNgn = rig.Ngn.NextInviteAsync(Ct);
+            var refusedOrNot = await Task.WhenAny(toNgn, phone.FinalAsync(outgoing, Ct));
+            if (refusedOrNot != toNgn) Assert.Fail($"網へ出さずに内線へ {(await (Task<SipMessage>)refusedOrNot).StatusCode} を返した");
+            var ngnInvite = await toNgn;
+            Assert.AreEqual($"sip:0451234567@{NgnDomain}", ngnInvite.RequestUri);
+            Assert.AreEqual("id", ngnInvite.Headers.Get("Privacy"));
+            await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+            await rig.Ngn.AnswerAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
+            var answer = await phone.FinalAsync(outgoing, Ct);
+            Assert.AreEqual(200, answer.StatusCode);
+            Assert.IsTrue(callerMedia.ApplyAnswer(Encoding.UTF8.GetString(answer.Body.Span)));
+            await phone.AckAsync(outgoing, answer, Ct);
+            await BothWaysAsync(ngnSide.Rtp, callerMedia.Rtp);
+            await phone.ByeAsync(outgoing, answer, Ct);
+            await rig.Ngn.NextRequestAsync("BYE", Ct);
+        }
+
+        // FAX を受ける: 内線が断り、留守電に出たところで送り手が CNG を出す
+        var tiff = Path.Combine(rig.Dir, "in.tif");
+        TestTiff.Write(tiff, pages: 1);
+        await using (var media = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
+        {
+            var call = await rig.Ngn.InviteAsync("0312345670", NgnNumber, media.Offer(), Ct);
+            await phone.RejectAsync(await phone.NextRequestAsync("INVITE", Ct), 486, Ct);
+            var faxOk = await rig.Ngn.FinalAsync(call, Ct);
+            Assert.IsTrue(media.ApplyAnswer(Encoding.UTF8.GetString(faxOk.Body.Span)));
+            await rig.Ngn.AckAsync(call, faxOk, Ct);
+            var sent = await FaxCall.RunAsync(media.Rtp, new FaxSessionFactory().Create(new FaxOptions(tiff, Sending: true)), Ct).WaitAsync(TimeSpan.FromSeconds(120), Ct);
+            Assert.IsTrue(sent.Success, T30.Describe(sent.Code));
+            await rig.Ngn.NextRequestAsync("BYE", Ct);
+        }
+        var fax = await rig.Base.OutcomeAsync(null, c => c.Number == "0312345670" && c.EndedAt is not null, Ct);
+        Assert.AreEqual(Outcomes.Fax, fax.Outcome);
+
+        // FAX を送る: 網へも同じ作法 (Route・timer・μ-law) で INVITE し、出た相手 (spandsp) へ送る
+        var faxId = await rig.Host.App.Services.GetRequiredService<FaxSender>().AcceptAsync("1840451234567", "%PDF-1.4\n"u8.ToArray(), Ct);
+        var faxInvite = await rig.Ngn.NextInviteAsync(Ct);
+        Assert.AreEqual($"sip:0451234567@{NgnDomain}", faxInvite.RequestUri);
+        Assert.AreEqual("id", faxInvite.Headers.Get("Privacy"));
+        await using (var media = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
+        {
+            await rig.Ngn.AnswerAsync(faxInvite, media.Answer(Encoding.UTF8.GetString(faxInvite.Body.Span))!, Ct);
+            var received = Path.Combine(rig.Dir, "out.tif");
+            var result = await FaxCall.RunAsync(media.Rtp, new FaxSessionFactory().Create(new FaxOptions(received, Sending: false)), Ct).WaitAsync(TimeSpan.FromSeconds(120), Ct);
+            Assert.IsTrue(result.Success, T30.Describe(result.Code));
+        }
+        Assert.AreEqual(Outcomes.FaxSent, (await rig.Base.OutcomeAsync(faxId, c => c.Outcome != Outcomes.FaxSending, Ct)).Outcome);
+        await rig.Ngn.NextRequestAsync("BYE", Ct);
+
+        // 最後に 186 を付けた 110 (この後の着信は呼び返しとして留守電に回さない)。網へは 110 で Privacy: none、時刻を残す
+        await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
+        {
+            var outgoing = await phone.InviteAsync("186110", callerMedia.Offer(), Ct);
+            var ngnInvite = await rig.Ngn.NextInviteAsync(Ct);
+            Assert.AreEqual($"sip:110@{NgnDomain}", ngnInvite.RequestUri);
+            Assert.AreEqual("none", ngnInvite.Headers.Get("Privacy"));
+            Assert.IsTrue(rig.Host.App.Services.GetRequiredService<EmergencyLog>().Recent());
+            await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+            await rig.Ngn.AnswerAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
+            var answer = await phone.FinalAsync(outgoing, Ct);
+            await phone.AckAsync(outgoing, answer, Ct);
+            // 緊急通報の後の着信は、話し中でも断らずに鳴らす (呼び返しかもしれない)
+            await using var callback = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+            await rig.Ngn.InviteAsync("110", NgnNumber, callback.Offer(), Ct);
+            await phone.RejectAsync(await phone.NextRequestAsync("INVITE", Ct), 486, Ct);
+            await phone.ByeAsync(outgoing, answer, Ct);
+            await rig.Ngn.NextRequestAsync("BYE", Ct);
+        }
+
+        lock (rig.Ngn.Problems) Assert.IsEmpty(rig.Ngn.Problems, string.Join("\n", rig.Ngn.Problems));
+    }
+
+    /// <summary>
+    /// 偽の網 (ひかり電話の SIP サーバ)。認証は問わない。koukan から来るものに、網の作法 ([UNI] 別表 1) を確かめる:
+    /// rport を付けない、REGISTER は From と To が同じで Supported: path、INVITE は Service-Route を Route に入れ timer と Session-Expires を書く、
+    /// SDP は PCMU だけで a=ptime がある
+    /// </summary>
+    sealed class FakeNgn : IAsyncDisposable
+    {
+        const string ServiceRoute = "<sip:sr.ngn.test;lr>";
+        readonly UdpSipTransport transport = new(new IPEndPoint(NgnNet.Hgw, 5060));
+        readonly List<SipMessage> inbox = [];
+        readonly CancellationTokenSource stop = new();
+        readonly Task loop;
+        static readonly SipPeer Koukan = new(SipTransportKind.Udp, new IPEndPoint(NgnLocal, 5060));
+        int registered;
+
+        /// <summary>作法から外れたもの</summary>
+        public List<string> Problems { get; } = [];
+
+        public RtpSessionFactory Rtp { get; } = new(20100, 20139, time: Clock);
+
+        public FakeNgn() => loop = Task.Run(LoopAsync);
+
+        async Task LoopAsync()
+        {
+            try
+            {
+                await foreach (var r in transport.Received.ReadAllAsync(stop.Token))
+                {
+                    var m = r.Message;
+                    try
+                    {
+                        if (m.IsRequest) Assert.DoesNotContain(";rport", m.Headers.Get("Via")!, "網へは rport を付けない");
+                        if (m.Method == "REGISTER")
+                        {
+                            Assert.AreEqual($"sip:{NgnDomain}", m.RequestUri);
+                            Assert.AreEqual(Uri(m, "From"), Uri(m, "To"));
+                            Assert.AreEqual($"sip:{NgnNumber}@{NgnDomain}", Uri(m, "To"));
+                            Assert.AreEqual("path", m.Headers.Get("Supported"));
+                        }
+                    }
+                    catch (AssertFailedException ex)
+                    {
+                        // 受ける輪の中では投げずに残し、テストの終わりに落とす
+                        lock (Problems) Problems.Add(ex.Message);
+                    }
+                    if (m.Method == "REGISTER")
+                    {
+                        var res = SipBuild.Response(m, 200);
+                        res.Headers.Add("Contact", $"{m.Headers.Get("Contact")};expires=3600");
+                        res.Headers.Add("Service-Route", ServiceRoute);
+                        if (m.Headers.Get("Expires") != "0") Interlocked.Increment(ref registered);
+                        await transport.SendAsync(res, Koukan, stop.Token);
+                        continue;
+                    }
+                    lock (inbox) inbox.Add(m);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        static string Uri(SipMessage m, string header) => SipSyntax.ParseNameAddr(m.Headers.Get(header)!)!.Uri;
+
+        public async Task RegisteredAsync(CancellationToken ct)
+        {
+            for (var i = 0; i < 200 && Volatile.Read(ref registered) == 0; i++) await Task.Delay(25, ct);
+            Assert.AreNotEqual(0, Volatile.Read(ref registered), "網に登録されませんでした");
+        }
+
+        async Task<SipMessage> TakeAsync(Func<SipMessage, bool> match, CancellationToken ct)
+        {
+            for (var i = 0; i < 400; i++)
+            {
+                lock (inbox)
+                {
+                    var found = inbox.FindIndex(m => match(m));
+                    if (found >= 0)
+                    {
+                        var m = inbox[found];
+                        inbox.RemoveAt(found);
+                        return m;
+                    }
+                }
+                await Task.Delay(25, ct);
+            }
+            throw new AssertFailedException("網に届きませんでした");
+        }
+
+        public Task<SipMessage> NextRequestAsync(string method, CancellationToken ct) => TakeAsync(m => m.Method == method, ct);
+
+        Task SendAsync(SipMessage m, CancellationToken ct) => transport.SendAsync(m, Koukan, ct).AsTask();
+
+        /// <summary>koukan からの INVITE。作法を確かめて返す</summary>
+        public async Task<SipMessage> NextInviteAsync(CancellationToken ct)
+        {
+            var m = await NextRequestAsync("INVITE", ct);
+            Assert.AreEqual(ServiceRoute, m.Headers.Get("Route"));
+            Assert.AreEqual($"sip:{NgnNumber}@{NgnDomain}", Uri(m, "From"));
+            Assert.Contains("timer", m.Headers.Get("Supported")!);
+            Assert.IsNotNull(m.Headers.Get("Session-Expires"));
+            var sdp = Encoding.UTF8.GetString(m.Body.Span);
+            Assert.Contains(" RTP/AVP 0 101\r\n", sdp, "網へは μ-law と telephone-event だけ");
+            Assert.Contains("a=ptime:20", sdp);
+            Assert.Contains("c=IN IP4 127.0.5.4\r\n", sdp, "網へは網の側の住所を見せる");
+            Assert.Contains("127.0.5.4", m.Headers.Get("Contact")!);
+            return m;
+        }
+
+        /// <summary>koukan からの INVITE に 200 で出る (ACK を待つ)。BYE には 200 を返す</summary>
+        public async Task AnswerAsync(SipMessage invite, string sdp, CancellationToken ct)
+        {
+            var ok = SipBuild.Response(invite, 200, "ngn-answer");
+            ok.Headers.Add("Contact", "<sip:127.0.5.2:5060>");
+            ok.Headers.Add("Require", "timer");
+            ok.Headers.Add("Session-Expires", "1800;refresher=uac");
+            ok.Headers.Add("Content-Type", "application/sdp");
+            ok.Body = Encoding.UTF8.GetBytes(sdp);
+            await SendAsync(ok, ct);
+            await NextRequestAsync("ACK", ct);
+            _ = Task.Run(async () =>
+            {
+                var bye = await NextRequestAsync("BYE", CancellationToken.None);
+                await SendAsync(SipBuild.Response(bye, 200), CancellationToken.None);
+                lock (inbox) inbox.Add(bye);
+            }, CancellationToken.None);
+        }
+
+        /// <summary>koukan へ着信を作る。Request-URI は登録の Contact、To は番号。番号は P-Asserted-Identity で渡す</summary>
+        public async Task<SipMessage> InviteAsync(string from, string to, string sdp, CancellationToken ct)
+        {
+            var m = new SipMessage { Method = "INVITE", RequestUri = $"sip:{to}@127.0.5.4:5060" };
+            m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.5.2:5060;branch={SipBuild.NewBranch()}");
+            m.Headers.Add("Max-Forwards", "70");
+            m.Headers.Add("From", $"<sip:{from}@{NgnDomain}>;tag={SipBuild.NewTag()}");
+            m.Headers.Add("To", $"<sip:{to}@{NgnDomain}>");
+            m.Headers.Add("P-Asserted-Identity", $"<tel:{from}>");
+            m.Headers.Add("Contact", "<sip:127.0.5.2:5060>");
+            m.Headers.Add("Call-ID", SipBuild.NewCallId());
+            m.Headers.Add("CSeq", "1 INVITE");
+            m.Headers.Add("Supported", "timer, 100rel");
+            m.Headers.Add("Session-Expires", "1800");
+            m.Headers.Add("Content-Type", "application/sdp");
+            m.Body = Encoding.UTF8.GetBytes(sdp);
+            await SendAsync(m, ct);
+            return m;
+        }
+
+        public Task<SipMessage> FinalAsync(SipMessage invite, CancellationToken ct) =>
+            TakeAsync(m => !m.IsRequest && m.StatusCode >= 200 && m.Headers.Get("Call-ID") == invite.Headers.Get("Call-ID"), ct);
+
+        public Task AckAsync(SipMessage invite, SipMessage ok, CancellationToken ct) => SendAsync(InDialog(invite, ok, "ACK", 1), ct);
+
+        public async Task ByeAsync(SipMessage invite, SipMessage ok, CancellationToken ct)
+        {
+            var bye = InDialog(invite, ok, "BYE", 2);
+            await SendAsync(bye, ct);
+            await TakeAsync(m => !m.IsRequest && m.Headers.Get("Call-ID") == bye.Headers.Get("Call-ID") && SipBuild.CSeq(m).Method == "BYE", ct);
+        }
+
+        static SipMessage InDialog(SipMessage invite, SipMessage ok, string method, uint cseq)
+        {
+            var m = new SipMessage { Method = method, RequestUri = SipSyntax.ParseNameAddr(ok.Headers.Get("Contact")!)!.Uri };
+            m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.5.2:5060;branch={SipBuild.NewBranch()}");
+            m.Headers.Add("Max-Forwards", "70");
+            m.Headers.Add("From", invite.Headers.Get("From")!);
+            m.Headers.Add("To", ok.Headers.Get("To")!);
+            m.Headers.Add("Call-ID", invite.Headers.Get("Call-ID")!);
+            m.Headers.Add("CSeq", $"{cseq} {method}");
+            return m;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await stop.CancelAsync();
+            await loop;
+            await transport.DisposeAsync();
+            stop.Dispose();
+        }
+    }
+}

@@ -17,7 +17,7 @@ namespace Koukan.Phones;
 /// 音は両側の RTP を 1 つずつ持ち、片方の ReadAsync をもう片方の Send に渡す (Opus・SRTP と μ-law を変換する)
 /// </summary>
 public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSessionFactory rtp, PhoneConfig config, CallLog callLog, EmergencyLog emergencies,
-    IFaxSessionFactory faxes, CallFlowConfig calling, ILogger<PhoneSwitch> log, TimeProvider? time = null) : BackgroundService
+    IFaxSessionFactory faxes, CallFlowConfig calling, ILogger<PhoneSwitch> log, TimeProvider? time = null, OutsideLine? outsideLine = null) : BackgroundService
 {
     /// <summary>鳴らす時間と呼び直すまでの時計 (テストで速める)</summary>
     readonly TimeProvider time = time ?? TimeProvider.System;
@@ -105,20 +105,22 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
             return;
         }
         var (number, emergency) = (ToHgw)route;
-        var hgw = config.Hgw;
-        await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = config.LocalAddress.ToString() };
+        await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(config.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = config.LineAddress.ToString() };
         // 緊急通報は、かけたときと切れたときの時刻を残す (呼び返しに出るため。時間を切らない)
         if (emergency) MarkEmergency();
         try
         {
-            await BridgeAsync(phone, phoneMedia, hgwMedia, [(hgwMedia.Address, sdp =>
-                new SipInvite($"sip:{number}@{hgw.Host}", hgw.Peer, hgw.User, null, sdp, hgw))], emergency ? null : OutsideRing, ct);
+            using var busy = Line.Use();
+            await BridgeAsync(phone, phoneMedia, hgwMedia, [(hgwMedia.Address, sdp => Line.Invite(number, sdp))], emergency ? null : OutsideRing, ct);
         }
         finally
         {
             if (emergency) MarkEmergency();
         }
     }
+
+    /// <summary>外線。DI で無ければ (テスト) ここで作る</summary>
+    OutsideLine Line { get; } = outsideLine ?? new OutsideLine(config);
 
     /// <summary>緊急通報の時刻を残す。書けなくてもかけるのは止めない</summary>
     void MarkEmergency()

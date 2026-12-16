@@ -75,6 +75,33 @@ public sealed class ConfigTests
     }
 
     [TestMethod]
+    public void LINEがngnなら網のSIPサーバと番号とドメインを揃える()
+    {
+        var env = new Dictionary<string, string>(Full) { ["LINE"] = "ngn", ["HGW_ADDRESS"] = "192.168.1.1" };
+        var missing = Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault)).Message;
+        Assert.Contains("NGN_PROXY", missing);
+        Assert.Contains("NGN_DOMAIN", missing);
+        Assert.DoesNotContain("HGW_USER", missing);
+        env["NGN_ADDRESS"] = "192.0.2.50";
+        env["NGN_PROXY"] = "192.0.2.1";
+        env["NGN_NUMBER"] = "0300000000";
+        env["NGN_DOMAIN"] = "example.ne.jp";
+        env["SIP_ADDRESS"] = "192.0.2.100";
+        var phones = Config.From(env.GetValueOrDefault).Phones!;
+        Assert.IsTrue(phones.Ngn);
+        Assert.AreEqual(46, phones.Dscp);
+        Assert.AreEqual("192.0.2.50", phones.LineAddress.ToString());
+        Assert.AreEqual("192.0.2.1", phones.Hgw.Server.Address.ToString());
+        Assert.AreEqual("example.ne.jp", phones.Hgw.Host);
+        Assert.AreEqual("0300000000", phones.Hgw.User);
+        foreach (var (name, value) in new[] { ("NGN_NUMBER", "03-0000"), ("NGN_DOMAIN", "a b"), ("LINE", "isdn") })
+        {
+            var bad = new Dictionary<string, string>(env) { [name] = value };
+            Assert.Contains(name, Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(bad.GetValueOrDefault)).Message);
+        }
+    }
+
+    [TestMethod]
     public void 内線の設定()
     {
         var env = new Dictionary<string, string>(Full) { ["HGW_ADDRESS"] = "192.168.1.1", ["HGW_USER"] = "3", ["SIP_ADDRESS"] = "192.168.1.5" };
