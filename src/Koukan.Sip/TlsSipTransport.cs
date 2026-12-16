@@ -46,7 +46,7 @@ public sealed class TlsSipTransport : ISipTransport
 
     /// <param name="bind">待ち受ける住所とポート (5061)</param>
     /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
-    /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。つながりごとに呼ぶので、cert-manager が更新したら作り直したものを返す</param>
+    /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。確かめる前のつながりごとに呼ぶので、ふだんは同じものを返し、cert-manager が更新したときだけ作り直す</param>
     /// <param name="clientCa">内線のクライアント証明書を出す自前の CA (これだけを信じる)</param>
     /// <param name="bans">締め出し (ダイジェスト認証の失敗を数える <see cref="SipRegistrar"/> と同じもの)</param>
     public TlsSipTransport(IPEndPoint bind, string host, Func<SslStreamCertificateContext> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
@@ -220,6 +220,8 @@ public sealed class TlsSipTransport : ISipTransport
                 if (filled < needed) continue;
                 while (true)
                 {
+                    // ダイジェスト認証に続けて失敗した証明書は切る (キープアライブだけでも残さない)
+                    if (bans.IsBanned(cert)) return;
                     var length = SipWire.FrameLength(buffer.AsSpan(0, filled), out var skip, out needed);
                     crlfs += skip / 2;
                     // RFC 5626 のキープアライブ (CRLF 2 つ) には CRLF 1 つで答える
@@ -240,8 +242,6 @@ public sealed class TlsSipTransport : ISipTransport
                         break;
                     }
                     crlfs = 0;
-                    // ダイジェスト認証に続けて失敗した証明書は切る
-                    if (bans.IsBanned(cert)) return;
                     if (SipWire.Parse(buffer.AsSpan(skip, length), datagram: false) is not { } message) return;
                     await received.Writer.WriteAsync(new(message, connection.Peer), stop.Token);
                     var used = skip + length;
