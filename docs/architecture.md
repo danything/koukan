@@ -73,7 +73,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 モデルは koukan のイメージに入れず、取ってくるコードも持たない。`ghcr.io/danything/koukan-models` (`models/Dockerfile`、このリポジトリの CI で組む。中身はモデルとライセンスのファイルだけで 200 MB ほど。版と sha256 は Dockerfile で固定) を、chart が Pod に image volume (読むだけ。Kubernetes 1.35 から既定で使える) で `/models` に付ける。digest は koukan と同じく chart.yml が出すときに書く。values で外せる。`/models` が無いときは文字起こしをせず、順番待ちにも入れず、Push も待たない (NULL のまま残り、付けた後の起動で入れ直す)。
 
-合成の音 (VOICEVOX の声を電話の音にしたもの) と紙を Ryzen 5 5600X で測った (誤りは CER。OCR は RapidOCR で動かした):
+合成の音 (VOICEVOX の声を電話の音にしたもの) と紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 は RapidOCR で動かした):
 
 | | 留守電 63 秒 (雑音あり) | 留守電 146 秒 (男声) | かかった時間 (146 秒) | メモリ |
 |---|---|---|---|---|
