@@ -257,9 +257,12 @@ internal sealed class SipDialog : ISipDialog
         {
             await tx.RespondAsync(ok, layer.Stopping);
         }
-        catch when (Peer.ConnectionId == tx.Peer.ConnectionId)
+        catch when (Peer.ConnectionId != tx.Peer.ConnectionId)
         {
-            // 内線がつなぎ直した後なら、WaitAckAsync が新しいつながりへ送り直す
+            // 内線がつなぎ直した後。WaitAckAsync が新しいつながりへ送り直す
+        }
+        catch
+        {
             wait.TrySetResult(false);
             End(SipEndReason.Failed);
             // 送る間に切られていたら End は消さないので、ここで消す

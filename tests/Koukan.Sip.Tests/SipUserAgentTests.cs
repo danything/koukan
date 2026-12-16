@@ -426,6 +426,15 @@ public sealed class SipUserAgentTests
         h.Phone.Deliver(PhoneResponse(invite, 200, Sdp));
         await NextEventAsync(d);
         await h.Phone.NextAsync();
+        await ReconnectAsync(h);
+        await d.HangUpAsync(default);
+        Assert.AreEqual("BYE", (await h.Phone.NextAsync()).Method);
+        Assert.AreEqual("c2", h.Phone.LastTo!.ConnectionId);
+    }
+
+    /// <summary>内線 201 が新しいつながり (c2) で登録し直す</summary>
+    static async Task ReconnectAsync(Harness h)
+    {
         h.Phone.ConnectionId = "c2";
         var reg = new SipMessage { Method = "REGISTER", RequestUri = "sip:koukan.test" };
         reg.Headers.Add("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKreg1");
@@ -435,15 +444,49 @@ public sealed class SipUserAgentTests
         reg.Headers.Add("CSeq", "1 REGISTER");
         reg.Headers.Add("Contact", "<sip:201@10.0.0.2:50001;transport=tls>");
         h.Phone.Deliver(reg);
-        var challenge = await h.Phone.NextAsync();
+        SipMessage challenge;
+        do challenge = await h.Phone.NextAsync(); while (challenge.StatusCode != 401);
         reg.Headers.Set("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKreg2");
         reg.Headers.Set("CSeq", "2 REGISTER");
         reg.Headers.Add("Authorization", DigestClient.Answer(challenge.Headers.Get("WWW-Authenticate")!, "201", "pw-201", "REGISTER", "sip:koukan.test"));
         h.Phone.Deliver(reg);
         Assert.AreEqual(200, (await h.Phone.NextAsync()).StatusCode);
-        await d.HangUpAsync(default);
-        Assert.AreEqual("BYE", (await h.Phone.NextAsync()).Method);
+    }
+
+    [TestMethod]
+    public async Task re_INVITEの後につなぎ直したら200は新しいつながりへ送り直す()
+    {
+        await using var h = new Harness();
+        var (_, d, invite) = await CallPhoneAsync(h);
+        var ok = PhoneResponse(invite, 200, Sdp);
+        h.Phone.Deliver(ok);
+        await NextEventAsync(d);
+        var ack = await h.Phone.NextAsync();
+        // 内線からの re-INVITE (From と To は逆)
+        var reinvite = new SipMessage { Method = "INVITE", RequestUri = SipSyntax.ParseNameAddr(invite.Headers.Get("Contact")!)!.Uri };
+        reinvite.Headers.Add("Via", "SIP/2.0/TLS 10.0.0.2:50000;branch=z9hG4bKre1");
+        reinvite.Headers.Add("From", ok.Headers.Get("To")!);
+        reinvite.Headers.Add("To", ack.Headers.Get("From")!);
+        reinvite.Headers.Add("Call-ID", invite.Headers.Get("Call-ID")!);
+        reinvite.Headers.Add("CSeq", "5 INVITE");
+        reinvite.Headers.Add("Contact", "<sip:201@10.0.0.2:50000;transport=tls>");
+        reinvite.Headers.Add("Content-Type", "application/sdp");
+        reinvite.Body = Encoding.UTF8.GetBytes(Sdp);
+        h.Phone.Deliver(reinvite);
+        Assert.IsInstanceOfType<SipReoffered>(await NextEventAsync(d));
+        await ReconnectAsync(h);
+        h.Phone.BrokenConnection = "c1";
+        var answer = d.AnswerReofferAsync(Sdp, default).AsTask();
+        SipMessage resent;
+        do resent = await h.Phone.NextAsync(); while (resent.StatusCode != 200);
         Assert.AreEqual("c2", h.Phone.LastTo!.ConnectionId);
+        var ack2 = new SipMessage { Method = "ACK", RequestUri = reinvite.RequestUri };
+        foreach (var name in new[] { "From", "Call-ID", "Contact" }) ack2.Headers.Add(name, reinvite.Headers.Get(name)!);
+        ack2.Headers.Add("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKre2");
+        ack2.Headers.Add("To", resent.Headers.Get("To")!);
+        ack2.Headers.Add("CSeq", "5 ACK");
+        h.Phone.Deliver(ack2);
+        await answer.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
     }
 }
 

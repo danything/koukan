@@ -31,6 +31,9 @@ sealed class FakeTransport(SipTransportKind kind = SipTransportKind.Udp) : ISipT
     /// <summary>送るとき IOException にする (つながりが切れた)</summary>
     public bool Broken { get; set; }
 
+    /// <summary>この TLS のつながりへ送るときだけ IOException にする</summary>
+    public string? BrokenConnection { get; set; }
+
     /// <summary>最後に送った宛先</summary>
     public SipPeer? LastTo { get; private set; }
 
@@ -45,7 +48,7 @@ sealed class FakeTransport(SipTransportKind kind = SipTransportKind.Udp) : ISipT
 
     public ValueTask SendAsync(SipMessage message, SipPeer to, CancellationToken ct)
     {
-        if (Broken) throw new IOException("切れた");
+        if (Broken || (to.ConnectionId is { } id && id == BrokenConnection)) throw new IOException("切れた");
         LastTo = to;
         Sent.Writer.TryWrite(SipWire.Parse(SipWire.Serialize(message), datagram: false)!);
         return ValueTask.CompletedTask;

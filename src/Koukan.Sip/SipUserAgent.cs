@@ -233,10 +233,11 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     {
         registrar.Registered -= OnRegistered;
         foreach (var tls in tlsTransports) tls.ConnectionClosed -= OnConnectionClosed;
+        // これより後の着信は 503 で断る (前のものは下の一覧に入る)
+        incoming.Writer.TryComplete();
         List<SipDialog> open;
         lock (gate) open = [.. dialogs.Values];
         foreach (var d in open) d.Abort();
-        incoming.Writer.TryComplete();
         // BYE と CANCEL の応答を少し待つ (止めると送り直さないので、通話が相手に残らないように)
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         while (layer.Waiting && System.Diagnostics.Stopwatch.GetElapsedTime(started) < layer.Timers.T2) await Task.Delay(20, CancellationToken.None);
