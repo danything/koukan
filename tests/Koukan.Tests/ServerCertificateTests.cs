@@ -9,8 +9,20 @@ namespace Koukan.Tests;
 [TestClass]
 public sealed class ServerCertificateTests
 {
+    /// <summary>手で進める時計</summary>
+    sealed class ManualTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 16, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override long GetTimestamp() => Now.UtcTicks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    }
+
     [TestMethod]
-    public void 中身が替われば読み直し読めなければ前のものを使う()
+    public void 中身が替われば一分以内に読み直し読めなければ前のものを使う()
     {
         using var temp = new Temp();
         void Write(string name)
@@ -25,16 +37,21 @@ public sealed class ServerCertificateTests
             File.WriteAllText(temp.Path("tls.key"), key.ExportPkcs8PrivateKeyPem());
         }
         Write("pbx.example");
-        var certificate = new ServerCertificate(new PhoneConfig(["201"], IPAddress.Loopback, null, temp.Dir, (10000, 10039)), NullLogger<ServerCertificate>.Instance);
+        var time = new ManualTime();
+        var certificate = new ServerCertificate(new PhoneConfig(["201"], IPAddress.Loopback, null, temp.Dir, (10000, 10039)), NullLogger<ServerCertificate>.Instance, time);
         Assert.AreEqual("pbx.example", certificate.Host);
         var first = certificate.Get();
         Assert.AreSame(first, certificate.Get());
 
+        // つながりごとには見に行かない
         Write("pbx.example");
+        Assert.AreSame(first, certificate.Get());
+        time.Now += TimeSpan.FromMinutes(1);
         var second = certificate.Get();
         Assert.AreNotEqual(first.TargetCertificate.Thumbprint, second.TargetCertificate.Thumbprint);
 
         File.WriteAllText(temp.Path("tls.crt"), "壊れた");
+        time.Now += TimeSpan.FromMinutes(1);
         Assert.AreSame(second, certificate.Get());
     }
 }

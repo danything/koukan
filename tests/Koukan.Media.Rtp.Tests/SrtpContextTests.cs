@@ -9,7 +9,7 @@ public sealed class SrtpContextTests
     static readonly byte[] MasterKey = Convert.FromHexString("E1F97A0D3E018BE0D64FA32C06DE4139");
     static readonly byte[] MasterSalt = Convert.FromHexString("0EC675AD498AFEEBB6960B3AABE6");
 
-    static SrtpKey Key(SrtpSuite suite = SrtpSuite.AesCm128HmacSha1_80) => new(suite, MasterKey, MasterSalt);
+    static SrtpKey Key() => new(MasterKey, MasterSalt);
 
     [TestMethod]
     public void RFC3711_B2の鍵の列()
@@ -52,19 +52,17 @@ public sealed class SrtpContextTests
     const string Tag80 = "B78D6ACC99EA179B8DBB";
 
     [TestMethod]
-    [DataRow(SrtpSuite.AesCm128HmacSha1_80, Tag80)]
-    [DataRow(SrtpSuite.AesCm128HmacSha1_32, "B78D6ACC")]
-    public void libsrtpと同じ暗号になり戻せる(SrtpSuite suite, string tag)
+    public void libsrtpと同じ暗号になり戻せる()
     {
-        using var sender = new SrtpContext(Key(suite));
+        using var sender = new SrtpContext(Key());
         var packet = new byte[64];
         Convert.FromHexString(Plain).CopyTo(packet, 0);
         var length = sender.Protect(packet, Plain.Length / 2);
-        Assert.AreEqual(Cipher + tag, Convert.ToHexString(packet, 0, length));
+        Assert.AreEqual(Cipher + Tag80, Convert.ToHexString(packet, 0, length));
 
-        using var receiver = new SrtpContext(Key(suite));
+        using var receiver = new SrtpContext(Key());
         var received = packet[..length];
-        Assert.IsTrue(receiver.Unprotect(received, out var plainLength));
+        Assert.IsTrue(receiver.Unprotect(received, out var plainLength, out _));
         Assert.AreEqual(Plain, Convert.ToHexString(received, 0, plainLength));
     }
 
@@ -75,9 +73,9 @@ public sealed class SrtpContextTests
         var packet = Convert.FromHexString(Cipher + Tag80);
         var tampered = (byte[])packet.Clone();
         tampered[20] ^= 1;
-        Assert.IsFalse(receiver.Unprotect(tampered, out _));
-        Assert.IsTrue(receiver.Unprotect((byte[])packet.Clone(), out _));
-        Assert.IsFalse(receiver.Unprotect((byte[])packet.Clone(), out _));
+        Assert.IsFalse(receiver.Unprotect(tampered, out _, out _));
+        Assert.IsTrue(receiver.Unprotect((byte[])packet.Clone(), out _, out _));
+        Assert.IsFalse(receiver.Unprotect((byte[])packet.Clone(), out _, out _));
     }
 
     [TestMethod]
@@ -87,20 +85,23 @@ public sealed class SrtpContextTests
     public void 壊れたものは戻さない(string hex)
     {
         using var receiver = new SrtpContext(Key());
-        Assert.IsFalse(receiver.Unprotect(Convert.FromHexString(hex), out _));
+        Assert.IsFalse(receiver.Unprotect(Convert.FromHexString(hex), out _, out _));
     }
 
     [TestMethod]
-    public void 窓の中の入れ替わりは受け_古すぎるものは捨てる()
+    public void 窓の中の入れ替わりは受け_古すぎるものは捨て_遅れたものは新しくない()
     {
         using var sender = new SrtpContext(Key());
         using var receiver = new SrtpContext(Key());
         var packets = Enumerable.Range(0, 200).Select(i => Protect(sender, (ushort)i)).ToList();
-        Assert.IsTrue(receiver.Unprotect(packets[150], out _));
-        Assert.IsTrue(receiver.Unprotect(packets[149], out _));
-        Assert.IsTrue(receiver.Unprotect(packets[23], out _));
-        Assert.IsFalse(receiver.Unprotect(packets[22], out _));
-        Assert.IsTrue(receiver.Unprotect(packets[199], out _));
+        Assert.IsTrue(receiver.Unprotect(packets[150], out _, out var newest));
+        Assert.IsTrue(newest);
+        Assert.IsTrue(receiver.Unprotect(packets[149], out _, out newest));
+        Assert.IsFalse(newest);
+        Assert.IsTrue(receiver.Unprotect(packets[23], out _, out _));
+        Assert.IsFalse(receiver.Unprotect(packets[22], out _, out _));
+        Assert.IsTrue(receiver.Unprotect(packets[199], out _, out newest));
+        Assert.IsTrue(newest);
     }
 
     [TestMethod]
@@ -113,7 +114,7 @@ public sealed class SrtpContextTests
         foreach (var i in new[] { 0, 1, 2, 3, 4, 6, 5, 8, 9 })
         {
             var packet = packets[i];
-            Assert.IsTrue(receiver.Unprotect(packet, out var length), $"{i}");
+            Assert.IsTrue(receiver.Unprotect(packet, out var length, out _), $"{i}");
             Assert.AreEqual((byte)i, packet[length - 1]);
         }
     }

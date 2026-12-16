@@ -100,7 +100,7 @@ internal sealed class RtpSession : IRtpSession
 
     static bool SameKey(SrtpKey? a, SrtpKey? b) =>
         a is null ? b is null
-        : b is not null && a.Suite == b.Suite && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
+        : b is not null && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
 
     static SrtpContext? Create(SrtpKey? key) => key is null ? null : new SrtpContext(key);
 
@@ -275,7 +275,8 @@ internal sealed class RtpSession : IRtpSession
         // 平文は SDP の相手からだけ受ける (Asterisk と HGW は NAT の内側にいない)
         if (_receiveSrtp is null && !from.Address.Equals(p.Remote.Address)) return;
         var length = data.Length;
-        if (_receiveSrtp is not null && !_receiveSrtp.Unprotect(data, out length)) return;
+        var newest = false;
+        if (_receiveSrtp is not null && !_receiveSrtp.Unprotect(data, out length, out newest)) return;
         if (!RtpPacket.TryRead(data[..length], out var header, out var range)) return;
         var payload = data[range];
         if (header.PayloadType == p.PayloadType)
@@ -298,8 +299,9 @@ internal sealed class RtpSession : IRtpSession
             }
         }
         else return;
-        // symmetric RTP: SRTP で確かめたパケットの送り元へ送り返す。平文は偽の送り元で乗っ取れるので SDP の住所のまま
-        if (_receiveSrtp is not null && !from.Equals(_remote)) _remote = from;
+        // symmetric RTP: SRTP で確かめた、いちばん新しいパケットの送り元へ送り返す (遅れたものを別の住所から流し込まれても替えない)。
+        // 平文は偽の送り元で乗っ取れるので SDP の住所のまま
+        if (newest && !from.Equals(_remote)) _remote = from;
     }
 
     public async ValueTask DisposeAsync()

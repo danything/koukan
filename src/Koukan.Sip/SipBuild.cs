@@ -14,14 +14,17 @@ internal static class SipBuild
 
     static string Hex(int bytes) => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(bytes));
 
-    /// <summary>要求への応答 (Via・From・To・Call-ID・CSeq を写す。To に tag が無ければ <paramref name="toTag"/> を付ける)</summary>
+    /// <summary>
+    /// 要求への応答 (Via・From・To・Call-ID・CSeq を写す)。100 のほかは、To に tag が無ければ付ける (RFC 3261 の 8.2.6.2)。
+    /// tag は <paramref name="toTag"/> (ダイアログのもの)、無ければ新しく作る
+    /// </summary>
     public static SipMessage Response(SipMessage request, int code, string? toTag = null)
     {
         var r = new SipMessage { StatusCode = code, ReasonPhrase = Reason(code) };
         foreach (var via in request.Headers.GetAll("Via")) r.Headers.Add("Via", via);
         r.Headers.Add("From", request.Headers.Get("From")!);
         var to = request.Headers.Get("To")!;
-        if (toTag is not null && SipSyntax.ParseNameAddr(to)?.Tag is null) to += ";tag=" + toTag;
+        if (code > 100 && SipSyntax.ParseNameAddr(to)?.Tag is null) to += ";tag=" + (toTag ?? NewTag());
         r.Headers.Add("To", to);
         r.Headers.Add("Call-ID", request.Headers.Get("Call-ID")!);
         r.Headers.Add("CSeq", request.Headers.Get("CSeq")!);

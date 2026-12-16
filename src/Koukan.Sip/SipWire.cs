@@ -15,16 +15,18 @@ internal static class SipWire
     /// ストリーム (TLS) の先頭の 1 つの長さ。足りなければ 0。読めない (Content-Length が無い・大きすぎる) なら -1。
     /// 先頭の空行 (キープアライブの CRLF) は <paramref name="skip"/> に返し、長さに含めない
     /// </summary>
-    public static int FrameLength(ReadOnlySpan<byte> buffer, out int skip) => FrameLength(buffer, out skip, out _);
-
+    /// <param name="searched">前に呼んだときに頭の終わりを探し終えたバイト数 (少しずつ届いても頭を何度も探し直さない)。初めは 0</param>
     /// <param name="needed">頭は読めて本文が足りないとき、skip を含めて要るバイト数 (それまで読み直さなくてよい)。ほかは 0</param>
-    public static int FrameLength(ReadOnlySpan<byte> buffer, out int skip, out int needed)
+    public static int FrameLength(ReadOnlySpan<byte> buffer, int searched, out int skip, out int needed)
     {
         skip = 0;
         needed = 0;
         while (skip + 1 < buffer.Length && buffer[skip] == '\r' && buffer[skip + 1] == '\n') skip += 2;
         var data = buffer[skip..];
-        var end = data.IndexOf(HeaderEnd);
+        // 探し終えたところの終わりの 3 バイトは、続きと合わせて \r\n\r\n になりうる
+        var from = Math.Clamp(searched - skip - (HeaderEnd.Length - 1), 0, data.Length);
+        var end = data[from..].IndexOf(HeaderEnd);
+        if (end >= 0) end += from;
         if (end < 0) return data.Length > MaxMessageSize ? -1 : 0;
         var head = ParseHead(Encoding.UTF8.GetString(data[..end]));
         if (head is null || head.Headers.Get("Content-Length") is not { } cl || !TryParseLength(cl, out var length) || length > MaxMessageSize) return -1;
