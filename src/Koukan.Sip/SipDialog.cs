@@ -444,7 +444,12 @@ internal sealed class SipDialog : ISipDialog
         if (update && !SipUserAgent.IsSdp(r))
         {
             bool confirmed;
-            lock (gate) confirmed = state == State.Confirmed;
+            lock (gate)
+            {
+                confirmed = state == State.Confirmed;
+                // UPDATE は相手の宛先を替える (RFC 3311 の 5.2)
+                if (confirmed && r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+            }
             var ok = SipBuild.Response(r, 200);
             ok.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
             var timer = ua.SessionTimers && confirmed ? SipSessionTimer.Answer(r, ok) : null;
@@ -739,6 +744,8 @@ internal sealed class SipDialog : ISipDialog
                 SendRefresh(min);
             }
             // ほかの断りでは、前の期限 (残りは半分) の少し前に切る
+            // UPDATE を持たない相手 (405・501) は更新できないのでタイマをやめる (網は UPDATE を持つ、付表 ii-10)
+            else if (code is 405 or 501) StopSessionTimer();
             else if (code >= 300) After(interval / 2.0 - Math.Min(32, interval / 3.0), ExpireSession);
         }, ExpireSession);
     }

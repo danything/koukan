@@ -131,6 +131,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
                 case "INVITE":
                     await NewInviteAsync(tx, ct);
                     break;
+                case "UPDATE":
+                    // ダイアログの外の UPDATE (RFC 3311 の 5.2)
+                    await tx.RespondAsync(SipBuild.Response(request, 481), ct);
+                    break;
                 case "OPTIONS":
                     await tx.RespondAsync(WithAllow(SipBuild.Response(request, 200)), ct);
                     break;
