@@ -67,7 +67,7 @@ public static class Voicemail
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(wavPath)!);
                     wav = new FileStream(wavPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-                    await wav.WriteAsync(VoicemailAudio.WavHeader(0), ct);
+                    await wav.WriteAsync(VoicemailAudio.WavHeader(0), CancellationToken.None);
                 }
                 long sum = 0;
                 for (var i = 0; i < received.Length; i++)
@@ -76,7 +76,8 @@ public static class Voicemail
                     pcm[i * 2 + 1] = (byte)(received[i] >> 8);
                     sum += Math.Abs((int)received[i]);
                 }
-                await wav.WriteAsync(pcm, ct);
+                // 書きかけで止めると頭の大きさとずれるので、切れたことは次の ReadAsync で拾う
+                await wav.WriteAsync(pcm, CancellationToken.None);
                 written += received.Length;
                 silent = sum / received.Length < SilenceLevel ? silent + received.Length : 0;
                 if (written >= maxSamples || silent >= silenceSamples) return VoicemailEnd.Done;
