@@ -631,7 +631,7 @@ internal sealed class SipDialog : ISipDialog
             // 断られた INVITE の 1xx の tag は使わない
             remoteHeader = $"<{invite.RequestUri}>";
             var m = NewRequest("INVITE", ++localCseq);
-            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "Privacy", "Content-Type"])
+            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "P-Preferred-Identity", "Privacy", "Content-Type"])
                 if (invite.Headers.Get(name) is { } value) m.Headers.Add(name, value);
             m.Headers.Add(auth.Name, auth.Value);
             m.Body = invite.Body;
