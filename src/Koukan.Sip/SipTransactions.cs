@@ -90,6 +90,8 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         var (_, cseqMethod) = SipBuild.CSeq(m);
         if (m.IsRequest)
         {
+            // magic cookie の無い branch (RFC 2543 の機器) は再送と見分けられないので捨てる (今の内線と Asterisk は必ず付ける)
+            if (via.Branch?.StartsWith("z9hG4bK", StringComparison.Ordinal) != true) return;
             var key = ServerKey(via, m.Method == "ACK" ? "INVITE" : m.Method!);
             SipServerTransaction? tx;
             lock (gate) servers.TryGetValue(key, out tx);
@@ -142,7 +144,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         }
     }
 
-    /// <summary>branch・sent-by・メソッド (RFC 3261 の 17.2.3)。magic cookie の無い RFC 2543 の機器の要求は見分けない (今の内線と Asterisk は必ず付ける)</summary>
+    /// <summary>branch・sent-by・メソッド (RFC 3261 の 17.2.3)</summary>
     static string ServerKey(SipVia via, string method) => $"{via.Branch}|{via.SentBy}|{method}";
 
     static string ClientKey(string? branch, string method) => $"{branch}|{method}";

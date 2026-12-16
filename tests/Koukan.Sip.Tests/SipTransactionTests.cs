@@ -287,4 +287,14 @@ public sealed class SipTransactionTests
         tls.Deliver(Request("ACK", "z9hG4bKfill0", toTag: ";tag=x"));
         Assert.AreEqual("ACK", (await Read(user.Acks)).Message.Method);
     }
+
+    [TestMethod]
+    public async Task magic_cookieの無い要求は捨てる()
+    {
+        var (layer, t, user) = Start();
+        await using var owned = layer;
+        t.Deliver(Request("OPTIONS", "old1"));
+        Assert.IsNull(await t.NothingAsync());
+        Assert.IsFalse(user.Requests.Reader.TryRead(out _));
+    }
 }

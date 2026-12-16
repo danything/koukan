@@ -12,7 +12,7 @@ public sealed class SipUserAgentTests
     {
         public Harness(SipTimers? timers = null)
         {
-            Registrar = new SipRegistrar(new TestCredentials(), Bans, "koukan");
+            Registrar = new SipRegistrar(Credentials, Bans, "koukan");
             Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Slow);
         }
 
@@ -21,6 +21,8 @@ public sealed class SipUserAgentTests
 
         /// <summary>内線 201 (TLS)</summary>
         public FakeTransport Phone { get; } = new(SipTransportKind.Tls) { Certificate = TestCerts.Shared.Phone201 };
+
+        public TestCredentials Credentials { get; } = new();
 
         public SipBans Bans { get; } = new();
 
@@ -507,6 +509,10 @@ public sealed class SipUserAgentTests
         var d = await NextIncomingAsync(h);
         Assert.AreEqual("201", d.RemoteUser);
         Assert.AreEqual("184119", d.LocalUser);
+        // 外した端末の証明書は緊急通報でも断る
+        h.Credentials.Removed.Add(TestCerts.Shared.Phone201.Thumbprint);
+        h.Phone.Deliver(Invite("z9hG4bKa3", callId: "in-3", uri: "sip:110@koukan.test"));
+        Assert.AreEqual(403, (await NextAsync(h.Phone)).StatusCode);
     }
 
     [TestMethod]
