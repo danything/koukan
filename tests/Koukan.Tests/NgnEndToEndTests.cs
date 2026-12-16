@@ -102,6 +102,8 @@ public sealed partial class HgwEndToEndTests
         await using var ngnMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
         var incoming = await rig.Ngn.InviteAsync("0312345678", NgnNumber, ngnMedia.Offer(), Ct);
         var invite = await phone.NextRequestAsync("INVITE", Ct);
+        // セッションタイマは網の側だけ。内線との INVITE と 200 には書かない
+        Assert.IsNull(invite.Headers.Get("Session-Expires"));
         await using var phoneMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() };
         await phone.AnswerAsync(invite, phoneMedia.Answer(Encoding.UTF8.GetString(invite.Body.Span))!, Ct);
         var ok = await rig.Ngn.FinalAsync(incoming, Ct);
@@ -153,6 +155,7 @@ public sealed partial class HgwEndToEndTests
             Assert.IsTrue(talkie.ApplyAnswer(await rig.Ngn.EarlyUpdateAsync(ngnInvite, talkie.Offer(), Ct)));
             await rig.Ngn.AnswerAsync(ngnInvite, ngnAnswer, Ct);
             var answer = await phone.FinalAsync(outgoing, Ct);
+            Assert.IsNull(answer.Headers.Get("Supported"));
             Assert.AreEqual(200, answer.StatusCode);
             Assert.IsTrue(callerMedia.ApplyAnswer(Encoding.UTF8.GetString(answer.Body.Span)));
             await phone.AckAsync(outgoing, answer, Ct);

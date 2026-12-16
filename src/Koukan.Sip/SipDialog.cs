@@ -57,6 +57,9 @@ internal sealed class SipDialog : ISipDialog
     /// <summary>422 で受けた Min-SE。更新の UPDATE に付ける (RFC 4028 の 7.4)</summary>
     int minSE;
 
+    /// <summary>セッションタイマを使うか。網 (UDP) の通話だけ。内線 (TLS) には使わない</summary>
+    bool Timers => ua.SessionTimers && transport.Kind == SipTransportKind.Udp;
+
     SipDialog(SipUserAgent ua, ISipTransport transport, SipPeer peer, string callId, string localTag, string localHeader, string remoteHeader, string remoteTarget)
     {
         this.ua = ua;
@@ -128,7 +131,7 @@ internal sealed class SipDialog : ISipDialog
         var m = d.NewRequest("INVITE", 1);
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
         m.Headers.Add("Allow", ua.Allows);
-        if (ua.SessionTimers) SipSessionTimer.Offer(m, SipSessionTimer.DefaultInterval, withRefresher: false);
+        if (ua.SessionTimers && transport.Kind == SipTransportKind.Udp) SipSessionTimer.Offer(m, SipSessionTimer.DefaultInterval, withRefresher: false);
         if (ua.Prack && transport.Kind == SipTransportKind.Udp) m.Headers.Set("Supported", m.Headers.Get("Supported") is { } s ? s + ", 100rel" : "100rel");
         // 網は P-Preferred-Identity の無い発信を 403 で断る (公開の実装 3 つで同じ)。名乗りは登録と同じ番号
         if (i.Account?.Domain is { } domain) m.Headers.Add("P-Preferred-Identity", $"<sip:{i.FromUser}@{domain}>");
@@ -292,7 +295,7 @@ internal sealed class SipDialog : ISipDialog
     {
         var tx = IncomingTx();
         var ok = InviteResponse(tx, 200, sdp);
-        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok, start: true) : null;
+        var timer = Timers ? SipSessionTimer.Answer(tx.Request, ok, start: true) : null;
         TaskCompletionSource<bool> wait;
         lock (gate)
         {
@@ -458,7 +461,7 @@ internal sealed class SipDialog : ISipDialog
     async ValueTask OnReInviteAsync(SipServerTransaction tx, CancellationToken ct)
     {
         var r = tx.Request;
-        if (ua.SessionTimers && SipSessionTimer.TooBrief(r) is { } brief)
+        if (Timers && SipSessionTimer.TooBrief(r) is { } brief)
         {
             await tx.RespondAsync(brief, ct);
             return;
@@ -475,7 +478,7 @@ internal sealed class SipDialog : ISipDialog
             }
             var ok = SipBuild.Response(r, 200);
             ok.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
-            var timer = ua.SessionTimers ? SipSessionTimer.Answer(r, ok, confirmed) : null;
+            var timer = Timers ? SipSessionTimer.Answer(r, ok, confirmed) : null;
             await tx.RespondAsync(ok, ct);
             ApplySessionTimer(timer);
             return;
@@ -523,7 +526,7 @@ internal sealed class SipDialog : ISipDialog
         }
         var ok = InviteResponse(tx, 200, sdp);
         // 出る前の UPDATE ではセッションタイマを張らない (張るのは 2xx から)
-        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok, confirmed) : null;
+        var timer = Timers ? SipSessionTimer.Answer(tx.Request, ok, confirmed) : null;
         if (wait is null)
         {
             // UPDATE には ACK が来ない
@@ -650,7 +653,7 @@ internal sealed class SipDialog : ISipDialog
         if (hangUp) SendBye();
         else if (first)
         {
-            if (ua.SessionTimers && SipSessionTimer.FromAnswer(r) is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+            if (Timers && SipSessionTimer.FromAnswer(r) is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
             bool early;
             lock (gate) early = earlyAnswered;
             Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span), early));
@@ -771,7 +774,7 @@ internal sealed class SipDialog : ISipDialog
     /// <summary>2xx に付けたもので張り直す。Session-Expires の無い 2xx を返したら、タイマは無くなる (RFC 4028 の 9 章)</summary>
     void ApplySessionTimer((int Interval, bool LocalRefresh)? timer)
     {
-        if (!ua.SessionTimers) return;
+        if (!Timers) return;
         if (timer is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
         else StopSessionTimer();
     }

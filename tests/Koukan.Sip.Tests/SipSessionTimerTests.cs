@@ -12,7 +12,7 @@ public sealed class SipSessionTimerTests
 
     sealed class Harness : IAsyncDisposable
     {
-        public Harness() => Ua = new SipUserAgent([Line], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan"), SipTransactionTests.Slow)
+        public Harness() => Ua = new SipUserAgent([Line], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan", _ => false), SipTransactionTests.Slow)
         {
             SessionTimers = true,
             SessionTimerUnit = TimeSpan.FromMilliseconds(1),

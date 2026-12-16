@@ -11,7 +11,7 @@ public sealed class SipRegistrarTests
         public Harness(SipBans? bans = null)
         {
             Bans = bans ?? new SipBans(Time);
-            Registrar = new SipRegistrar(Credentials, Bans, "koukan", Time);
+            Registrar = new SipRegistrar(Credentials, Bans, "koukan", _ => false, Time);
             Layer = new SipTransactionLayer([Transport], SipTransactionTests.Fast);
             Layer.Start(this);
         }

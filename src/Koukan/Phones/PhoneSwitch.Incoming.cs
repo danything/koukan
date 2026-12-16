@@ -67,7 +67,7 @@ public sealed partial class PhoneSwitch
         using var busy = Line.Use();
         try
         {
-            await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(config.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = config.LineAddress.ToString() };
+            await using var hgwMedia = await Line.MediaAsync(rtp, ct);
             await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true);
             // SDP の無い INVITE (遅い申し出) は受けない
             if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)
@@ -252,8 +252,8 @@ public sealed partial class PhoneSwitch
                         var token = media!.Token;
                         work.Add(Task.Run(async () =>
                         {
-                            // HGW から内線へは CNG を聞きながら渡す。保留にした側の相手へは保留音。どちらかが止まったら知らせる
-                            var toPhone = MediaPump.RunAsync(hgwMedia.Rtp, phoneMedia.Rtp, log, token, tone, () => hgwMedia.Held);
+                            // HGW から内線へは CNG を聞きながら渡す。内線が保留にしたら HGW へは保留音。どちらかが止まったら知らせる
+                            var toPhone = MediaPump.RunAsync(hgwMedia.Rtp, phoneMedia.Rtp, log, token, tone);
                             var toHgw = MediaPump.RunAsync(phoneMedia.Rtp, hgwMedia.Rtp, log, token, held: () => phoneMedia.Held);
                             var first = await Task.WhenAny(toPhone, toHgw);
                             if (!token.IsCancellationRequested) events.Writer.TryWrite((null, new MediaEnded(await first == PumpEnd.Fax)));

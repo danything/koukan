@@ -420,6 +420,7 @@ public sealed partial class HgwEndToEndTests
         readonly Task loop;
         readonly SipPeer koukan;
         int registered;
+        SipMessage? lastRegister;
 
         public RtpSessionFactory Rtp { get; } = new(20000, 20039, time: Clock);
 
@@ -443,6 +444,7 @@ public sealed partial class HgwEndToEndTests
                     var m = r.Message;
                     if (m.Method == "REGISTER")
                     {
+                        Volatile.Write(ref lastRegister, m);
                         var ok = digest.Verify(m.Headers.Get("Authorization"), "REGISTER", u => u == "3" ? HgwPassword : null) == SipDigestResult.Ok;
                         var res = SipBuild.Response(m, ok ? 200 : 401);
                         if (ok)
@@ -467,6 +469,10 @@ public sealed partial class HgwEndToEndTests
         {
             for (var i = 0; i < 200 && Volatile.Read(ref registered) == 0; i++) await Task.Delay(25, ct);
             Assert.AreNotEqual(0, Volatile.Read(ref registered), "HGW に登録されませんでした");
+            // HGW へは段階 5 の網の作法を使わない (rport を付け、path を書かない)
+            var register = Volatile.Read(ref lastRegister)!;
+            Assert.Contains(";rport", register.Headers.Get("Via")!);
+            Assert.IsNull(register.Headers.Get("Supported"));
         }
 
         async Task<SipMessage> TakeAsync(Func<SipMessage, bool> match, CancellationToken ct)
@@ -502,6 +508,8 @@ public sealed partial class HgwEndToEndTests
             await NextRequestAsync("ACK", ct);
             var again = await NextRequestAsync("INVITE", ct);
             Assert.AreEqual(SipDigestResult.Ok, digest.Verify(again.Headers.Get("Proxy-Authorization"), "INVITE", u => u == "3" ? HgwPassword : null));
+            // HGW へは網の作法 (P-Preferred-Identity・セッションタイマ・100rel) を使わない
+            foreach (var name in (string[])["P-Preferred-Identity", "Session-Expires", "Supported"]) Assert.IsNull(again.Headers.Get(name), name);
             var user = SipDigest.ParseCredentials(again.Headers.Get("Proxy-Authorization")!)!["username"];
             Assert.AreEqual("3", SipSyntax.ParseUri(SipSyntax.ParseNameAddr(again.Headers.Get("From")!)!.Uri)!.User);
             return (again, user);

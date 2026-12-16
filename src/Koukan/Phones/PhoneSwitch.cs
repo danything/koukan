@@ -105,7 +105,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
             return;
         }
         var (number, emergency) = (ToHgw)route;
-        await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(config.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = config.LineAddress.ToString() };
+        await using var hgwMedia = await Line.MediaAsync(rtp, ct);
         // 緊急通報は、かけたときと切れたときの時刻を残す (呼び返しに出るため。時間を切らない)
         if (emergency) MarkEmergency();
         try
@@ -355,7 +355,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
     }, CancellationToken.None);
 
-    /// <summary>片側の音をもう片側へ渡す (片側が保留にしたら、もう片側へは保留音)。渡せなくなったら null で知らせる</summary>
+    /// <summary>片側の音をもう片側へ渡す (内線が保留にしたら、もう片側へは保留音)。渡せなくなったら null で知らせる</summary>
     async Task PumpAsync(MediaLeg from, MediaLeg to, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
         if (await MediaPump.RunAsync(from.Rtp, to.Rtp, log, ct, held: () => from.Held) == PumpEnd.Failed) writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));

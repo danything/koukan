@@ -185,6 +185,14 @@ public sealed class FaxSendTests
         using (var res = await SendAsync(rig, "0570123456", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
         var blocked = rig.Log.ListFax().Single(c => c.Number == "0570123456").Id;
         Assert.AreEqual("この番号には送れません", (await WaitOutcomeAsync(rig, blocked, Outcomes.FaxSendFailed, Ct)).Error);
+
+        // 外線を使っている間はかけない (話し中と残さない)
+        using (rig.Host.App.Services.GetRequiredService<OutsideLine>().Use())
+        {
+            using (var res = await SendAsync(rig, "0451234567", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+            var inUse = rig.Log.ListFax().Single(c => c.Number == "0451234567").Id;
+            Assert.AreEqual("回線を使っています", (await WaitOutcomeAsync(rig, inUse, Outcomes.FaxSendFailed, Ct)).Error);
+        }
         Assert.IsFalse(rig.Ua.Invites.Reader.TryRead(out _));
     }
 

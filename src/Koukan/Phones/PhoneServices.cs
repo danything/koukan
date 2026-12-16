@@ -3,6 +3,7 @@ using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Koukan.Calls;
+using Koukan.Codecs;
 using Koukan.Fax;
 using Koukan.Media.Rtp;
 using Koukan.Sip;
@@ -18,7 +19,7 @@ public static class PhoneServices
         services.AddSingleton<ISipCredentials, PhoneCredentials>();
         services.AddSingleton(_ => new SipBans());
         services.AddSingleton(sp => new ServerCertificate(config, sp.GetRequiredService<ILogger<ServerCertificate>>()));
-        services.AddSingleton(sp => new SipRegistrar(sp.GetRequiredService<ISipCredentials>(), sp.GetRequiredService<SipBans>(), "koukan"));
+        services.AddSingleton(sp => new SipRegistrar(sp.GetRequiredService<ISipCredentials>(), sp.GetRequiredService<SipBans>(), "koukan", DialPlan.IsEmergency));
         services.AddSingleton<IRegistrar>(sp => sp.GetRequiredService<SipRegistrar>());
         // 待ち受けは UA の後に閉じる (DI は作った順の逆に閉じる)。HGW の SIP は LAN の住所で待ち、HGW からだけ受ける
         services.AddSingleton(_ => new UdpSipTransport(new IPEndPoint(config.LineAddress, PhoneConfig.SipPort), config.HgwAddress, config.Dscp));
@@ -71,7 +72,7 @@ public sealed class HgwRegistration(SipUserAgent ua, PhoneConfig config, Outside
                 return;
             }
             log.LogInformation("{Where}に登録しました ({Reason})", where, LogText.Safe(reason));
-            if (!registration.OwnsNumber) log.LogWarning("網の P-Associated-URI に NGN_NUMBER がありません。番号の設定を確かめてください");
+            if (config.Ngn && !registration.OwnsNumber) log.LogWarning("網の P-Associated-URI に NGN_NUMBER がありません。番号の設定を確かめてください");
         };
         return registration.RunAsync(ct);
     }
@@ -86,6 +87,10 @@ public sealed class OutsideLine(PhoneConfig config)
 
     /// <summary>外線で話しているか。網に直接つなぐときは、この間の着信を 486 で断る (資料 7.3.1)</summary>
     public bool Busy => Volatile.Read(ref calls) > 0;
+
+    /// <summary>外線の側の音 (μ-law の RTP/AVP。網の側の住所で開き、その住所を見せる)</summary>
+    public async Task<MediaLeg> MediaAsync(IRtpSessionFactory rtp, CancellationToken ct) =>
+        new(await rtp.OpenAsync(config.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = config.LineAddress.ToString() };
 
     /// <summary>通話を数える。Dispose で戻す</summary>
     public IDisposable Use()

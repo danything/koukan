@@ -37,7 +37,7 @@ public sealed class SipPrackTests
     public async Task 網の信頼できる183にPRACKを返し出る前のUPDATEに答える()
     {
         var line = new FakeTransport(SipTransportKind.Udp);
-        await using var ua = new SipUserAgent([line], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan"), SipTransactionTests.Slow)
+        await using var ua = new SipUserAgent([line], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan", _ => false), SipTransactionTests.Slow)
         {
             SessionTimers = true,
             Prack = true,
@@ -103,7 +103,7 @@ public sealed class SipPrackTests
     public async Task 内線への発信とPRACKを使わないUAは100relを書かない()
     {
         var line = new FakeTransport(SipTransportKind.Udp);
-        await using var ua = new SipUserAgent([line], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan"), SipTransactionTests.Slow);
+        await using var ua = new SipUserAgent([line], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan", _ => false), SipTransactionTests.Slow);
         var d = await ua.InviteAsync(new SipInvite("sip:0311112222@192.0.2.1", line.Peer, "3", null, Sdp), default);
         var invite = await NextAsync(line, m => m.Method == "INVITE");
         Assert.IsNull(invite.Headers.Get("Supported"));

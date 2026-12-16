@@ -176,7 +176,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
             extension = await registrar.Authenticator.AuthenticateAsync(tx, ct);
             if (extension is null) return;
         }
-        if (SessionTimers && SipSessionTimer.TooBrief(request) is { } brief)
+        if (SessionTimers && tx.Peer.Transport == SipTransportKind.Udp && SipSessionTimer.TooBrief(request) is { } brief)
         {
             await tx.RespondAsync(brief, ct);
             return;
@@ -261,7 +261,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     /// <summary>Via に rport を付けるか (RFC 3581)。ひかり電話の網へは付けない (資料に無いパラメータは使わない)</summary>
     public bool Rport { get; init; } = true;
 
-    /// <summary>セッションタイマ (RFC 4028) を使うか。ひかり電話の網へは使う (UNI 別表 1 の付表 ii-6・ii-10〜12)</summary>
+    /// <summary>UDP (網) の通話でセッションタイマ (RFC 4028) を使うか。ひかり電話の網へは使う (UNI 別表 1 の付表 ii-6・ii-10〜12)。内線 (TLS) には使わない</summary>
     public bool SessionTimers { get; init; }
 
     /// <summary>

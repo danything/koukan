@@ -21,7 +21,7 @@ public sealed class SipRegistrationTests
 
     sealed class Harness : IAsyncDisposable
     {
-        public Harness() => Ua = new SipUserAgent([Udp], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan"), SipTransactionTests.Slow);
+        public Harness() => Ua = new SipUserAgent([Udp], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan", _ => false), SipTransactionTests.Slow);
 
         public FakeTransport Udp { get; } = new(SipTransportKind.Udp) { From = HgwAddress };
 
@@ -331,7 +331,7 @@ public sealed class SipRegistrationTests
     public async Task 網へはドメインで名乗りrportを付けず423で延ばしServiceRouteで発信する()
     {
         var udp = new FakeTransport(SipTransportKind.Udp) { From = HgwAddress };
-        await using var ua = new SipUserAgent([udp], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan"), SipTransactionTests.Slow) { Rport = false };
+        await using var ua = new SipUserAgent([udp], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan", _ => false), SipTransactionTests.Slow) { Rport = false };
         // 網は問わないのでパスワードは無い。番号は架空
         var account = new SipAccount(HgwAddress, "0300000000", () => null, "example.ne.jp");
         var registration = ua.Register(account, Fast);
