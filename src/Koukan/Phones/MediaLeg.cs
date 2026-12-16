@@ -56,7 +56,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     public string? Answer(string sdp)
     {
         if (Read(sdp) is not { } offer) return null;
-        // 読めない a=crypto (寿命や MKI の付いたもの) は選ばせない
+        // 読めない a=crypto (短い寿命や MKI の付いたもの) は選ばせない
         offer = offer with { Media = [.. offer.Media.Select(m => m.Crypto is null ? m : m with { Crypto = [.. m.Crypto.Where(c => Srtp.FromCrypto(c) is not null)] })] };
         var crypto = localKey is null ? null : Srtp.ToCrypto(1, localKey);
         if (offer.Answer(Formats, Address, rtp.LocalEndPoint.Port, crypto) is not { } answer) return null;

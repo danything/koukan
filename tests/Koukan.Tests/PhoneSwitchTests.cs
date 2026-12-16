@@ -417,6 +417,7 @@ public sealed class SrtpTests
         // 寿命は、1 つの通話で尽きない長さ (2^31 以上) なら読み捨てる
         Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2^20" }));
         Assert.AreSequenceEqual(key.MasterKey, Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2^31" })!.MasterKey);
+        Assert.AreSequenceEqual(key.MasterKey, Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2147483648" })!.MasterKey);
         Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = "c2hvcnQ=" }));
     }
 }

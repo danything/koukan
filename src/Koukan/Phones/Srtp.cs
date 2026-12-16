@@ -27,6 +27,11 @@ public static class Srtp
         return new SrtpKey(bytes[..16], bytes[16..]);
     }
 
-    static bool LongLifetime(string lifetime) =>
-        lifetime.StartsWith("2^", StringComparison.Ordinal) && int.TryParse(lifetime.AsSpan(2), System.Globalization.CultureInfo.InvariantCulture, out var n) && n is >= 31 and <= 48;
+    /// <summary>寿命 (RFC 4568: 「2^」と指数か、10 進の数) が 2^31 以上 2^48 以下か</summary>
+    static bool LongLifetime(string lifetime)
+    {
+        var power = lifetime.StartsWith("2^", StringComparison.Ordinal);
+        if (!ulong.TryParse(power ? lifetime.AsSpan(2) : lifetime, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)) return false;
+        return power ? n is >= 31 and <= 48 : n is >= 1UL << 31 and <= 1UL << 48;
+    }
 }
