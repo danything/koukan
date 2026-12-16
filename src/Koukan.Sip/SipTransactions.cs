@@ -112,7 +112,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             {
                 // 別々の branch を流し込まれても溜めすぎない (トランザクションを作らずに 503 を返す)
                 // いっぱいなら、答え終えて再送を吸うだけのものを 1 つ空ける
-                if (servers.Count >= MaxServerTransactions && servers.FirstOrDefault(p => p.Value.IsFinal).Key is { } done) servers.Remove(done);
+                if (servers.Count >= MaxServerTransactions && servers.FirstOrDefault(p => p.Value.IsDone).Key is { } done) servers.Remove(done);
                 if (servers.Count >= MaxServerTransactions) tx = null;
                 else servers[key] = tx = new SipServerTransaction(this, key, r.Message, r.From);
             }
@@ -137,8 +137,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         {
             SipClientTransaction? tx;
             lock (gate) clients.TryGetValue(ClientKey(via.Branch, cseqMethod), out tx);
-            if (tx is not null) tx.OnResponse(m);
-            else user!.OnStrayResponse(r);
+            if (tx is null || !tx.OnResponse(m)) user!.OnStrayResponse(r);
         }
     }
 
@@ -339,6 +338,15 @@ internal sealed class SipServerTransaction
         _ = layer.SendQuietlyAsync(trying, Peer);
     }
 
+    /// <summary>ACK も受けて、再送を吸うだけ (いっぱいのときに先に空ける)</summary>
+    internal bool IsDone
+    {
+        get
+        {
+            lock (gate) return state >= State.Confirmed;
+        }
+    }
+
     /// <summary>最後の応答を返したか (もう応答できない)</summary>
     public bool IsFinal
     {
@@ -468,7 +476,7 @@ internal sealed class SipClientTransaction
     bool Reliable => Peer.Transport == SipTransportKind.Tls;
 
     /// <summary>
-    /// 最終の応答を待つのをやめて消す (応答も失敗も上へ渡さない)。
+    /// 最終の応答を待つのをやめて消す (2xx のほかは応答も失敗も上へ渡さない)。
     /// INVITE は 1xx の後に時間切れが無いので、CANCEL の後 64*T1 で 487 が来なければ UA が呼ぶ (RFC 3261 の 9.1)
     /// </summary>
     public void Abandon()
@@ -522,26 +530,29 @@ internal sealed class SipClientTransaction
 
     void Fail()
     {
+        bool gaveUp;
         lock (gate)
         {
             if (state is not (State.Calling or State.Proceeding)) return;
             state = State.Terminated;
+            gaveUp = abandoned;
         }
         layer.Remove(key, this);
         timers.Dispose();
-        onFailed();
+        if (!gaveUp) onFailed();
     }
 
-    internal void OnResponse(SipMessage response)
+    /// <summary>応答を受ける。Abandon の後の 2xx は false (UA が ACK と BYE を出せるよう、知らない応答として渡す)</summary>
+    internal bool OnResponse(SipMessage response)
     {
         var code = response.StatusCode;
         bool gaveUp;
         lock (gate) gaveUp = abandoned;
         if (gaveUp)
         {
-            // 上へは渡さず、INVITE の 3xx〜6xx には ACK だけ返す
+            // INVITE の 3xx〜6xx には ACK だけ返す
             if (IsInvite && code >= 300) _ = layer.SendQuietlyAsync(AckFor(response), Peer);
-            return;
+            return code is < 200 or >= 300;
         }
         var t = layer.Timers;
         var pass = false;
@@ -586,6 +597,7 @@ internal sealed class SipClientTransaction
         }
         if (sendAck is not null) _ = layer.SendQuietlyAsync(sendAck, Peer);
         if (pass) onResponse(response);
+        return true;
     }
 
     /// <summary>3xx〜6xx への ACK (RFC 3261 の 17.1.1.3。branch は INVITE と同じ)</summary>

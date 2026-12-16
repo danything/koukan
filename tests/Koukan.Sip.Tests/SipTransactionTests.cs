@@ -88,6 +88,8 @@ public sealed class SipTransactionTests
         t.Deliver(Request("ACK", "z9hG4bK2", toTag: ";tag=t1"));
         // 届く前に出た再送を読み捨ててから、止まったことを見る
         while (await t.NothingAsync(150) is not null) { }
+        // T2 より長く待っても再送が無い
+        Assert.IsNull(await t.NothingAsync(1000));
         Assert.IsFalse(user.Acks.Reader.TryRead(out _));
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await tx.RespondAsync(SipBuild.Response(tx.Request, 200), default));
     }
@@ -230,5 +232,36 @@ public sealed class SipTransactionTests
         // 知らない応答は上へ
         t.Deliver(SipBuild.Response(Outgoing("BYE"), 200));
         Assert.AreEqual("out-1", (await Read(user.Strays)).Message.Headers.Get("Call-ID"));
+    }
+
+    [TestMethod]
+    public async Task 答えない_INVITE_以外は64T1で消える()
+    {
+        var (layer, t, user) = Start();
+        await using var owned = layer;
+        t.Deliver(Request("OPTIONS", "z9hG4bK9"));
+        await Read(user.Requests);
+        while (layer.Count > 0) await Task.Delay(50, TestContext.CancellationToken);
+    }
+
+    [TestMethod]
+    public async Task やめた_INVITE_に遅れた断りはACKだけ返し二百は知らない応答として渡す()
+    {
+        var (layer, t, user) = Start(timers: Slow);
+        await using var owned = layer;
+        var responses = Channel.CreateUnbounded<SipMessage>();
+        var failed = false;
+        var invite = Outgoing("INVITE");
+        var tx = layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r), () => failed = true);
+        await t.NextAsync();
+        t.Deliver(SipBuild.Response(invite, 180, "p1"));
+        await Read(responses);
+        tx.Abandon();
+        t.Deliver(SipBuild.Response(invite, 487, "p1"));
+        Assert.AreEqual("ACK", (await t.NextAsync()).Method);
+        t.Deliver(SipBuild.Response(invite, 200, "p2"));
+        Assert.AreEqual("p2", SipSyntax.ParseNameAddr((await Read(user.Strays)).Message.Headers.Get("To")!)!.Tag);
+        Assert.IsFalse(responses.Reader.TryRead(out _));
+        Assert.IsFalse(failed);
     }
 }
