@@ -141,17 +141,29 @@ public sealed class SipRegistrarTests
         for (var i = 0; i < 5; i++)
             Assert.AreEqual(403, (await h.RegisterWithAuthAsync(Contact, "wrong")).StatusCode);
         Assert.IsTrue(h.Bans.IsBanned(IPAddress.Parse("192.0.2.10")));
+        // 証明書も締め出すので、正しいパスワードでも断る
+        Assert.AreEqual(403, (await h.RegisterAsync(Contact)).StatusCode);
         h.Time.Now += TimeSpan.FromHours(1.1);
         Assert.IsFalse(h.Bans.IsBanned(IPAddress.Parse("192.0.2.10")));
     }
 
     [TestMethod]
-    public async Task 証明書の無い登録は断り締め出しに数える()
+    public async Task 証明書の無い登録は断る()
     {
-        var bans = new SipBans(new ManualTime(), maxFailures: 1);
-        await using var h = new Harness(bans);
+        await using var h = new Harness();
         h.Transport.Certificate = null;
         Assert.AreEqual(403, (await h.RegisterAsync(Contact)).StatusCode);
-        Assert.IsTrue(bans.IsBanned(IPAddress.Parse("192.0.2.10")));
+    }
+
+    [TestMethod]
+    public async Task 起動し直す前のnonceで正しく答えるとstaleで問い直す()
+    {
+        await using var h = new Harness();
+        var before = new SipDigest("koukan", h.Time).Challenge(stale: false);
+        var stale = await h.RegisterAsync(Contact, DigestClient.Answer(before, "201", "pw-201", "REGISTER", "sip:koukan.test"));
+        Assert.AreEqual(401, stale.StatusCode);
+        Assert.Contains("stale=true", stale.Headers.Get("WWW-Authenticate")!);
+        // 答えが違えば数える
+        Assert.AreEqual(403, (await h.RegisterAsync(Contact, DigestClient.Answer(before, "201", "wrong", "REGISTER", "sip:koukan.test"))).StatusCode);
     }
 }

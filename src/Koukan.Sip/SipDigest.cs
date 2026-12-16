@@ -12,7 +12,7 @@ internal enum SipDigestResult
     /// <summary>Authorization が無い (はじめの要求)。問いを返す</summary>
     Missing,
 
-    /// <summary>nonce の期限が切れた (答えは合っている)。stale=true で問い直す</summary>
+    /// <summary>答えは合っているが、nonce が古いかこちらのものでない (起動し直す前など)。stale=true で問い直す</summary>
     Stale,
 
     /// <summary>合わない (締め出しに数える)</summary>
@@ -53,16 +53,17 @@ internal sealed class SipDigest(string realm, TimeProvider time)
             || p.GetValueOrDefault("qop") != "auth" || !p.TryGetValue("cnonce", out var cnonce) || !p.TryGetValue("nc", out var nc)
             || (p.TryGetValue("algorithm", out var alg) && !string.Equals(alg, "MD5", StringComparison.OrdinalIgnoreCase)))
             return SipDigestResult.Failed;
-        var dot = nonce.IndexOf('.');
-        if (dot < 0 || !long.TryParse(nonce.AsSpan(0, dot), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
-            || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Nonce(seconds)), Encoding.ASCII.GetBytes(nonce)))
-            return SipDigestResult.Failed;
         if (password(username) is not { } pw) return SipDigestResult.Failed;
         var ha1 = Md5($"{username}:{realm}:{pw}");
         var ha2 = Md5($"{method}:{uri}");
         var expected = Md5($"{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}");
         if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(response.ToLowerInvariant())))
             return SipDigestResult.Failed;
+        // 答えは合っている。こちらの出した nonce でない (起動し直す前のもの) か古ければ、問い直す
+        var dot = nonce.IndexOf('.');
+        if (dot < 0 || !long.TryParse(nonce.AsSpan(0, dot), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Nonce(seconds)), Encoding.ASCII.GetBytes(nonce)))
+            return SipDigestResult.Stale;
         var age = time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(seconds);
         return age > NonceLifetime || age < -TimeSpan.FromMinutes(1) ? SipDigestResult.Stale : SipDigestResult.Ok;
     }

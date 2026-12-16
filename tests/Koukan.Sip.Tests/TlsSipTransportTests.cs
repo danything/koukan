@@ -95,16 +95,28 @@ public sealed class TlsSipTransportTests
     [TestMethod]
     [DataRow(false, DisplayName = "証明書なし")]
     [DataRow(true, DisplayName = "ほかの CA の証明書")]
-    public async Task 証明書が合わなければSIPを読まずに切り締め出す(bool stranger)
+    public async Task 証明書が合わなければSIPを読まずに切る(bool stranger)
     {
-        var bans = new SipBans(TimeProvider.System, maxFailures: 2);
+        var bans = new SipBans(TimeProvider.System, maxFailures: 1);
         await using var transport = Listen(bans);
         using var cts = new CancellationTokenSource(10_000);
         for (var i = 0; i < 2; i++)
             Assert.IsTrue(await RejectedAsync(transport, stranger ? Certs.Stranger : null, cts.Token));
         Assert.IsFalse(transport.Received.TryRead(out _));
-        Assert.IsTrue(bans.IsBanned(IPAddress.Loopback));
-        // 締め出した後は、正しい証明書でもつないだらすぐ切る
+        // パスワードを試す前なので締め出しには数えない (同じ住所の正しい内線は通る)
+        Assert.IsFalse(bans.IsBanned(IPAddress.Loopback));
+        await using var ssl = await ConnectAsync(transport, Certs.Phone201, cts.Token);
+        await ssl.WriteAsync(Encoding.ASCII.GetBytes(Options), cts.Token);
+        Assert.AreEqual("OPTIONS", (await transport.Received.ReadAsync(cts.Token)).Message.Method);
+    }
+
+    [TestMethod]
+    public async Task 締め出した住所はつないだらすぐ切る()
+    {
+        var bans = new SipBans(TimeProvider.System, maxFailures: 1);
+        await using var transport = Listen(bans);
+        using var cts = new CancellationTokenSource(10_000);
+        bans.Fail(IPAddress.Loopback);
         Assert.IsTrue(await RejectedAsync(transport, Certs.Phone201, cts.Token));
         Assert.IsFalse(transport.Received.TryRead(out _));
     }

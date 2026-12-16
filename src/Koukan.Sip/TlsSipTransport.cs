@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
 
@@ -16,10 +14,15 @@ namespace Koukan.Sip;
 public sealed class TlsSipTransport : ISipTransport
 {
     /// <summary>TLS の握手を待つ長さ</summary>
-    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
+    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(5);
 
-    /// <summary>同時のつながりの上限</summary>
+    /// <summary>同時のつながりの上限 (握手の済んだもの)</summary>
     const int MaxConnections = 256;
+
+    /// <summary>同時の握手の上限 (全部と、1 つの住所から)。証明書の無い相手が握手で枠を埋められないように</summary>
+    const int MaxHandshakes = 64;
+
+    const int MaxHandshakesPerAddress = 4;
 
     sealed class Connection(SslStream stream, SipPeer peer)
     {
@@ -35,16 +38,17 @@ public sealed class TlsSipTransport : ISipTransport
     readonly X509Certificate2Collection clientCa;
     readonly SipBans bans;
     readonly ConcurrentDictionary<string, Connection> connections = new();
+    readonly Dictionary<IPAddress, int> handshaking = [];
     readonly Channel<SipReceived> received = Channel.CreateBounded<SipReceived>(new BoundedChannelOptions(1024) { FullMode = BoundedChannelFullMode.Wait });
     readonly CancellationTokenSource stop = new();
     readonly Task loop;
     long nextId;
-    int open;
 
     /// <param name="bind">待ち受ける住所とポート (5061)</param>
     /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
     /// <param name="serverCertificate">サーバーの証明書 (鍵つき)。つながりごとに呼ぶので、cert-manager が更新したものに替えられる</param>
     /// <param name="clientCa">内線のクライアント証明書を出す自前の CA (これだけを信じる)</param>
+    /// <param name="bans">締め出し (ダイジェスト認証の失敗を数える <see cref="SipRegistrar"/> と同じもの)</param>
     public TlsSipTransport(IPEndPoint bind, string host, Func<X509Certificate2> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
     {
         this.serverCertificate = serverCertificate;
@@ -84,17 +88,13 @@ public sealed class TlsSipTransport : ISipTransport
             }
             catch (SocketException)
             {
+                // ファイルの数が尽きたときなどに空回りしない
+                await Task.Delay(100, CancellationToken.None);
                 continue;
             }
             var remote = (IPEndPoint)socket.RemoteEndPoint!;
-            if (bans.IsBanned(remote.Address))
+            if (bans.IsBanned(remote.Address) || connections.Count >= MaxConnections || !EnterHandshake(remote.Address))
             {
-                socket.Dispose();
-                continue;
-            }
-            if (Interlocked.Increment(ref open) > MaxConnections)
-            {
-                Interlocked.Decrement(ref open);
                 socket.Dispose();
                 continue;
             }
@@ -105,31 +105,56 @@ public sealed class TlsSipTransport : ISipTransport
         received.Writer.TryComplete();
     }
 
+    bool EnterHandshake(IPAddress address)
+    {
+        lock (handshaking)
+        {
+            var mine = handshaking.GetValueOrDefault(address);
+            if (mine >= MaxHandshakesPerAddress || handshaking.Values.Sum() >= MaxHandshakes) return false;
+            handshaking[address] = mine + 1;
+            return true;
+        }
+    }
+
+    void LeaveHandshake(IPAddress address)
+    {
+        lock (handshaking)
+            if (--handshaking[address] == 0) handshaking.Remove(address);
+    }
+
     async Task HandleAsync(Socket socket, IPEndPoint remote)
     {
         var id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
         await using var stream = new SslStream(new NetworkStream(socket, ownsSocket: true));
+        X509Certificate2? cert;
         try
         {
-            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            timeout.CancelAfter(HandshakeTimeout);
+            await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                timeout.CancelAfter(HandshakeTimeout);
-                await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
-                {
-                    ServerCertificate = serverCertificate(),
-                    ClientCertificateRequired = true,
-                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-                    RemoteCertificateValidationCallback = (_, cert, _, _) => cert is not null && Trusted(cert),
-                }, timeout.Token);
-            }
+                ServerCertificate = serverCertificate(),
+                ClientCertificateRequired = true,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                RemoteCertificateValidationCallback = (_, c, _, _) => c is not null && Trusted(c),
+            }, timeout.Token);
+            cert = stream.RemoteCertificate switch
+            {
+                X509Certificate2 c2 => c2,
+                { } c => X509CertificateLoader.LoadCertificate(c.GetRawCertData()),
+                null => null,
+            };
         }
-        catch (Exception e) when (e is AuthenticationException or IOException or OperationCanceledException or SocketException or Win32Exception)
+        catch (Exception)
         {
-            if (!stop.IsCancellationRequested) bans.Fail(remote.Address);
-            Interlocked.Decrement(ref open);
+            // 証明書が無い・合わない・時間切れ・途中で切れた。パスワードを試す前なので締め出しには数えない
             return;
         }
-        var cert = stream.RemoteCertificate as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(stream.RemoteCertificate!.GetRawCertData());
+        finally
+        {
+            LeaveHandshake(remote.Address);
+        }
+        if (cert is null) return;
         var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert));
         connections[id] = connection;
         try
@@ -139,7 +164,6 @@ public sealed class TlsSipTransport : ISipTransport
         finally
         {
             connections.TryRemove(id, out _);
-            Interlocked.Decrement(ref open);
             ConnectionClosed?.Invoke(id);
         }
     }
@@ -151,15 +175,28 @@ public sealed class TlsSipTransport : ISipTransport
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         chain.ChainPolicy.CustomTrustStore.AddRange(clientCa);
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        // 相手の書いた AIA の URL へ取りに行かない
+        chain.ChainPolicy.DisableCertificateDownloads = true;
         chain.ChainPolicy.ApplicationPolicy.Add(new System.Security.Cryptography.Oid("1.3.6.1.5.5.7.3.2"));
         var cert = certificate as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
-        return chain.Build(cert);
+        try
+        {
+            return chain.Build(cert);
+        }
+        finally
+        {
+            foreach (var e in chain.ChainElements) e.Certificate.Dispose();
+        }
     }
 
     async Task ReadLoopAsync(Connection connection)
     {
         var buffer = new byte[SipWire.MaxMessageSize + 4096];
         var filled = 0;
+        // 頭を読んだ後、本文がそろうまでは頭を読み直さない (少しずつ送られても重くしない)
+        var needed = 0;
+        // 続けて届いた CRLF の数 (キープアライブが 2 回の読みに分かれても数える)
+        var crlfs = 0;
         var address = connection.Peer.EndPoint.Address;
         try
         {
@@ -168,11 +205,17 @@ public sealed class TlsSipTransport : ISipTransport
                 var n = await connection.Stream.ReadAsync(buffer.AsMemory(filled), stop.Token);
                 if (n == 0) return;
                 filled += n;
+                if (filled < needed) continue;
                 while (true)
                 {
-                    var length = SipWire.FrameLength(buffer.AsSpan(0, filled), out var skip);
+                    var length = SipWire.FrameLength(buffer.AsSpan(0, filled), out var skip, out needed);
+                    crlfs += skip / 2;
                     // RFC 5626 のキープアライブ (CRLF 2 つ) には CRLF 1 つで答える
-                    if (skip >= 4) await WriteAsync(connection, "\r\n"u8.ToArray(), stop.Token);
+                    if (crlfs >= 2)
+                    {
+                        crlfs = 0;
+                        await WriteAsync(connection, "\r\n"u8.ToArray(), stop.Token);
+                    }
                     if (length < 0) return;
                     if (length == 0)
                     {
@@ -180,10 +223,12 @@ public sealed class TlsSipTransport : ISipTransport
                         {
                             buffer.AsSpan(skip, filled - skip).CopyTo(buffer);
                             filled -= skip;
+                            needed = Math.Max(0, needed - skip);
                         }
                         break;
                     }
-                    // 締め出された住所 (認証に続けて失敗した) は切る
+                    crlfs = 0;
+                    // 締め出された住所 (ダイジェスト認証に続けて失敗した) は切る
                     if (bans.IsBanned(address)) return;
                     if (SipWire.Parse(buffer.AsSpan(skip, length), datagram: false) is not { } message) return;
                     await received.Writer.WriteAsync(new(message, connection.Peer), stop.Token);

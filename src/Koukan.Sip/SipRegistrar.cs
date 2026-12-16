@@ -4,7 +4,7 @@ namespace Koukan.Sip;
 
 /// <summary>
 /// 内線の認証 (REGISTER と、内線からの INVITE など)。TLS で、自前の CA のクライアント証明書があり、
-/// その証明書の内線とダイジェスト認証の username とパスワードが合うものだけ通す。失敗は締め出しに数える
+/// その証明書の内線とダイジェスト認証の username とパスワードが合うものだけ通す。ダイジェストの失敗は締め出しに数える
 /// </summary>
 internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans, SipDigest digest)
 {
@@ -13,10 +13,10 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
     {
         var request = tx.Request;
         var peer = tx.Peer;
-        var extension = peer is { Transport: SipTransportKind.Tls, ClientCertificate: { } cert } ? credentials.ExtensionOf(cert) : null;
-        if (extension is null)
+        // TLS の握手で自前の CA の証明書を確かめてある。どの内線のものでもない (外した端末) か締め出し中なら断る
+        if (peer is not { Transport: SipTransportKind.Tls, ClientCertificate: { } cert }
+            || credentials.ExtensionOf(cert) is not { } extension || bans.IsBanned(cert))
         {
-            bans.Fail(peer.EndPoint.Address);
             await tx.RespondAsync(SipBuild.Response(request, 403), ct);
             return null;
         }
@@ -27,10 +27,12 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
         switch (result)
         {
             case SipDigestResult.Ok:
-                bans.Succeed(peer.EndPoint.Address);
+                bans.Succeed(peer.EndPoint.Address, cert);
                 return extension;
             case SipDigestResult.Failed:
+                // 住所と証明書の両方を数える (証明書を盗まれても住所を替えて試し続けられない)
                 bans.Fail(peer.EndPoint.Address);
+                bans.Fail(cert);
                 await tx.RespondAsync(SipBuild.Response(request, 403), ct);
                 return null;
             default:
