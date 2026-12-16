@@ -48,22 +48,19 @@ ARG MODULES="\
  res_pjproject res_pjsip res_pjsip_session res_pjsip_pubsub res_pjsip_sdp_rtp \
  res_pjsip_authenticator_digest res_pjsip_outbound_authenticator_digest res_pjsip_outbound_registration \
  res_pjsip_endpoint_identifier_ip \
- res_pjsip_caller_id res_pjsip_diversion res_pjsip_rfc3326 res_pjsip_dtmf_info res_pjsip_empty_info \
- res_pjsip_nat res_pjsip_acl res_pjsip_logger res_pjsip_header_funcs \
- res_sorcery_config res_sorcery_memory res_sorcery_astdb \
+ res_pjsip_caller_id res_pjsip_logger res_pjsip_header_funcs \
+ res_sorcery_config res_sorcery_memory \
  res_rtp_asterisk res_timing_timerfd res_security_log \
  res_http_websocket res_ari res_ari_model res_ari_applications res_ari_asterisk res_ari_bridges \
- res_ari_channels res_ari_device_states res_ari_endpoints res_ari_events \
- res_stasis res_stasis_answer res_stasis_device_state res_stasis_playback \
+ res_ari_channels res_ari_endpoints res_ari_events \
+ res_stasis res_stasis_answer res_stasis_playback \
  res_stasis_recording res_stasis_snoop \
  res_fax res_fax_spandsp \
- app_dial app_stasis app_verbose \
+ app_dial app_stasis \
  func_callerid func_channel func_logic func_strings func_global func_db \
- func_pjsip_endpoint func_pjsip_contact func_pjsip_aor \
  pbx_config \
  codec_ulaw \
- bridge_simple bridge_native_rtp bridge_softmix bridge_holding \
- bridge_builtin_features bridge_builtin_interval_features"
+ bridge_simple bridge_native_rtp bridge_softmix"
 
 # 同梱の pjproject は並べて組むと時々失敗したので、先に 1 本で組む
 WORKDIR /src/asterisk-${ASTERISK_VERSION}
