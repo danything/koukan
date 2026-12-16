@@ -58,7 +58,7 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
                 backoff = TimeSpan.FromSeconds(1);
                 using (var connection = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
                 {
-                    _ = ResyncAsync(connection.Token);
+                    _ = ResyncAsync(connection.Token, stoppingToken);
                     try
                     {
                         await ReadAsync(ws, stoppingToken);
@@ -92,9 +92,10 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
 
     /// <summary>
     /// 切れている間に変わった着信と送る FAX を確かめ直す。ARI が失敗したら、つなぎ直さずに (その間は着信を受けられない) 間を置いてやり直す。
-    /// イベントと並べて動く (着信の流れは gate で 1 つずつ)
+    /// イベントと並べて動く (着信の流れは gate で 1 つずつ)。やり直しはこの接続の間だけ (<paramref name="connection"/>)。
+    /// 着信の流れに渡すのは止めるときのトークン (接続が切れても、始めた呼び直しや見張りを止めない)
     /// </summary>
-    async Task ResyncAsync(CancellationToken ct)
+    async Task ResyncAsync(CancellationToken connection, CancellationToken ct)
     {
         try
         {
@@ -111,7 +112,7 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
                     ok = false;
                 }
                 if (ok) return;
-                await Task.Delay(ResyncRetry, ct);
+                await Task.Delay(ResyncRetry, connection);
             }
         }
         catch (OperationCanceledException)
