@@ -81,6 +81,16 @@ public sealed class SrtpContextTests
     }
 
     [TestMethod]
+    [DataRow("")]
+    [DataRow("800F1234DECAFBADCAFEBABE")] // 印より短い
+    [DataRow("900F1234DECAFBADCAFEBABE0000FFFF00000000000000000000")] // 拡張の長さが末尾を超える
+    public void 壊れたものは戻さない(string hex)
+    {
+        using var receiver = new SrtpContext(Key());
+        Assert.IsFalse(receiver.Unprotect(Convert.FromHexString(hex), out _));
+    }
+
+    [TestMethod]
     public void 窓の中の入れ替わりは受け_古すぎるものは捨てる()
     {
         using var sender = new SrtpContext(Key());

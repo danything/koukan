@@ -5,7 +5,7 @@ namespace Koukan.Media.Rtp;
 
 /// <summary>
 /// SRTP (RFC 3711) の片方向 (送るか受けるか)。AES_CM_128 と HMAC_SHA1 の 80・32、鍵の導き (kdr は 0)、ROC、128 個の再送の窓。
-/// MKI は使わない。SRTCP は扱わない (RTCP は送らず、届いても捨てる)
+/// MKI は使わない。SRTCP は扱わない (RTCP は送らず、届いても捨てる)。同時に呼ばない
 /// </summary>
 internal sealed class SrtpContext : IDisposable
 {
@@ -50,7 +50,7 @@ internal sealed class SrtpContext : IDisposable
 
     /// <summary>
     /// <paramref name="packet"/> の先頭 <paramref name="length"/> バイトの RTP を暗号にし、後ろに認証の印を足す。足した後の長さを返す。
-    /// 自分で作った (seq が 1 ずつ進む) パケットだけを渡す
+    /// 自分で作った (頭は 12 バイト、seq が 1 ずつ進む) パケットだけを渡す
     /// </summary>
     public int Protect(Span<byte> packet, int length)
     {
@@ -58,8 +58,7 @@ internal sealed class SrtpContext : IDisposable
         if (seq < _lastSentSeq) _sendRoc++;
         _lastSentSeq = seq;
         var ssrc = BinaryPrimitives.ReadUInt32BigEndian(packet[8..]);
-        RtpPacket.TryGetHeaderLength(packet[..length], out var headerLength);
-        Crypt(packet[headerLength..length], ssrc, ((ulong)_sendRoc << 16) | seq);
+        Crypt(packet[RtpPacket.HeaderLength..length], ssrc, ((ulong)_sendRoc << 16) | seq);
         Sign(packet[..length], _sendRoc, packet.Slice(length, _tagLength));
         return length + _tagLength;
     }
