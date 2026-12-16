@@ -32,9 +32,10 @@ public sealed class CallFlowTests
     /// <summary>留守電の案内 (μ-law で 0.3 秒)</summary>
     const int GreetingBytes = 2400;
 
-    async Task<Rig> StartAsync(TimeSpan? ring = null, int voicemailMaxSeconds = 180)
+    async Task<Rig> StartAsync(TimeSpan? ring = null, int voicemailMaxSeconds = 180, Action<FakeAri>? setup = null)
     {
         var ari = await FakeAri.StartAsync(Ct);
+        setup?.Invoke(ari);
         var host = await AppHost.StartAsync(Ct, c => c with
         {
             Ari = new AriConfig(new Uri(ari.Url + "/"), "ari", "secret", "koukan"),
@@ -79,7 +80,7 @@ public sealed class CallFlowTests
         await using var rig = await StartAsync();
         await rig.Ari.SendAsync(Incoming(), Ct);
         await rig.Ari.WaitForAsync("POST /channels/in1/ring", Ct);
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F201&app=koukan&appArgs=dial%2Cin1&callerId=%22%E3%83%A4%E3%83%9E%E3%83%80%22%20%3C0312345678%3E", Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F201%40koukan&app=koukan&appArgs=dial%2Cin1&callerId=%22%E3%83%A4%E3%83%9E%E3%83%80%22%20%3C0312345678%3E", Ct);
         await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
 
         await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-202","state":"Up"}}""", Ct);
@@ -277,7 +278,7 @@ public sealed class CallFlowTests
     public async Task 内線を呼べなければ待たずに留守電()
     {
         await using var rig = await StartAsync();
-        rig.Ari.Unreachable["PJSIP/201"] = true;
+        rig.Ari.Unreachable["PJSIP/201@koukan"] = true;
         await rig.Ari.SendAsync(Incoming(), Ct);
         await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
         // 202 は呼べたが断った (話し中・登録なし)
@@ -361,9 +362,81 @@ public sealed class CallFlowTests
         await using var rig = await StartAsync();
         rig.Ari.Failing["POST /channels/in1/ring"] = true;
         await rig.Ari.SendAsync(Incoming(), Ct);
-        await rig.Ari.WaitForAsync("POST /channels/in1/ring", Ct);
+        // 呼び出し音が失敗しても内線は呼ぶ
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202%40koukan&app=koukan&appArgs=dial%2Cin1", Ct);
         await rig.Ari.SendAsync(Incoming("in2"), Ct);
         await rig.Ari.WaitForAsync("POST /channels/in2/ring", Ct);
+    }
+
+    [TestMethod]
+    public async Task 起動したら前のkoukanが残した鳴っているchannelを切る()
+    {
+        await using var rig = await StartAsync(setup: ari =>
+        {
+            ari.AppChannels = ["ringing", "talking"];
+            ari.States["ringing"] = "Ring";
+            ari.States["talking"] = "Up";
+        });
+        // WebSocket につなぐ前に切り終えている
+        Assert.Contains("DELETE /channels/ringing", rig.Ari.Requests);
+        Assert.DoesNotContain("DELETE /channels/talking", rig.Ari.Requests);
+    }
+
+    [TestMethod]
+    public async Task つなぎ直したときの確かめ直しが失敗したらやり直す()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        rig.Ari.Gone["leg-201"] = true;
+        rig.Ari.Gone["leg-202"] = true;
+        rig.Ari.Failing["GET /channels/in1"] = true;
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        await rig.Ari.WaitForAsync("GET /channels/in1", Ct);
+        rig.Ari.Failing.TryRemove("GET /channels/in1", out _);
+        await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
+    }
+
+    [TestMethod]
+    public async Task つなぎ直したら切れている間にFAXへ移った着信の内線を切る()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        rig.Ari.Extens["in1"] = "fax";
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-202", Ct);
+        Assert.Contains("DELETE /channels/leg-201", rig.Ari.Requests);
+        await WaitOutcomeAsync(rig, Outcomes.FaxReceiving, Ct);
+    }
+
+    [TestMethod]
+    public async Task つなぎ直したら切れている間に断った内線を片付ける()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        rig.Ari.Gone["leg-201"] = true;
+        rig.Ari.Gone["leg-202"] = true;
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        // 緊急通報の後なので呼び直す
+        await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
+    }
+
+    [TestMethod]
+    public async Task 緊急通報の後は内線とつなげなくても着信を切らずに呼び直す()
+    {
+        await using var rig = await StartAsync();
+        rig.Ari.Failing["POST /bridges/b1/addChannel"] = true;
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        await rig.Ari.SendAsync("""{"type":"StasisStart","args":["dial","in1"],"channel":{"id":"leg-201","state":"Up"}}""", Ct);
+        await rig.Ari.WaitForAsync("DELETE /channels/leg-201", Ct);
+        await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
+        Assert.DoesNotContain("DELETE /channels/in1", rig.Ari.Requests);
     }
 
     [TestMethod]
