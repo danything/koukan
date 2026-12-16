@@ -40,8 +40,8 @@ public sealed class FaxSessionTests
         var sendPath = Path.Combine(dir.Path, "send.tif");
         WriteTestTiff(sendPath, pages: 1);
 
-        var sender = factory.Create(new FaxOptions(sendPath, Sending: true));
-        var receiver = factory.Create(new FaxOptions(Path.Combine(dir.Path, "receive.tif"), Sending: false));
+        using var sender = factory.Create(new FaxOptions(sendPath, Sending: true));
+        using var receiver = factory.Create(new FaxOptions(Path.Combine(dir.Path, "receive.tif"), Sending: false));
         // 3 秒では手順の頭 (CNG・CED・DIS) までしか進まない
         Connect(sender, receiver, 3000 / AudioFrame.Milliseconds);
         Assert.IsFalse(sender.Completed.IsCompleted);

@@ -113,7 +113,7 @@ sealed unsafe partial class FaxSession : IFaxSession
     /// <summary>spandsp/fax.h・t30.h・t30_api.h のうち使うものだけ。状態は spandsp が確保する (最初の引数を NULL にする)</summary>
     static partial class Native
     {
-        /// <summary>t30_stats_t (int が 25 個)。使うのは頭の 4 つだけ</summary>
+        /// <summary>t30_stats_t (int が 23 個)。使うのは頭の 4 つだけ</summary>
         [StructLayout(LayoutKind.Sequential)]
         public struct Stats
         {
@@ -121,7 +121,7 @@ sealed unsafe partial class FaxSession : IFaxSession
             public int ErrorCorrectingMode;
             public int PagesTx;
             public int PagesRx;
-            public fixed int Rest[21];
+            public fixed int Rest[19];
         }
 
         [LibraryImport(NativeLibraries.SpanDsp, EntryPoint = "fax_init")]
