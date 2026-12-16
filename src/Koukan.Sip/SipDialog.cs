@@ -434,7 +434,14 @@ internal sealed class SipDialog : ISipDialog
             tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
             reoffer = null;
         }
-        await tx.RespondAsync(SipBuild.Response(tx.Request, statusCode), ct);
+        try
+        {
+            await tx.RespondAsync(SipBuild.Response(tx.Request, statusCode), ct);
+        }
+        catch (IOException) when (tx.Peer.ConnectionId is not null)
+        {
+            // TLS のつながりが切れた。通話を終えるかは、つながりの見張り (OnConnectionClosed) が決める
+        }
     }
 
     /// <summary>同じ証明書の内線が別のつながりで登録した (つなぎ直した)。そちらへ送る</summary>

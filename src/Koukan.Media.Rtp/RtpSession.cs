@@ -95,7 +95,8 @@ internal sealed class RtpSession : IRtpSession
                 if (old is not null && !ReferenceEquals(old.Codec, parameters.Codec)) old.Codec.Dispose();
                 // 保留から戻った最初のパケットは話し始め (RFC 3551 の 4.1)
                 if (old is { Sends: false } && parameters.Sends) _marker = true;
-                _remote = parameters.Remote;
+                // 送り先が SDP で変わらず鍵も同じなら、symmetric RTP で覚えた送り先を続ける (保留と戻し)
+                if (old is null || !old.Remote.Equals(parameters.Remote) || !receiveKeep) _remote = parameters.Remote;
                 _parameters = parameters;
             }
     }

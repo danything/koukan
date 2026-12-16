@@ -320,6 +320,8 @@ public sealed class PhoneSwitchTests
         var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
         trunk.Raise(new SipProvisional(183, AsteriskOffer));
         Assert.AreEqual("progress", (await phone.NextAsync(Ct)).Action);
+        // 早期のメディアの後の 180 は返さない (呼び出し音に替えて案内を止める電話機がある)
+        trunk.Raise(new SipProvisional(180, null));
         trunk.Raise(new SipEnded(SipEndReason.Rejected, 486));
         Assert.AreEqual("reject 486", (await phone.NextAsync(Ct)).Action);
     }

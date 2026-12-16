@@ -131,6 +131,33 @@ public sealed class RtpSessionTests
     }
 
     [TestMethod]
+    public async Task 保留から戻った最初のパケットにmarkerを立てる()
+    {
+        await using var a = await Open();
+        using var r = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        r.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var codec = new TestCodec();
+        var remote = (IPEndPoint)r.LocalEndPoint!;
+        var buffer = new byte[2048];
+        async Task<bool> NextMarker()
+        {
+            var n = await r.ReceiveAsync(buffer, TestContext.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+            Assert.IsTrue(RtpPacket.TryRead(buffer.AsSpan(0, n), out var header, out _));
+            return header.Marker;
+        }
+        a.Configure(Parameters(remote, codec));
+        a.Send(Frame(1));
+        a.Send(Frame(2));
+        Assert.IsTrue(await NextMarker());
+        Assert.IsFalse(await NextMarker());
+        a.Configure(Parameters(remote, codec) with { Direction = RtpDirection.Inactive });
+        a.Send(Frame(3));
+        a.Configure(Parameters(remote, codec));
+        a.Send(Frame(4));
+        Assert.IsTrue(await NextMarker());
+    }
+
+    [TestMethod]
     public async Task 読めないパケットは埋めて続ける()
     {
         await using var b = await Open();

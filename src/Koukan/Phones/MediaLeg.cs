@@ -125,19 +125,24 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         }
     }
 
+    /// <summary>RTP に渡したコーデック。同じものなら渡し直す (保留と戻しで状態と揺らぎの溜めを崩さない)</summary>
+    IAudioCodec? codec;
+
     bool Apply(Settings settings)
     {
-        if (AudioCodecs.Create(settings.Codec) is not { } codec) return false;
+        var reuse = codec is not null && current is { } now && now.PayloadType == settings.PayloadType && now.Codec.Equals(settings.Codec, StringComparison.OrdinalIgnoreCase);
+        if ((reuse ? codec : AudioCodecs.Create(settings.Codec)) is not { } next) return false;
         try
         {
-            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, codec, settings.Dtmf, settings.Send, settings.Receive, settings.Direction));
+            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, next, settings.Dtmf, settings.Send, settings.Receive, settings.Direction));
         }
         catch
         {
-            // 受け取られなかったコーデックはこちらで閉じる
-            codec.Dispose();
+            // 受け取られなかった新しいコーデックはこちらで閉じる
+            if (!reuse) next.Dispose();
             throw;
         }
+        codec = next;
         current = settings;
         return true;
     }
