@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Koukan.Media.Rtp;
 
 /// <summary>
-/// SRTP (RFC 3711) の片方向 (送るか受けるか)。AES_CM_128 と HMAC_SHA1 の 80・32、鍵の導き (kdr は 0)、ROC、128 個の再送の窓。
+/// SRTP (RFC 3711) の片方向 (送るか受けるか)。AES_CM_128_HMAC_SHA1_80 だけ、鍵の導き (kdr は 0)、ROC、128 個の再送の窓。
 /// MKI は使わない。SRTCP は扱わない (RTCP は送らず、届いても捨てる)。同時に呼ばない
 /// </summary>
 internal sealed class SrtpContext : IDisposable
@@ -14,10 +14,12 @@ internal sealed class SrtpContext : IDisposable
     const int AuthKeyLength = 20;
     const int WindowSize = 128;
 
+    /// <summary>認証の印の長さ (80 bit)</summary>
+    const int TagLength = 10;
+
     readonly Aes _aes = Aes.Create();
     readonly byte[] _salt = new byte[SaltLength];
     readonly IncrementalHash _hmac;
-    readonly int _tagLength;
 
     // 送る側: 自分の seq が一周したら ROC を進める
     uint _sendRoc;
@@ -30,7 +32,6 @@ internal sealed class SrtpContext : IDisposable
     {
         if (key.MasterKey.Length != KeyLength || key.MasterSalt.Length != SaltLength)
             throw new ArgumentException("SRTP の主鍵は 16 バイト、塩は 14 バイト", nameof(key));
-        _tagLength = TagLength(key.Suite);
         var sessionKey = new byte[KeyLength];
         Span<byte> authKey = stackalloc byte[AuthKeyLength];
         using (var master = Aes.Create())
@@ -46,8 +47,6 @@ internal sealed class SrtpContext : IDisposable
         CryptographicOperations.ZeroMemory(authKey);
     }
 
-    public static int TagLength(SrtpSuite suite) => suite == SrtpSuite.AesCm128HmacSha1_32 ? 4 : 10;
-
     /// <summary>
     /// <paramref name="packet"/> の先頭 <paramref name="length"/> バイトの RTP を暗号にし、後ろに認証の印を足す。足した後の長さを返す。
     /// 自分で作った (頭は 12 バイト、seq が 1 ずつ進む) パケットだけを渡す
@@ -59,15 +58,19 @@ internal sealed class SrtpContext : IDisposable
         _lastSentSeq = seq;
         var ssrc = BinaryPrimitives.ReadUInt32BigEndian(packet[8..]);
         Crypt(packet[RtpPacket.HeaderLength..length], ssrc, ((ulong)_sendRoc << 16) | seq);
-        Sign(packet[..length], _sendRoc, packet.Slice(length, _tagLength));
-        return length + _tagLength;
+        Sign(packet[..length], _sendRoc, packet.Slice(length, TagLength));
+        return length + TagLength;
     }
 
-    /// <summary>届いた SRTP を確かめて中身を戻す。偽物・再送・古すぎるものは false。戻した RTP の長さを <paramref name="length"/> に返す</summary>
-    public bool Unprotect(Span<byte> packet, out int length)
+    /// <summary>
+    /// 届いた SRTP を確かめて中身を戻す。偽物・再送・古すぎるものは false。戻した RTP の長さを <paramref name="length"/> に、
+    /// その SSRC でいちばん新しいものなら <paramref name="newest"/> に true を返す (遅れて届いたものは false)
+    /// </summary>
+    public bool Unprotect(Span<byte> packet, out int length, out bool newest)
     {
+        newest = false;
         length = 0;
-        var rtpLength = packet.Length - _tagLength;
+        var rtpLength = packet.Length - TagLength;
         if (rtpLength < RtpPacket.HeaderLength || !RtpPacket.TryGetHeaderLength(packet[..rtpLength], out var headerLength)) return false;
         var seq = BinaryPrimitives.ReadUInt16BigEndian(packet[2..]);
         var ssrc = BinaryPrimitives.ReadUInt32BigEndian(packet[8..]);
@@ -93,9 +96,10 @@ internal sealed class SrtpContext : IDisposable
 
         Span<byte> tag = stackalloc byte[AuthKeyLength];
         Sign(packet[..rtpLength], (uint)(index >> 16), tag);
-        if (!CryptographicOperations.FixedTimeEquals(tag[.._tagLength], packet.Slice(rtpLength, _tagLength))) return false;
+        if (!CryptographicOperations.FixedTimeEquals(tag[..TagLength], packet.Slice(rtpLength, TagLength))) return false;
         Crypt(packet[headerLength..rtpLength], ssrc, (ulong)index);
 
+        newest = !known || (ulong)index > state.Highest;
         if (!known) state = ((ulong)index, 1);
         else if ((ulong)index > state.Highest)
         {

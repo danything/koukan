@@ -78,16 +78,15 @@ public sealed class SessionDescriptionTests
     }
 
     [TestMethod]
-    public void rtpmapの無い静的な型は表から補う_崩れた属性は読み捨てる()
+    public void rtpmapの無いPCMUは補う_崩れた属性は読み捨てる()
     {
         var sdp = SessionDescription.Parse(
             "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 5000 RTP/AVP 0 8 97\r\n" +
             "a=rtpmap:97 opus\r\na=fmtp:* x\r\na=ptime:0.5\r\n");
-        // 97 は読める a=rtpmap が無いので Formats に入れない (字句には残す)
+        // 8 (PCMA) と 97 は読める a=rtpmap が無いので Formats に入れない (字句には残す)
         Assert.IsNull(sdp.Media[0].Ptime);
         Assert.AreEqual(new PayloadFormat(0, "PCMU", 8000), sdp.Media[0].Formats[0]);
-        Assert.AreEqual(new PayloadFormat(8, "PCMA", 8000), sdp.Media[0].Formats[1]);
-        Assert.HasCount(2, sdp.Media[0].Formats);
+        Assert.HasCount(1, sdp.Media[0].Formats);
         Assert.AreSequenceEqual(new[] { "0", "8", "97" }, sdp.Media[0].FormatTokens.ToArray());
     }
 
@@ -113,6 +112,7 @@ public sealed class SessionDescriptionTests
     [DataRow("v=0\r\no=- x 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nm=audio\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nm=audio x RTP/AVP 0\r\n")]
+    [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nm=audio 70000 RTP/AVP 0\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nm=audio 5000 RTP/AVP 0\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nbad\r\n")]
     public void 読めないものはFormatException(string text) =>
@@ -223,11 +223,9 @@ public sealed class SessionDescriptionTests
         Assert.IsNull(SessionDescription.Parse(Asterisk).Answer([Pcmu], "127.0.0.1", 30000, Ours));
         // SRTP を求めないのに RTP/SAVP
         Assert.IsNull(SessionDescription.Parse(Groundwire).Answer(Supported, "198.51.100.1", 20000, null));
-        // 扱える方式の a=crypto が無い
-        var gcm = Groundwire
-            .Replace("AES_CM_128_HMAC_SHA1_32", "AEAD_AES_256_GCM", StringComparison.Ordinal)
-            .Replace("AES_CM_128_HMAC_SHA1_80", "AES_256_CM_HMAC_SHA1_80", StringComparison.Ordinal);
-        Assert.IsNull(SessionDescription.Parse(gcm).Answer(Supported, "198.51.100.1", 20000, Ours));
+        // 扱える方式の a=crypto が無い (AES_CM_128_HMAC_SHA1_32 は扱わない)
+        var only32 = Groundwire.Replace("AES_CM_128_HMAC_SHA1_80", "AES_256_CM_HMAC_SHA1_80", StringComparison.Ordinal);
+        Assert.IsNull(SessionDescription.Parse(only32).Answer(Supported, "198.51.100.1", 20000, Ours));
     }
 
     [TestMethod]
@@ -249,9 +247,8 @@ public sealed class SessionDescriptionTests
     {
         var offer = Groundwire
             .Replace("|2^31\r\na=ptime", "|2^31 UNENCRYPTED_SRTP\r\na=ptime", StringComparison.Ordinal);
-        var answer = SessionDescription.Parse(offer).Answer(Supported, "198.51.100.1", 20000, Ours)!;
-        Assert.AreEqual("AES_CM_128_HMAC_SHA1_32", answer.Media[0].Crypto![0].Suite);
-        Assert.AreEqual(1, answer.Media[0].Crypto![0].Tag);
+        // 残るのは扱わない AES_CM_128_HMAC_SHA1_32 だけ
+        Assert.IsNull(SessionDescription.Parse(offer).Answer(Supported, "198.51.100.1", 20000, Ours));
     }
 
     [TestMethod]
