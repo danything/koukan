@@ -321,7 +321,7 @@ public sealed class SipRegistrationTests
         var first = await NextRequestAsync(udp);
         Assert.AreEqual("sip:example.ne.jp", first.RequestUri);
         Assert.AreEqual("<sip:0300000000@example.ne.jp>", first.Headers.Get("To"));
-        StringAssert.StartsWith(first.Headers.Get("From"), "<sip:0300000000@example.ne.jp>;tag=");
+        Assert.StartsWith("<sip:0300000000@example.ne.jp>;tag=", first.Headers.Get("From")!);
         Assert.DoesNotContain("rport", first.Headers.Get("Via")!);
         Assert.AreEqual("path", first.Headers.Get("Supported"));
         var brief = SipBuild.Response(first, 423);
@@ -339,7 +339,7 @@ public sealed class SipRegistrationTests
         await ua.InviteAsync(new SipInvite("sip:0311112222@example.ne.jp", account.Peer, account.User, null, "v=0\r\n", account, registration.ServiceRoute), default);
         var invite = await NextRequestAsync(udp);
         Assert.AreEqual("<sip:orig@192.0.2.1;lr>", invite.Headers.Get("Route"));
-        StringAssert.StartsWith(invite.Headers.Get("From"), "<sip:0300000000@example.ne.jp>;tag=");
+        Assert.StartsWith("<sip:0300000000@example.ne.jp>;tag=", invite.Headers.Get("From")!);
         Assert.DoesNotContain("rport", invite.Headers.Get("Via")!);
         await stop.CancelAsync();
         await run;
