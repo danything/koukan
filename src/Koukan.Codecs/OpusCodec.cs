@@ -43,6 +43,7 @@ public sealed unsafe partial class OpusCodec : IAudioCodec
 
     public int Encode(ReadOnlySpan<short> frame, Span<byte> payload)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         fixed (short* pcm = frame)
         fixed (byte* data = payload)
             return Check(Native.Encode(encoder, pcm, frame.Length, data, payload.Length));
@@ -50,17 +51,23 @@ public sealed unsafe partial class OpusCodec : IAudioCodec
 
     public int Decode(ReadOnlySpan<byte> payload, Span<short> pcm)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         fixed (byte* data = payload)
         fixed (short* output = pcm)
-            return Check(Native.Decode(decoder, data, payload.Length, output, pcm.Length, 0));
+        {
+            var samples = Native.Decode(decoder, data, payload.Length, output, pcm.Length, 0);
+            return samples >= 0 ? samples : throw new InvalidDataException($"libopus: {Marshal.PtrToStringUTF8(Native.StrError(samples))}");
+        }
     }
 
     public void Conceal(ReadOnlySpan<byte> next, Span<short> frame)
     {
-        // FEC は次のパケットから、欠けた長さ (frame_size) の分だけを戻す。次が無ければ PLC (data を NULL にする)
+        ObjectDisposedException.ThrowIf(disposed, this);
+        // FEC は次のパケットから、欠けた長さ (frame_size) の分だけを戻す。次が無いか読めなければ PLC (data を NULL にする)
         fixed (byte* data = next)
         fixed (short* output = frame)
-            Check(Native.Decode(decoder, next.IsEmpty ? null : data, next.Length, output, AudioFrame.Samples, next.IsEmpty ? 0 : 1));
+            if (next.IsEmpty || Native.Decode(decoder, data, next.Length, output, AudioFrame.Samples, 1) < 0)
+                Check(Native.Decode(decoder, null, 0, output, AudioFrame.Samples, 0));
     }
 
     public void Dispose()

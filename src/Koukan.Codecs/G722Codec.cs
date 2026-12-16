@@ -33,6 +33,7 @@ public sealed unsafe partial class G722Codec : IAudioCodec
 
     public int Encode(ReadOnlySpan<short> frame, Span<byte> payload)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentOutOfRangeException.ThrowIfLessThan(payload.Length, frame.Length);
         fixed (short* amp = frame)
         fixed (byte* data = payload)
@@ -41,6 +42,7 @@ public sealed unsafe partial class G722Codec : IAudioCodec
 
     public int Decode(ReadOnlySpan<byte> payload, Span<short> pcm)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentOutOfRangeException.ThrowIfLessThan(pcm.Length, payload.Length);
         fixed (byte* data = payload)
         fixed (short* amp = pcm)

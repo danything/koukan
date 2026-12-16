@@ -62,7 +62,7 @@ public sealed class CodecTests
             Assert.AreEqual(AudioFrame.Samples, codec.Decode(payload.AsSpan(0, bytes), pcm));
             output.AddRange(pcm.AsSpan(0, AudioFrame.Samples));
         }
-        // 頭の 10 枚はコーデックの遅れと立ち上がりなので、後ろ半分で比べる
+        // 頭の 25 枚 (遅れと立ち上がり) は飛ばす
         var tail = output.Skip(25 * AudioFrame.Samples).ToArray();
         var at1k = Goertzel(tail, 1000);
         Assert.IsGreaterThan(20 * Goertzel(tail, 2500), at1k, $"{name}: 1 kHz の強さ");

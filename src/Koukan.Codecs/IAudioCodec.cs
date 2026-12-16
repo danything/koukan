@@ -2,7 +2,7 @@ namespace Koukan.Codecs;
 
 /// <summary>
 /// 1 つの通話の音のコーデック。送る側 (Encode) と受ける側 (Decode・Conceal) は別の状態を持つので、別のスレッドから呼んでよい。
-/// 同じ側を同時に 2 つ呼ばない
+/// 同じ側を同時に 2 つ呼ばない。Dispose は両方を止めてから呼ぶ
 /// </summary>
 public interface IAudioCodec : IDisposable
 {
@@ -11,7 +11,7 @@ public interface IAudioCodec : IDisposable
     /// <summary>1 枚 (<see cref="AudioFrame.Samples"/> 標本) を符号にする。書いたバイト数を返す (<paramref name="payload"/> は <see cref="AudioFrame.MaxPayloadBytes"/> あれば足りる)</summary>
     int Encode(ReadOnlySpan<short> frame, Span<byte> payload);
 
-    /// <summary>届いたパケットを PCM に戻す。書いた標本の数 (20 ms なら 160) を返す (<paramref name="pcm"/> は <see cref="AudioFrame.MaxSamples"/> あれば足りる)</summary>
+    /// <summary>届いたパケットを PCM に戻す。書いた標本の数 (20 ms なら 160) を返す (<paramref name="pcm"/> は <see cref="AudioFrame.MaxSamples"/> あれば足りる)。読めなければ <see cref="InvalidDataException"/> (その枚は Conceal で埋める)</summary>
     int Decode(ReadOnlySpan<byte> payload, Span<short> pcm);
 
     /// <summary>

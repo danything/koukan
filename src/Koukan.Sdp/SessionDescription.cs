@@ -17,10 +17,10 @@ public sealed record SessionDescription(ulong SessionId, ulong Version, string A
     public string Format() => throw new NotImplementedException();
 
     /// <summary>
-    /// この申し出への答え (RFC 3264)。音声の m= 1 つに <paramref name="supported"/> の中から最初に合うものと telephone-event を選び、
-    /// ほかの m= は Port 0 で返す。合うものが無ければ null (488 で断る。Sdp の担当が作る)
+    /// この申し出への答え (RFC 3264)。音声の m= 1 つに <paramref name="supported"/> の中から最初に合うもの (名前 (大文字と小文字は区別しない)・時計・音の数で比べ、
+    /// ペイロード型は申し出のもの) と、同じ時計の telephone-event を選ぶ。ほかの m= は Port 0 で返す。合うものが無ければ null (488 で断る。Sdp の担当が作る)
     /// </summary>
-    /// <param name="crypto">こちらの鍵 (RTP/SAVP のとき。suite は申し出から選んで差し替える)。RTP/AVP なら null</param>
+    /// <param name="crypto">こちらの鍵 (RTP/SAVP のとき。suite と tag は申し出から選んだものに合わせる)。RTP/AVP なら null</param>
     public SessionDescription? Answer(IReadOnlyList<PayloadFormat> supported, string address, int port, SdpCrypto? crypto) => throw new NotImplementedException();
 }
 
