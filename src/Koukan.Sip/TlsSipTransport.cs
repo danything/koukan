@@ -80,7 +80,7 @@ public sealed class TlsSipTransport : ISipTransport
 
     public ChannelReader<SipReceived> Received => received.Reader;
 
-    /// <summary>つながりが切れた (<see cref="SipPeer.ConnectionId"/>)。登録を消すのに使う。受ける側は投げない</summary>
+    /// <summary>つながりが切れた (<see cref="SipPeer.ConnectionId"/>)。登録を消すのに使う。受ける側の例外は捨てる</summary>
     public event Action<string>? ConnectionClosed;
 
     async Task AcceptLoopAsync()
@@ -198,7 +198,14 @@ public sealed class TlsSipTransport : ISipTransport
         finally
         {
             connections.TryRemove(id, out _);
-            ConnectionClosed?.Invoke(id);
+            try
+            {
+                ConnectionClosed?.Invoke(id);
+            }
+            catch (Exception)
+            {
+                // 受け手の誤りで、受け付けのループと止める処理を落とさない
+            }
         }
     }
 
