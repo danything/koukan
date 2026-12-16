@@ -721,7 +721,7 @@ internal sealed class SipDialog : ISipDialog
 
     /// <summary>SDP の無い UPDATE で更新する。2xx の Session-Expires で張り直し、無ければタイマをやめる。408・481・時間切れなら切る</summary>
     /// <param name="left">今の期限までの残りの秒</param>
-    void SendRefresh(int interval, double left)
+    void SendRefresh(int interval, double left, bool retry = true)
     {
         SipMessage m;
         lock (gate)
@@ -742,10 +742,10 @@ internal sealed class SipDialog : ISipDialog
             }
             else if (code is 408 or 481) ExpireSession();
             // 短すぎると言われたら Min-SE で 1 回だけ送り直す (RFC 4028 の 7.4)
-            else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && min > interval)
+            else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && retry && min > interval && min <= SipSessionTimer.MaxInterval)
             {
                 Volatile.Write(ref minSE, Math.Max(min, Volatile.Read(ref minSE)));
-                SendRefresh(min, left);
+                SendRefresh(min, left, retry: false);
             }
             // ほかの断りでは、前の期限 (残りは半分) の少し前に切る
             // UPDATE を持たない相手 (405・501) は更新できないのでタイマをやめる (網は UPDATE を持つ、付表 ii-10)

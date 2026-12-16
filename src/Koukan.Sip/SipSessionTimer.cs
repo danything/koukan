@@ -11,6 +11,9 @@ internal static class SipSessionTimer
     /// <summary>受ける間隔の下限 (秒。RFC 4028 の 4 章)</summary>
     public const int MinSE = 90;
 
+    /// <summary>受ける間隔の上限 (1 日)。相手の大きすぎる値でタイマが動かなくならないように丸める</summary>
+    public const int MaxInterval = 86_400;
+
     /// <summary>Supported か Require に timer がある</summary>
     public static bool Supports(SipMessage m) =>
         m.Headers.GetAll("Supported").Concat(m.Headers.GetAll("Require")).SelectMany(SipSyntax.SplitList)
@@ -25,7 +28,7 @@ internal static class SipSessionTimer
         if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var interval) || interval <= 0) return null;
         var refresher = parts.Skip(1).Select(p => p.Split('=', 2, StringSplitOptions.TrimEntries))
             .FirstOrDefault(p => p.Length == 2 && p[0].Equals("refresher", StringComparison.OrdinalIgnoreCase))?[1].ToLowerInvariant();
-        return (interval, refresher is "uac" or "uas" ? refresher : null);
+        return (Math.Min(interval, MaxInterval), refresher is "uac" or "uas" ? refresher : null);
     }
 
     /// <summary>間隔が下限より短い要求への 422 (Min-SE を付ける)。短くなければ null</summary>
