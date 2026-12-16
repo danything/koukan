@@ -112,7 +112,7 @@ RTP と音の扱い:
 
 ## 外からの接続
 
-スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに koukan に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW の静的 IP マスカレードでノードへポートを開ける。
+スマホは外からも使う。SIPIS は Acrobits のサーバー (米国) が端末の代わりに koukan に登録し、着信をプッシュで端末に知らせる ([Acrobits の説明](https://doc.acrobits.cz/sipis/overview.html))。なので HGW でポートを開ける。
 
 - 開けるのは SIP の TLS (5061/TCP) と内線の RTP (`RTP_PORTS`、既定 10000〜10039/UDP) だけ。Asterisk の 5060/UDP と RTP は LAN の中だけ
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)

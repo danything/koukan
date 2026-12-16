@@ -11,8 +11,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 ## 動かす前に
 
 - **namespace の PSA は `privileged`。** どちらの Pod も `hostNetwork` (SIP と RTP を NAT させない・koukan は Asterisk の `127.0.0.1:8088` の ARI につなぐ) で、baseline に通らない
-- ノードで待つポート: Asterisk は 5060/UDP (HGW とトランク)・20000〜20039/UDP (RTP。どちらも LAN だけ)、koukan は `port` (既定 8080)・5061/TCP (内線の TLS)・10000〜10039/UDP (内線の RTP)・127.0.0.1:5070/UDP (トランク)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([設計](../../docs/architecture.md#外からの接続))
-- koukan の画面はノードの `port` で平文の HTTP でも受ける (使うのは Gateway の HTTPS から)
+- ノードで待つポート: Asterisk は 5060/UDP (HGW とトランク)・20000〜20039/UDP (RTP。どちらも LAN だけ)、koukan は `port` (既定 8080。平文の HTTP なので、使うのは Gateway の HTTPS から)・5061/TCP (内線の TLS)・10000〜10039/UDP (内線の RTP)・127.0.0.1:5070/UDP (トランク)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([設計](../../docs/architecture.md#外からの接続))
 - koukan は Asterisk と同じノードに置く (podAffinity)。spool の PVC (RWO) も分け合う
 - Secret は chart の外で作る:
 
