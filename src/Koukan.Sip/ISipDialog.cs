@@ -1,0 +1,88 @@
+using System.Threading.Channels;
+
+namespace Koukan.Sip;
+
+/// <summary>
+/// SIP の UA (トランザクションとダイアログを持つ)。通話の制御はここと <see cref="IRegistrar"/> だけを使う。
+/// SDP は文字列のまま渡す (読むのは Koukan.Sdp)。HGW への登録と、INVITE の 401・407 に答える認証は段階 4 で足す
+/// </summary>
+public interface ISipUserAgent
+{
+    /// <summary>届いた INVITE (新しい通話)。内線からのものは認証を済ませてある</summary>
+    ChannelReader<ISipDialog> Incoming { get; }
+
+    /// <summary>INVITE を送る。答えは <see cref="ISipDialog.Events"/> に来る</summary>
+    ValueTask<ISipDialog> InviteAsync(SipInvite invite, CancellationToken ct);
+}
+
+/// <param name="RequestUri">相手 (内線なら <see cref="SipContact.Uri"/>、Asterisk なら sip:番号@住所)</param>
+/// <param name="To">送り先</param>
+/// <param name="FromUser">From のユーザー (かけた人の番号)</param>
+/// <param name="FromDisplayName">From の表示名。無ければ null</param>
+/// <param name="Sdp">申し出</param>
+public sealed record SipInvite(string RequestUri, SipPeer To, string FromUser, string? FromDisplayName, string Sdp);
+
+/// <summary>1 つの通話の SIP の側。終わったら <see cref="Events"/> に <see cref="SipEnded"/> を出して閉じる</summary>
+public interface ISipDialog : IAsyncDisposable
+{
+    string CallId { get; }
+
+    /// <summary>相手。着信なら From のユーザー (内線からなら認証した内線番号)、発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
+    string RemoteUser { get; }
+
+    string? RemoteDisplayName { get; }
+
+    /// <summary>こちら。着信なら Request-URI のユーザー (かけた先の番号)、発信なら <see cref="SipInvite.FromUser"/></summary>
+    string LocalUser { get; }
+
+    SipPeer Peer { get; }
+
+    /// <summary>着信: INVITE の申し出 (SDP の無い INVITE は UA が 488 で断るので、着信では null にならない)。発信: null (答えは <see cref="SipAnswered"/>)</summary>
+    string? RemoteSdp { get; }
+
+    ChannelReader<SipDialogEvent> Events { get; }
+
+    /// <summary>着信: 180 を返す</summary>
+    ValueTask RingAsync(CancellationToken ct);
+
+    /// <summary>着信: 200 と答えの SDP を返し、ACK を待つ</summary>
+    ValueTask AcceptAsync(string sdp, CancellationToken ct);
+
+    /// <summary>着信: 断る (486・603 など)</summary>
+    ValueTask RejectAsync(int statusCode, CancellationToken ct);
+
+    /// <summary>re-INVITE (<see cref="SipReoffered"/>) に 200 と答えの SDP を返す</summary>
+    ValueTask AnswerReofferAsync(string sdp, CancellationToken ct);
+
+    /// <summary>切る。つながる前なら CANCEL (発信) か 487 (着信)、つながった後は BYE</summary>
+    ValueTask HangUpAsync(CancellationToken ct);
+}
+
+public abstract record SipDialogEvent;
+
+/// <summary>発信: 1xx (180・183)。183 なら早期のメディアの SDP</summary>
+public sealed record SipProvisional(int StatusCode, string? Sdp) : SipDialogEvent;
+
+/// <summary>発信: 200 (ACK は送ってある)</summary>
+public sealed record SipAnswered(string Sdp) : SipDialogEvent;
+
+/// <summary>相手の re-INVITE (保留・住所の変わり)。<see cref="ISipDialog.AnswerReofferAsync"/> で答える</summary>
+public sealed record SipReoffered(string Sdp) : SipDialogEvent;
+
+/// <param name="StatusCode">断られたときの応答 (486 など)。BYE・CANCEL なら null</param>
+public sealed record SipEnded(SipEndReason Reason, int? StatusCode = null) : SipDialogEvent;
+
+public enum SipEndReason
+{
+    /// <summary>相手が BYE か CANCEL を送った</summary>
+    RemoteHangUp,
+
+    /// <summary>こちらが <see cref="ISipDialog.HangUpAsync"/> か <see cref="ISipDialog.RejectAsync"/> をした</summary>
+    LocalHangUp,
+
+    /// <summary>発信を相手が断った (4xx〜6xx)</summary>
+    Rejected,
+
+    /// <summary>応答か ACK が来なかった (タイマー B・H)、つながりが切れた</summary>
+    Failed,
+}

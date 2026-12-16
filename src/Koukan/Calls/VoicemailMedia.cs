@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json;
+using Koukan.Codecs;
 
 namespace Koukan.Calls;
 
@@ -14,7 +15,7 @@ public sealed class VoicemailMedia : IAsyncDisposable
     const int SilenceLevel = 256;
 
     /// <summary>一度に送る音 (1 秒。chan_websocket の 1 回の上限 65500 バイトより小さく、20 ms の倍数)</summary>
-    const int Chunk = Ulaw.Rate;
+    const int Chunk = AudioFrame.SampleRate;
 
     readonly ClientWebSocket ws;
     readonly byte[] greeting;
@@ -39,8 +40,8 @@ public sealed class VoicemailMedia : IAsyncDisposable
         this.ws = ws;
         this.greeting = greeting;
         this.wavPath = wavPath;
-        maxSamples = maxSeconds * Ulaw.Rate;
-        silenceSamples = (int)(silence.TotalSeconds * Ulaw.Rate);
+        maxSamples = maxSeconds * AudioFrame.SampleRate;
+        silenceSamples = (int)(silence.TotalSeconds * AudioFrame.SampleRate);
         reading = ReadAsync();
     }
 
@@ -87,7 +88,7 @@ public sealed class VoicemailMedia : IAsyncDisposable
         {
             await mediaStarted.Task.WaitAsync(stop.Token);
             // 20 ms に満たない端は Asterisk が捨てるので、無音で埋める
-            var beep = Ulaw.Beep();
+            var beep = VoicemailAudio.Beep();
             var audio = new byte[(greeting.Length + beep.Length + 159) / 160 * 160];
             Array.Fill(audio, Ulaw.Silence);
             greeting.CopyTo(audio, 0);
@@ -193,7 +194,7 @@ public sealed class VoicemailMedia : IAsyncDisposable
         {
             Directory.CreateDirectory(Path.GetDirectoryName(wavPath)!);
             wav = new FileStream(wavPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-            await wav.WriteAsync(Ulaw.WavHeader(0));
+            await wav.WriteAsync(VoicemailAudio.WavHeader(0));
         }
         var n = Math.Min(ulaw.Length, maxSamples - written);
         var pcm = new byte[n * 2];
@@ -239,7 +240,7 @@ public sealed class VoicemailMedia : IAsyncDisposable
             try
             {
                 wav.Position = 0;
-                await wav.WriteAsync(Ulaw.WavHeader(written * 2));
+                await wav.WriteAsync(VoicemailAudio.WavHeader(written * 2));
                 await wav.DisposeAsync();
             }
             catch (IOException ex)

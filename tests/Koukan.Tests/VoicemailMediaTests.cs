@@ -1,4 +1,5 @@
 using Koukan.Calls;
+using Koukan.Codecs;
 
 namespace Koukan.Tests;
 
@@ -11,16 +12,9 @@ public sealed class VoicemailMediaTests
     CancellationToken Ct => TestContext.CancellationToken;
 
     [TestMethod]
-    public void μlawを行き来できる()
+    public void ピーは0点5秒()
     {
-        foreach (short pcm in new short[] { 0, 1000, -1000, 8000, -8000, 32000, -32000 })
-        {
-            var back = Ulaw.Decode(Ulaw.Encode(pcm));
-            // μ-law は大きい値ほど粗い (段の幅の半分まで)
-            Assert.IsLessThanOrEqualTo(Math.Max(8, Math.Abs((int)pcm) / 16), Math.Abs(back - pcm), $"{pcm} → {back}");
-        }
-        Assert.AreEqual(0, Ulaw.Decode(Ulaw.Silence));
-        Assert.HasCount(4000, Ulaw.Beep());
+        Assert.HasCount(4000, VoicemailAudio.Beep());
     }
 
     async Task<(FakeAri Ari, VoicemailMedia Media, Temp Temp)> ConnectAsync(int maxSeconds, TimeSpan silence, string wav = "v.wav")

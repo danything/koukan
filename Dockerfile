@@ -1,12 +1,80 @@
 # koukan (.NET のアプリ、src/Koukan) のイメージ。Native AOT で 1 つの実行ファイルにする。
 #
 #   docker build -t koukan .
+#   docker build --target test .   (libopus と spandsp を使うテスト)
+
+# libopus (Opus)・spandsp (G.722 と FAX) と、spandsp が要る libtiff をソースから組む。
+# 版を上げるときは、版と sha256 をまとめて直す (Renovate は上げない)
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS native
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends make autoconf automake libtool pkg-config xz-utils libjpeg-turbo8-dev \
+ && rm -r /var/lib/apt/lists
+WORKDIR /native
+# 組んだ .so は multiarch の場所に入れる (実行イメージでも同じ場所に置き、名前で dlopen する)
+RUN echo "--prefix=/usr --libdir=/usr/lib/$(gcc -dumpmachine) --disable-static" > /configure-args
+ARG OPUS_VERSION=1.6.1
+ARG OPUS_SHA256=6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1
+RUN curl -fsSL -o opus.tar.gz "https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz" \
+ && echo "${OPUS_SHA256}  opus.tar.gz" | sha256sum -c - \
+ && tar xzf opus.tar.gz && cd "opus-${OPUS_VERSION}" \
+ && ./configure $(cat /configure-args) --disable-doc --disable-extra-programs \
+ && make -j"$(nproc)" && make install
+# FAX の TIFF は CCITT の G3/G4 だけなので、ほかの圧縮 (と、それが引く GPL の jbigkit など) は外す
+ARG TIFF_VERSION=4.7.2
+ARG TIFF_SHA256=4996f0c4f93094719b1ca5c6279b20e588773ba8a247533e486416fb662ddb88
+RUN curl -fsSL -o tiff.tar.xz "https://download.osgeo.org/libtiff/tiff-${TIFF_VERSION}.tar.xz" \
+ && echo "${TIFF_SHA256}  tiff.tar.xz" | sha256sum -c - \
+ && tar xJf tiff.tar.xz && cd "tiff-${TIFF_VERSION}" \
+ && ./configure $(cat /configure-args) --disable-cxx --disable-tools --disable-tests --disable-contrib --disable-docs \
+      --disable-zlib --disable-libdeflate --disable-pixarlog --disable-jpeg --disable-old-jpeg --disable-jbig \
+      --disable-lerc --disable-lzma --disable-zstd --disable-webp \
+ && make -j"$(nproc)" && make install
+ARG SPANDSP_VERSION=3.1.2
+ARG SPANDSP_SHA256=644668f459dde4ac5de8e8652fc557b7a50a256fdb7993fa689e9ed8ae64d49e
+RUN curl -fsSL -o spandsp.tar.gz "https://github.com/freeswitch/spandsp/archive/refs/tags/v${SPANDSP_VERSION}.tar.gz" \
+ && echo "${SPANDSP_SHA256}  spandsp.tar.gz" | sha256sum -c - \
+ && tar xzf spandsp.tar.gz && cd "spandsp-${SPANDSP_VERSION}" \
+ && ./bootstrap.sh && ./configure $(cat /configure-args) \
+ && make -j"$(nproc)" && make install
+# 実行イメージに写すもの (/out/rootfs) とライセンス (/out/licenses)。ldd で拾った依存 (libjpeg) も写す。
+# spandsp は LGPL-2.1 なのでソースの tar も入れる (6 条)。土台 (chiseled) にある glibc と libgcc_s は写さない
+RUN lib="/usr/lib/$(gcc -dumpmachine)" \
+ && mkdir -p "/out/rootfs$lib" /out/licenses/opus /out/licenses/libtiff /out/licenses/spandsp \
+ && for so in libopus.so.0 libtiff.so.6 libspandsp.so.4; do cp -L "$lib/$so" "/out/rootfs$lib/"; done \
+ && ldd "$lib/libopus.so.0" "$lib/libspandsp.so.4" | awk '$2 == "=>" && $3 ~ /^\// { print $3 }' | sort -u | while read -r so; do \
+      case "$(basename "$so")" in \
+        libc.so.*|libm.so.*|ld-linux*|libgcc_s.so.*|libopus.so.*|libtiff.so.*|libspandsp.so.*) ;; \
+        *) cp -L "$so" "/out/rootfs$lib/" \
+           && pkg="$(dpkg -S "$(readlink -f "$so")" | head -n1 | cut -d: -f1)" && [ -n "$pkg" ] \
+           && mkdir -p "/out/licenses/$pkg" && cp "/usr/share/doc/$pkg/copyright" "/out/licenses/$pkg/" || exit 1 ;; \
+      esac; \
+    done \
+ && strip --strip-unneeded /out/rootfs$lib/*.so* \
+ && cp "opus-${OPUS_VERSION}/COPYING" /out/licenses/opus/ \
+ && cp "tiff-${TIFF_VERSION}/LICENSE.md" /out/licenses/libtiff/ \
+ && cp "spandsp-${SPANDSP_VERSION}/COPYING" /out/licenses/spandsp/ \
+ && cp spandsp.tar.gz "/out/licenses/spandsp/spandsp-${SPANDSP_VERSION}.tar.gz"
+
+# libopus と spandsp を使うテスト (Koukan.Codecs と Koukan.Fax)。CI の check.yml が組む
+FROM native AS test
+WORKDIR /src
+COPY global.json Directory.Build.props Koukan.slnx ./
+COPY src/Koukan.Codecs/ src/Koukan.Codecs/
+COPY src/Koukan.Fax/ src/Koukan.Fax/
+COPY tests/Koukan.Codecs.Tests/ tests/Koukan.Codecs.Tests/
+COPY tests/Koukan.Fax.Tests/ tests/Koukan.Fax.Tests/
+RUN dotnet run --project tests/Koukan.Codecs.Tests && dotnet run --project tests/Koukan.Fax.Tests
 
 # AOT の SDK (clang とリンカが入っている)。AOT は動かす CPU と同じ CPU で組む。CI は amd64 だけ
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Koukan.slnx ./
 COPY src/Koukan/Koukan.csproj src/Koukan/
+COPY src/Koukan.Codecs/Koukan.Codecs.csproj src/Koukan.Codecs/
+COPY src/Koukan.Sdp/Koukan.Sdp.csproj src/Koukan.Sdp/
+COPY src/Koukan.Sip/Koukan.Sip.csproj src/Koukan.Sip/
+COPY src/Koukan.Media.Rtp/Koukan.Media.Rtp.csproj src/Koukan.Media.Rtp/
+COPY src/Koukan.Fax/Koukan.Fax.csproj src/Koukan.Fax/
 # 実行イメージの CPU に合う RID だけで restore と publish をする (RID を付けないと SQLite の e_sqlite3 が全 RID 分入る)
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
@@ -15,7 +83,7 @@ RUN case "$TARGETARCH" in \
       *) echo "対応していない TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac > /rid \
  && dotnet restore src/Koukan/Koukan.csproj -r "$(cat /rid)"
-COPY src/Koukan/ src/Koukan/
+COPY src/ src/
 # デバッグ情報 (Koukan.dbg) は出力に置かない。警告はエラー (Directory.Build.props の TreatWarningsAsErrors)
 RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /rid)" -p:CopyOutputSymbolsToPublishDirectory=false -o /out/app
 # 配信用のイメージにはシェルが無いので、DB の置き場もここで作っておく
@@ -58,6 +126,9 @@ COPY --from=build --chown=1000:1000 /out/data ./data
 COPY --from=build /out/app ./
 # 同梱する PDFium と、その中の部品のライセンス
 COPY --from=build /out/licenses ./licenses
+# libopus・spandsp・libtiff と、その依存 (multiarch の場所)。ライセンスと spandsp のソース
+COPY --from=native /out/rootfs/ /
+COPY --from=native /out/licenses ./licenses
 USER 1000:1000
 VOLUME ["/usr/src/app/data"]
 ENTRYPOINT ["./Koukan"]

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Koukan.Media.Rtp</RootNamespace>
+    <!-- Native AOT とトリムの解析を効かせる (警告はエラー) -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Koukan.Codecs/Koukan.Codecs.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Koukan.Media.Rtp.Tests" />
+  </ItemGroup>
+</Project>

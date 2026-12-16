@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Koukan.Fax</RootNamespace>
+    <!-- Native AOT とトリムの解析を効かせる (警告はエラー) -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- spandsp の LibraryImport が作るコードに要る -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Koukan.Codecs/Koukan.Codecs.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Koukan.Fax.Tests" />
+  </ItemGroup>
+</Project>

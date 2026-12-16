@@ -1,5 +1,5 @@
 <Project>
-  <!-- .NET のプロジェクト (src/Koukan と tests/Koukan.Tests) で共通の設定 -->
+  <!-- .NET のプロジェクト (src/ と tests/ の全部) で共通の設定 -->
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>

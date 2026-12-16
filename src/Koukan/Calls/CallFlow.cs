@@ -1,4 +1,5 @@
 using Koukan.Ari;
+using Koukan.Codecs;
 using Koukan.Data;
 
 namespace Koukan.Calls;
@@ -316,7 +317,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 config.VoicemailMaxSeconds, SilenceTimeout, MediaTimeout, ct);
             call.Media = media;
             // 案内・ピーと準備の分 (2 秒)・録る長さ。相手の RTP が止まると音が届かず長さも無音も数えられないので、時計でも切る
-            var limit = TimeSpan.FromSeconds((double)greeting.Length / Ulaw.Rate + 2 + config.VoicemailMaxSeconds);
+            var limit = TimeSpan.FromSeconds((double)greeting.Length / AudioFrame.SampleRate + 2 + config.VoicemailMaxSeconds);
             _ = WaitRecordedAsync(call, media, limit, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)

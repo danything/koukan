@@ -1,8 +1,18 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Koukan/Koukan.csproj" />
+    <Project Path="src/Koukan.Codecs/Koukan.Codecs.csproj" />
+    <Project Path="src/Koukan.Fax/Koukan.Fax.csproj" />
+    <Project Path="src/Koukan.Media.Rtp/Koukan.Media.Rtp.csproj" />
+    <Project Path="src/Koukan.Sdp/Koukan.Sdp.csproj" />
+    <Project Path="src/Koukan.Sip/Koukan.Sip.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Koukan.Tests/Koukan.Tests.csproj" />
+    <Project Path="tests/Koukan.Codecs.Tests/Koukan.Codecs.Tests.csproj" />
+    <Project Path="tests/Koukan.Fax.Tests/Koukan.Fax.Tests.csproj" />
+    <Project Path="tests/Koukan.Media.Rtp.Tests/Koukan.Media.Rtp.Tests.csproj" />
+    <Project Path="tests/Koukan.Sdp.Tests/Koukan.Sdp.Tests.csproj" />
+    <Project Path="tests/Koukan.Sip.Tests/Koukan.Sip.Tests.csproj" />
   </Folder>
 </Solution>

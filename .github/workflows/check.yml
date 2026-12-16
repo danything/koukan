@@ -21,8 +21,12 @@ jobs:
       - run: dotnet format Koukan.slnx --verify-no-changes --no-restore
       # ビルド (警告もエラー)
       - run: dotnet build Koukan.slnx --no-restore
-      # テスト (MSTest。Microsoft.Testing.Platform の実行ファイル)
-      - run: dotnet run --project tests/Koukan.Tests --no-build
+      # テスト (MSTest。Microsoft.Testing.Platform の実行ファイル)。
+      # libopus と spandsp を使う Koukan.Codecs.Tests と Koukan.Fax.Tests は下の build で流す
+      - run: |
+          for p in Koukan.Tests Koukan.Sip.Tests Koukan.Sdp.Tests Koukan.Media.Rtp.Tests; do
+            dotnet run --project "tests/$p" --no-build
+          done
 
   # イメージ (Native AOT の publish。警告もエラー)。置くのは docker-publish.yml (main に入ったとき)
   build:
@@ -30,6 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      # libopus と spandsp をソースから組み、それを読むテストを流す (Dockerfile の test の段)。組んだものは次のイメージでも使う
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          target: test
+          push: false
+          cache-from: type=gha
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .

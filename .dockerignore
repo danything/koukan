@@ -1,10 +1,13 @@
-# イメージに入れるのは global.json・Directory.Build.props・Koukan.slnx・src/Koukan だけ。
+# イメージに入れるのは global.json・Directory.Build.props・Koukan.slnx・src と、
+# libopus と spandsp を使うテスト (Dockerfile の test の段) だけ。
 # ほかを外して、docs などの変更でビルドのキャッシュを崩さない
 /.git
 /.github
 /.claude
 /.vscode
 /tests
+!/tests/Koukan.Codecs.Tests
+!/tests/Koukan.Fax.Tests
 /docs
 /README.md
 /LICENSE

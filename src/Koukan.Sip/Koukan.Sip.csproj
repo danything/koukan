@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Koukan.Sip</RootNamespace>
+    <!-- Native AOT とトリムの解析を効かせる (警告はエラー) -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Koukan.Sip.Tests" />
+  </ItemGroup>
+</Project>

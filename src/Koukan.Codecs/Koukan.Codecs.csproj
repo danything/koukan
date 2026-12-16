@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Koukan.Codecs</RootNamespace>
+    <!-- Native AOT とトリムの解析を効かせる (警告はエラー) -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- libopus と spandsp の LibraryImport が作るコードに要る -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Koukan.Codecs.Tests" />
+  </ItemGroup>
+</Project>
