@@ -19,6 +19,8 @@ public sealed class Call
     public int? Pages { get; set; }
     /// <summary>FAX を送れなかった理由</summary>
     public string? Error { get; set; }
+    /// <summary>留守電と受けた FAX を文字にしたもの (行は \n で区切る)。まだなら null、できなかったら空の文字列</summary>
+    public string? Transcript { get; set; }
 }
 
 public static class Outcomes
@@ -114,6 +116,20 @@ public sealed class CallLog(Db db)
                 ringing = Outcomes.Ringing,
                 missed = Outcomes.Missed,
             });
+    }
+
+    public void SetTranscript(string id, string transcript)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE call SET transcript = @transcript WHERE id = @id", new { id, transcript });
+    }
+
+    /// <summary>まだ文字にしていない留守電と受けた FAX。新しい順</summary>
+    public List<Call> ListUntranscribed()
+    {
+        using var c = db.Open();
+        return c.Query<Call>("SELECT * FROM call WHERE outcome IN (@voicemail, @fax) AND file IS NOT NULL AND transcript IS NULL ORDER BY startedAt DESC",
+            Sql.Args(new { voicemail = Outcomes.Voicemail, fax = Outcomes.Fax }));
     }
 
     /// <summary>受けた FAX と送った FAX。新しい順</summary>

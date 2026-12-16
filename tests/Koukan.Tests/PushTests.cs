@@ -128,6 +128,11 @@ public sealed class PushTests
         // 頭 (salt 16・rs 4・idlen 1・鍵 65) と、本文 + 区切り + タグ 16
         Assert.HasCount(86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PushMessage("留守電", "ヤマダ (0312345678)", "/voicemail"), PushJson.Default.PushMessage).Length + 1 + 16, push.Bodies[push.Sent.IndexOf(first)]);
 
+        // 文字起こしの 1 行目は 60 字まで本文に付ける
+        await sender.NotifyAsync(new Call { Id = "in2", Number = "0312345678", Outcome = Outcomes.Fax, Transcript = new string('あ', 70) + "\n二行目" }, Ct);
+        var fax = push.Bodies[^1];
+        Assert.HasCount(86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new PushMessage("FAX", "0312345678\n" + new string('あ', 60), "/fax"), PushJson.Default.PushMessage).Length + 1 + 16, fax);
+
         // 410 の購読は消えた
         var store = host.App.Services.GetRequiredService<PushStore>();
         Assert.HasCount(2, store.All());

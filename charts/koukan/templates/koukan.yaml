@@ -85,7 +85,7 @@ spec:
             periodSeconds: 30
           resources:
             {{- toYaml .Values.resources.koukan | nindent 12 }}
-          # 書けるのは DB (data)・spool (Asterisk と同じ PVC)・/tmp (画面から受けたファイル) だけ
+          # 書けるのは DB (data)・spool (Asterisk と同じ PVC)・/tmp (画面から受けたファイル) だけ。/models は読むだけ
           volumeMounts:
             - name: data
               mountPath: /usr/src/app/data
@@ -93,6 +93,11 @@ spec:
               mountPath: /var/spool/asterisk
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.transcription.enabled }}
+            - name: models
+              mountPath: /models
+              readOnly: true
+            {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -102,6 +107,13 @@ spec:
             claimName: {{ .Release.Name }}-spool
         - name: tmp
           emptyDir: {}
+        {{- if .Values.transcription.enabled }}
+        # 文字にするモデルのイメージ (読むだけ)
+        - name: models
+          image:
+            reference: {{ include "koukan.image" .Values.image.models | quote }}
+            pullPolicy: IfNotPresent
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
