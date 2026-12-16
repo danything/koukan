@@ -19,17 +19,16 @@ done | sort -u | while read -r so; do
   case "$(basename "$so")" in
     # 土台 (distroless の cc) にあるもの
     libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*|libstdc++.so.*|libgcc_s.so.*) ;;
-    *) cp -L "$so" "$out$lib/$(basename "$so")" ;;
+    # ソースから組んだもの。ライセンスは Dockerfile で入れる
+    libasterisk*|libspandsp.so.*|libsrtp2.so.*) cp -L "$so" "$out$lib/$(basename "$so")" ;;
+    # Debian のものは、著作権の表示も写す
+    *)
+      cp -L "$so" "$out$lib/$(basename "$so")"
+      pkg=$(dpkg -S "$(readlink -f "$so")" | cut -d: -f1)
+      mkdir -p "$out/licenses/debian/$pkg"
+      cp "/usr/share/doc/$pkg/copyright" "$out/licenses/debian/$pkg/"
+      ;;
   esac
-done
-
-# Debian から写したライブラリの著作権の表示
-for so in "$out$lib"/*; do
-  pkg=$(dpkg -S "$(basename "$so")" 2>/dev/null | head -n 1 | cut -d: -f1)
-  if [ -n "$pkg" ]; then
-    mkdir -p "$out/licenses/debian/$pkg"
-    cp "/usr/share/doc/$pkg/copyright" "$out/licenses/debian/$pkg/"
-  fi
 done
 
 # デバッグの情報を落とす (Asterisk と同梱の pjproject は落とさずに入る)
