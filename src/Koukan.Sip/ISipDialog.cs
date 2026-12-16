@@ -27,12 +27,12 @@ public interface ISipDialog : IAsyncDisposable
 {
     string CallId { get; }
 
-    /// <summary>相手。着信なら From のユーザー (内線からなら認証した内線番号)、発信なら To のユーザー</summary>
+    /// <summary>相手。着信なら From のユーザー (内線からなら認証した内線番号)、発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
     string RemoteUser { get; }
 
     string? RemoteDisplayName { get; }
 
-    /// <summary>着信の Request-URI のユーザー (かけた先の番号)。発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
+    /// <summary>こちら。着信なら Request-URI のユーザー (かけた先の番号)、発信なら <see cref="SipInvite.FromUser"/></summary>
     string LocalUser { get; }
 
     SipPeer Peer { get; }
