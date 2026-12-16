@@ -254,7 +254,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
             {
                 switch (e)
                 {
-                    case SipProvisional { Sdp: { } early } when forks.Count == 1 && calleeMedia.ApplyAnswer(early):
+                    case SipProvisional { Sdp: { } sdp } when forks.Count == 1 && calleeMedia.ApplyAnswer(sdp):
                         // 早期のメディア (話し中や案内の音)。かけた側にも 183 と答えを返し、音を流し始める。
                         // 複数の登録先を同時に鳴らすときは、どれの音か決まらないので使わない (180 として扱う)
                         early = true;

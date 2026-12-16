@@ -81,6 +81,15 @@ public sealed class SipPrackTests
         Assert.AreEqual(200, updated.StatusCode);
         Assert.IsNull(updated.Headers.Get("Session-Expires"));
 
+        // 後の 1xx が最初の SDP を繰り返しても、UPDATE で替えた行き先を戻さない (SDP を渡さない)
+        var ringing = WithSdp(SipBuild.Response(invite, 180, "ngn1"));
+        ringing.Headers.Add("Require", "100rel");
+        ringing.Headers.Add("RSeq", "8");
+        ringing.Headers.Add("Contact", "<sip:192.0.2.1:5060>");
+        line.Deliver(ringing);
+        Assert.AreEqual("8 1 INVITE", (await NextAsync(line, m => m.Method == "PRACK")).Headers.Get("RAck"));
+        Assert.AreEqual(new SipProvisional(180, null), await NextEventAsync(d));
+
         // 答えは 183 で済んだので、2xx の SDP は見ない
         var ok = SipBuild.Response(invite, 200, "ngn1");
         ok.Headers.Add("Contact", "<sip:192.0.2.1:5060>");

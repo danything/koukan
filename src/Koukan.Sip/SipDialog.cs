@@ -573,8 +573,11 @@ internal sealed class SipDialog : ISipDialog
         {
             bool cancel;
             SipMessage? prack = null;
+            // 答えが済んだ後の 1xx の SDP は同じものの繰り返し (RFC 6337)。出る前の UPDATE で替えた行き先を戻さないよう渡さない
+            bool answered;
             lock (gate)
             {
+                answered = earlyAnswered;
                 // 信頼できる 1xx の再送と、飛ばした RSeq のものは捨てる (RFC 3262 の 4 章)
                 if (code > 100 && Reliable(r) is { } n)
                 {
@@ -590,7 +593,7 @@ internal sealed class SipDialog : ISipDialog
             }
             if (prack is not null) layer.Send(prack, Peer, _ => { }, () => { });
             if (cancel) SendCancel();
-            if (code > 100) Emit(new SipProvisional(code, SipUserAgent.IsSdp(r) ? Encoding.UTF8.GetString(r.Body.Span) : null));
+            if (code > 100) Emit(new SipProvisional(code, !answered && SipUserAgent.IsSdp(r) ? Encoding.UTF8.GetString(r.Body.Span) : null));
             return;
         }
         if (code >= 300)
