@@ -258,4 +258,22 @@ public sealed class FaxSendTests
         log.FinishFax("f1", Outcomes.FaxSent, 2, null, 3);
         Assert.AreEqual(Outcomes.FaxSendFailed, log.Get("f1")!.Outcome);
     }
+
+    [TestMethod]
+    public void 切れた時刻と結果は一緒に書く()
+    {
+        using var temp = new Temp();
+        var log = new CallLog(new Db(temp.Path("koukan.db")));
+        log.Start("in1", "0312345678", "", 1);
+        log.SetOutcome("in1", Outcomes.FaxReceiving);
+        log.End("in1", 5, Outcomes.Fax, "fax/in1.tif");
+        var call = log.Get("in1")!;
+        Assert.AreEqual(Outcomes.Fax, call.Outcome);
+        Assert.AreEqual("fax/in1.tif", call.File);
+        Assert.AreEqual(5, call.EndedAt);
+        // 結果を渡さなければ、鳴っていた着信は missed
+        log.Start("in2", "0312345678", "", 1);
+        log.End("in2", 6);
+        Assert.AreEqual(Outcomes.Missed, log.Get("in2")!.Outcome);
+    }
 }

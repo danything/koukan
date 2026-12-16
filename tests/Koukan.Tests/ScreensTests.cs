@@ -23,20 +23,20 @@ public sealed class ScreensTests
         // 2026-12-15 10:05 (日本時間)
         var at = DateTimeOffset.Parse("2026-12-15T10:05:00+09:00", System.Globalization.CultureInfo.InvariantCulture).ToUnixTimeMilliseconds();
         log.Start("vm.1", "0312345678", "<b>ヤマダ</b>", at);
-        log.SetOutcome("vm.1", Outcomes.Voicemail, "voicemail/vm.1.wav");
+        log.End("vm.1", at, Outcomes.Voicemail, "voicemail/vm.1.wav");
         await File.WriteAllBytesAsync(Path.Combine(spool, "voicemail", "vm.1.wav"), Enumerable.Range(0, 100).Select(i => (byte)i).ToArray(), ct);
         log.Start("fax.1", "0451234567", "", at + 60_000);
-        log.SetOutcome("fax.1", Outcomes.Fax, "fax/fax.1.tif");
+        log.End("fax.1", at + 60_000, Outcomes.Fax, "fax/fax.1.tif");
         await File.WriteAllBytesAsync(Path.Combine(spool, "fax", "fax.1.tif"), FaxPdfTests.SmallTiff(), ct);
         log.Start("fax.bad", "", "", at);
-        log.SetOutcome("fax.bad", Outcomes.Fax, "fax/fax.bad.tif");
+        log.End("fax.bad", at, Outcomes.Fax, "fax/fax.bad.tif");
         await File.WriteAllBytesAsync(Path.Combine(spool, "fax", "fax.bad.tif"), "II*\0garbage"u8.ToArray(), ct);
         log.StartFax("out.1", "0312345678", "fax/out/out.1.pdf", at + 120_000);
         log.FinishFax("out.1", Outcomes.FaxSent, 2, null, at + 180_000);
         log.StartFax("out.2", "0451234567", "fax/out/out.2.pdf", at + 240_000);
         log.FinishFax("out.2", Outcomes.FaxSendFailed, 1, "The call dropped prematurely", at + 300_000);
         log.Start("evil.1", "", "", at);
-        log.SetOutcome("evil.1", Outcomes.Voicemail, "../koukan.db");
+        log.End("evil.1", at, Outcomes.Voicemail, "../koukan.db");
         await host.FollowAsync("/", ct);
         return host;
     }

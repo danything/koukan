@@ -180,7 +180,7 @@ public sealed class TranscriptionTests
         public Call Add(string id, string outcome, long at, string? transcript = null)
         {
             Calls.Start(id, "0312345678", "", at);
-            Calls.SetOutcome(id, outcome, $"{(outcome == Outcomes.Fax ? "fax" : "voicemail")}/{id}");
+            Calls.End(id, at, outcome, $"{(outcome == Outcomes.Fax ? "fax" : "voicemail")}/{id}");
             if (transcript is not null) Calls.SetTranscript(id, transcript);
             return Calls.Get(id)!;
         }

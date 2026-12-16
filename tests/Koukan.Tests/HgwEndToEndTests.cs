@@ -227,8 +227,7 @@ public sealed class HgwEndToEndTests
                 await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1), 8000);
             await rig.Hgw.ByeAsync(call, ok, Ct);
         }
-        // 切れた時刻を書いてから結果を書く (間は missed に見える)。結果のファイルがつくまで待つ
-        var voicemail = await rig.OutcomeAsync(null, c => c.EndedAt is not null && c.File is not null, Ct);
+        var voicemail = await rig.OutcomeAsync(null, c => c.EndedAt is not null, Ct);
         Assert.AreEqual(Outcomes.Voicemail, voicemail.Outcome);
         Assert.IsGreaterThan(16_044, new FileInfo(Path.Combine(rig.Spool, voicemail.File!)).Length);
     }
@@ -257,8 +256,7 @@ public sealed class HgwEndToEndTests
             // koukan が切る。BYE に答える (答えないと koukan は止まるときに応答を待つ)
             await rig.Hgw.SendAsync(SipBuild.Response(await rig.Hgw.NextRequestAsync("BYE", Ct), 200), Ct);
         }
-        // 切れた時刻を書いてから結果を書く (間は fax-receiving のまま)
-        var fax = await rig.OutcomeAsync(null, c => c.EndedAt is not null && c.Outcome != Outcomes.FaxReceiving, Ct);
+        var fax = await rig.OutcomeAsync(null, c => c.EndedAt is not null, Ct);
         Assert.AreEqual(Outcomes.Fax, fax.Outcome);
         Assert.AreEqual(2, TestTiff.CountPages(Path.Combine(rig.Spool, fax.File!)));
     }

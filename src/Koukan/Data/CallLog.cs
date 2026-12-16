@@ -59,18 +59,26 @@ public sealed class CallLog(Db db)
         c.Execute("UPDATE call SET outcome = @outcome, answeredBy = @by WHERE id = @id", new { id, by, outcome = Outcomes.Answered });
     }
 
-    public void SetOutcome(string id, string outcome, string? file = null)
+    public void SetOutcome(string id, string outcome)
     {
         using var c = db.Open();
-        c.Execute("UPDATE call SET outcome = @outcome, file = coalesce(@file, file) WHERE id = @id", new { id, outcome, file });
+        c.Execute("UPDATE call SET outcome = @outcome WHERE id = @id", new { id, outcome });
     }
 
-    /// <summary>切れた。まだ鳴っていた着信は missed にする</summary>
-    public void End(string id, long at)
+    /// <summary>
+    /// 切れた。結果 (<paramref name="outcome"/>) も同じ 1 文で書く (間の状態を画面に見せない)。
+    /// 結果を渡さなければ、まだ鳴っていた着信は missed にし、ほかはそのまま
+    /// </summary>
+    public void End(string id, long at, string? outcome = null, string? file = null)
     {
         using var c = db.Open();
-        c.Execute("UPDATE call SET endedAt = coalesce(endedAt, @at), outcome = CASE outcome WHEN @ringing THEN @missed ELSE outcome END WHERE id = @id",
-            new { id, at, ringing = Outcomes.Ringing, missed = Outcomes.Missed });
+        c.Execute("""
+            UPDATE call SET endedAt = coalesce(endedAt, @at),
+              outcome = coalesce(@outcome, CASE outcome WHEN @ringing THEN @missed ELSE outcome END),
+              file = coalesce(@file, file)
+            WHERE id = @id
+            """,
+            new { id, at, outcome, file, ringing = Outcomes.Ringing, missed = Outcomes.Missed });
     }
 
     public Call? Get(string id)
