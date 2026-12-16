@@ -41,6 +41,7 @@ public sealed class UlawCodec : IAudioCodec
 
     public int Decode(ReadOnlySpan<byte> payload, Span<short> pcm)
     {
+        if (payload.Length > pcm.Length) throw new InvalidDataException("μ-law: パケットが長すぎる");
         for (var i = 0; i < payload.Length; i++) pcm[i] = Ulaw.Decode(payload[i]);
         return payload.Length;
     }

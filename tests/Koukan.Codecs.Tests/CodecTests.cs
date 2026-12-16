@@ -90,6 +90,16 @@ public sealed class CodecTests
     }
 
     [TestMethod]
+    [DataRow("opus", 0)]
+    [DataRow("G722", AudioFrame.MaxSamples + 1)]
+    [DataRow("PCMU", AudioFrame.MaxSamples + 1)]
+    public void 読めないパケットはInvalidDataException(string name, int bytes)
+    {
+        using var codec = AudioCodecs.Create(name)!;
+        Assert.ThrowsExactly<InvalidDataException>(() => codec.Decode(new byte[bytes], new short[AudioFrame.MaxSamples]));
+    }
+
+    [TestMethod]
     public void timestampの進み()
     {
         Assert.AreEqual(960, OpusCodec.Codec.TimestampStep);

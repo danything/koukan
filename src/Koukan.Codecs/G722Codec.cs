@@ -43,7 +43,7 @@ public sealed unsafe partial class G722Codec : IAudioCodec
     public int Decode(ReadOnlySpan<byte> payload, Span<short> pcm)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        ArgumentOutOfRangeException.ThrowIfLessThan(pcm.Length, payload.Length);
+        if (payload.Length > pcm.Length) throw new InvalidDataException("G.722: パケットが長すぎる");
         fixed (byte* data = payload)
         fixed (short* amp = pcm)
             return Native.Decode(decoder, amp, data, payload.Length);
