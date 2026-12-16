@@ -8,7 +8,7 @@ public static class FaxEndpoints
     public static void MapFaxSend(this WebApplication app) =>
         app.MapPost("/fax/send", async Task<IResult> (HttpContext http, IServiceProvider services, CancellationToken ct) =>
         {
-            if (services.GetService<FaxSender>() is not { } faxes) return Results.Text("ARI が無いので送れません", statusCode: 503);
+            if (services.GetService<FaxSender>() is not { } faxes) return Results.Text("HGW が無いので送れません", statusCode: 503);
             // ファイル 1 つとフォームの残り
             if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = FaxSender.MaxBytes + (64 << 10);
             if (!http.Request.HasFormContentType) return Results.Text("フォームで送ってください", statusCode: 400);

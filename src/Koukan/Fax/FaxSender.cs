@@ -1,7 +1,13 @@
+using System.Globalization;
+using System.Net;
 using System.Text.RegularExpressions;
-using Koukan.Ari;
+using System.Threading.Channels;
 using Koukan.Calls;
+using Koukan.Codecs;
 using Koukan.Data;
+using Koukan.Media.Rtp;
+using Koukan.Phones;
+using Koukan.Sip;
 
 namespace Koukan.Fax;
 
@@ -9,30 +15,17 @@ namespace Koukan.Fax;
 /// FAX を送る (docs/architecture.md の「FAX を送る」)。
 /// <list type="number">
 /// <item>受けたファイル (PDF か JPEG) を <c>fax/out/&lt;id&gt;.pdf</c> に置き、TIFF に描く (<see cref="FaxRenderer"/>)。ファイルの失敗はその場で返す</item>
-/// <item>ARI で <c>Local/&lt;番号&gt;@from-ext</c> を呼ぶ (<c>KOUKAN_OUTBOUND=yes</c>。内線と同じ決まりを通る)。回線は 1 つなので 1 通ずつ</item>
-/// <item>相手が出て Stasis に入ったら dialplan の <c>sendfax</c> へ移す (SendFAX)</item>
-/// <item>res_fax が書く channel の変数を ChannelVarset で覚え、channel が無くなったら結果を履歴に書いて知らせる</item>
+/// <item>HGW へ INVITE する (内線と同じ決まりを通す)。回線は 1 つなので 1 通ずつ。60 秒で出なければ切る</item>
+/// <item>出たら HGW の側の RTP の上で送り (<see cref="FaxCall"/>)、結果を履歴に書いて知らせる</item>
 /// </list>
 /// </summary>
-public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConfig config, FaxRenderer renderer, IHostApplicationLifetime lifetime, ILogger<FaxSender> log)
+public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, IFaxSessionFactory faxes, PhoneConfig phones, CallLog calls, CallFlowConfig config,
+    FaxRenderer renderer, IHostApplicationLifetime lifetime, ILogger<FaxSender> log)
 {
     public const int MaxBytes = 20 << 20;
-    /// <summary>相手を鳴らす秒数</summary>
+    /// <summary>相手を鳴らす秒数 (端末設備等規則 32 条の 3 の 2 分より短く)</summary>
     const int RingSeconds = 60;
 
-    sealed class Sending(string id)
-    {
-        public string Id { get; } = id;
-        /// <summary>originate が通った (つなぎ直したときに channel を確かめてよい)</summary>
-        public bool Originated { get; set; }
-        public bool Answered { get; set; }
-        public string? Status { get; set; }
-        public int? Pages { get; set; }
-        public string? Error { get; set; }
-    }
-
-    readonly Lock gate = new();
-    readonly Dictionary<string, Sending> sending = [];
     readonly SemaphoreSlim line = new(1, 1);
     /// <summary>PDFium の子は 1 つずつ動かす</summary>
     readonly SemaphoreSlim rendering = new(1, 1);
@@ -105,95 +98,94 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
         {
             return;
         }
-        var s = new Sending(id);
-        lock (gate) sending[id] = s;
+        var (outcome, pages, error) = (Outcomes.FaxSendFailed, (int?)null, (string?)"送れませんでした");
         try
         {
-            var variables = new Dictionary<string, string> { ["KOUKAN_OUTBOUND"] = "yes", ["KOUKAN_FAX"] = id };
-            await ari.OriginateFaxAsync($"Local/{number}@from-ext", id, variables, RingSeconds, ct);
-            s.Originated = true;
+            (outcome, pages, error) = await CallAsync(id, number, ct);
         }
         // どんな失敗でも回線を返す (返さないと次の FAX が送れない)
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            log.LogWarning("FAX {Id} を発信できませんでした: {Message}", id, ex.Message);
-            Finish(id, Outcomes.FaxSendFailed, null, "発信できませんでした");
+            log.LogWarning(ex, "FAX {Id} を送れませんでした", id);
         }
-    }
-
-    /// <summary>送っている FAX のイベントなら扱って true。ほかは着信の流れに任せる</summary>
-    public async Task<bool> HandleAsync(AriEvent e, CancellationToken ct)
-    {
-        if (e.Channel is not { } ch) return false;
-        Sending? s;
-        lock (gate) s = sending.GetValueOrDefault(ch.Id);
-        if (s is null)
+        catch (OperationCanceledException)
         {
-            // 終わった後に遅れて出た (koukan が入れ替わったなど)。送るものが無いので切る
-            if (e is not { Type: "StasisStart", Args: ["sendfax", ..] }) return false;
-            await ari.HangupAsync(ch.Id, ct);
-            return true;
+            error = "送っている途中で koukan が止まりました";
         }
-        switch (e.Type)
+        finally
         {
-            case "StasisStart":
-                s.Answered = true;
-                try
-                {
-                    await ari.ContinueAsync(ch.Id, "sendfax", "s", ct);
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
-                {
-                    // 切らないと相手とつながったまま残る。結果は channel が無くなってから決まる (送れなかった)
-                    log.LogWarning("FAX {Id} を sendfax へ移せませんでした。切ります: {Message}", s.Id, ex.Message);
-                    await ari.HangupAsync(ch.Id, ct);
-                }
-                break;
-            case "ChannelVarset" when e.Variable == "FAXSTATUS":
-                s.Status = e.Value;
-                break;
-            case "ChannelVarset" when e.Variable == "FAXPAGES":
-                s.Pages = int.TryParse(e.Value, out var pages) ? pages : null;
-                break;
-            case "ChannelVarset" when e.Variable == "FAXSTATUSSTRING":
-                s.Error = e.Value;
-                break;
-            case "ChannelDestroyed":
-                Complete(s, e.Cause);
-                break;
+            line.Release();
         }
-        return true;
+        Finish(id, outcome, pages, error);
     }
 
-    /// <summary>WebSocket が切れている間に終わった FAX を片付ける (つなぎ直したとき)</summary>
-    public async Task ResyncAsync(CancellationToken ct)
+    /// <summary>HGW へかけ (60 秒まで鳴らす)、出たら送る。結果は履歴の値</summary>
+    async Task<(string Outcome, int? Pages, string? Error)> CallAsync(string id, string number, CancellationToken ct)
     {
-        List<Sending> all;
-        lock (gate) all = sending.Values.Where(s => s.Originated).ToList();
-        foreach (var s in all)
-            if (!await ari.ExistsAsync(s.Id, ct)) Complete(s, null);
-    }
-
-    void Complete(Sending s, int? cause)
-    {
-        if (s.Status == "SUCCESS") Finish(s.Id, Outcomes.FaxSent, s.Pages, null);
-        else if (s.Answered) Finish(s.Id, Outcomes.FaxSendFailed, s.Pages, string.IsNullOrEmpty(s.Error) ? "送れませんでした" : s.Error);
-        else if (cause == 17) Finish(s.Id, Outcomes.FaxBusy, null, null);
-        else
-            Finish(s.Id, Outcomes.FaxSendFailed, null, cause switch
+        // 内線と同じ決まりを、外線を許した内線として通す (0570 などは断る)
+        if (DialPlan.Route(number, phones.Extensions, outbound: true) is not ToHgw { Emergency: false })
+            return (Outcomes.FaxSendFailed, null, "この番号には送れません");
+        var hgw = phones.Hgw;
+        await using var media = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = phones.LocalAddress.ToString() };
+        var dialog = await ua.InviteAsync(new SipInvite($"sip:{number}@{hgw.Host}", hgw.Peer, hgw.User, null, media.Offer(), hgw), ct);
+        await using (dialog)
+        {
+            using var ring = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            ring.CancelAfter(TimeSpan.FromSeconds(RingSeconds));
+            try
             {
-                18 or 19 => "相手が出ませんでした",
-                21 => "発信を断られました",
-                null => "結果が分かりません (ARI が切れていました)",
-                _ => $"つながりませんでした (cause {cause})",
-            });
+                while (true)
+                {
+                    switch (await dialog.Events.ReadAsync(ring.Token))
+                    {
+                        case SipAnswered a when media.ApplyAnswer(a.Sdp):
+                            return await TransmitAsync(id, dialog, media, ct);
+                        case SipAnswered:
+                            return (Outcomes.FaxSendFailed, null, "相手の音の形が合いませんでした");
+                        case SipEnded { StatusCode: 486 or 600 }:
+                            return (Outcomes.FaxBusy, null, null);
+                        case SipEnded { StatusCode: 403 or 603 }:
+                            return (Outcomes.FaxSendFailed, null, "発信を断られました");
+                        case SipEnded { StatusCode: 480 or 408 }:
+                            return (Outcomes.FaxSendFailed, null, "相手が出ませんでした");
+                        case SipEnded e:
+                            return (Outcomes.FaxSendFailed, null, $"つながりませんでした ({e.StatusCode?.ToString(CultureInfo.InvariantCulture) ?? e.Reason.ToString()})");
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return (Outcomes.FaxSendFailed, null, "相手が出ませんでした");
+            }
+            catch (ChannelClosedException)
+            {
+                return (Outcomes.FaxSendFailed, null, "つながりませんでした");
+            }
+        }
+    }
+
+    /// <summary>出た相手へ送る。相手が切ったらその時点の結果</summary>
+    async Task<(string Outcome, int? Pages, string? Error)> TransmitAsync(string id, ISipDialog dialog, MediaLeg media, CancellationToken ct)
+    {
+        using var hangup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // 相手が切ったら止める (re-INVITE は受けない。T.38 への切り替えは段階 5)
+        var watch = Task.Run(async () =>
+        {
+            await foreach (var e in dialog.Events.ReadAllAsync(CancellationToken.None))
+            {
+                if (e is SipEnded) break;
+                if (e is SipReoffered) await dialog.RejectReofferAsync(488, CancellationToken.None);
+            }
+            await hangup.CancelAsync();
+        }, CancellationToken.None);
+        var result = await FaxCall.RunAsync(media.Rtp, faxes.Create(new FaxOptions(Path.Combine(config.SpoolDir, TiffFile(id)), Sending: true)), hangup.Token);
+        await dialog.HangUpAsync(CancellationToken.None);
+        await watch;
+        return result.Success ? (Outcomes.FaxSent, result.Pages, null) : (Outcomes.FaxSendFailed, result.Pages, T30.Describe(result.Code));
     }
 
     void Finish(string id, string outcome, int? pages, string? error)
     {
-        lock (gate)
-            if (!sending.Remove(id)) return;
-        line.Release();
         // 画面と知らせは短い日本語にするので、元の文はここに残す
         if (error is not null) log.LogInformation("FAX {Id} を送れませんでした: {Error}", id, error);
         calls.FinishFax(id, outcome, pages, error, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());

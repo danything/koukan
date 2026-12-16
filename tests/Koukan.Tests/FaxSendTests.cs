@@ -1,14 +1,16 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Koukan.Ari;
 using Koukan.Data;
 using Koukan.Fax;
+using Koukan.Media.Rtp;
+using Koukan.Phones;
+using Koukan.Sip;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Koukan.Tests;
 
-/// <summary>FAX を送る流れ。画面の口 (/fax/send) から、偽の Asterisk (ARI) を相手に結果まで通す。PDFium の子は偽物 (sh)</summary>
+/// <summary>FAX を送る流れ。画面の口 (/fax/send) から、偽の HGW (SIP と RTP と FAX は偽物) を相手に結果まで通す。PDFium の子も偽物 (sh)</summary>
 [TestClass]
 [OSCondition(OperatingSystems.Linux)]
 public sealed class FaxSendTests
@@ -17,37 +19,52 @@ public sealed class FaxSendTests
 
     CancellationToken Ct => TestContext.CancellationToken;
 
+    /// <summary>HGW の答え (μ-law)</summary>
+    const string HgwAnswer = "v=0\r\no=- 1 1 IN IP4 192.168.1.1\r\ns=-\r\nc=IN IP4 192.168.1.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
+
     sealed class Rig : IAsyncDisposable
     {
-        public required FakeAri Ari { get; init; }
         public required AppHost Host { get; init; }
+        public required FakeUserAgent Ua { get; init; }
+        public required FakeFaxFactory Faxes { get; init; }
         public CallLog Log => Host.App.Services.GetRequiredService<CallLog>();
         public string Spool => Host.Config.Calls.SpoolDir;
         public List<Call> Completed { get; } = [];
         /// <summary>初めて Completed が呼ばれたら終わる。履歴の結果は TIFF を消して知らせる前に書かれるので、後片付けはこれで待つ</summary>
         public TaskCompletionSource FirstCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync() => await Host.DisposeAsync();
+
+        public async Task<(SipInvite Invite, FakeDialog Dialog)> NextInviteAsync(CancellationToken ct)
         {
-            await Host.DisposeAsync();
-            await Ari.DisposeAsync();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            return await Ua.Invites.Reader.ReadAsync(timeout.Token);
         }
     }
 
     async Task<Rig> StartAsync(string renderScript = """echo "page 1"; echo "page 2"; printf x > "$2" """)
     {
-        var ari = await FakeAri.StartAsync(Ct);
+        var ua = new FakeUserAgent();
+        var faxes = new FakeFaxFactory();
         var host = await AppHost.StartAsync(Ct,
-            c => c with { Ari = new AriConfig(new Uri(ari.Url + "/"), "ari", "secret", "koukan") },
-            b => b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", renderScript, "sh"], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance)));
-        var rig = new Rig { Ari = ari, Host = host };
+            c => c with { Phones = new PhoneConfig(["201"], ["201"], IPAddress.Loopback, null, "secrets", (10000, 10039), IPAddress.Parse("192.168.1.1"), "3") },
+            b =>
+            {
+                // HGW への登録 (本物の SIP の待ち受けを開く) は動かさない
+                foreach (var d in b.Services.Where(d => d.ImplementationType == typeof(HgwRegistration)).ToList()) b.Services.Remove(d);
+                b.Services.AddSingleton<ISipUserAgent>(ua);
+                b.Services.AddSingleton<IRtpSessionFactory>(new FakeRtpFactory());
+                b.Services.AddSingleton<IFaxSessionFactory>(faxes);
+                b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", renderScript, "sh"], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance));
+            });
+        var rig = new Rig { Host = host, Ua = ua, Faxes = faxes };
         host.App.Services.GetRequiredService<FaxSender>().Completed += call =>
         {
             lock (rig.Completed) rig.Completed.Add(call);
             rig.FirstCompleted.TrySetResult();
             return Task.CompletedTask;
         };
-        await ari.WaitConnectedAsync(Ct);
         // ログインしておく
         await host.FollowAsync("/", Ct);
         return rig;
@@ -70,12 +87,6 @@ public sealed class FaxSendTests
         }
         throw new AssertFailedException($"FAX が {outcome} になりませんでした: {rig.Log.Get(id)?.Outcome}");
     }
-
-    static string Varset(string id, string name, string value) =>
-        $$$"""{"type":"ChannelVarset","variable":"{{{name}}}","value":"{{{value}}}","channel":{"id":"{{{id}}}","state":"Up"}}""";
-
-    static string Destroyed(string id, int cause) =>
-        $$$"""{"type":"ChannelDestroyed","cause":{{{cause}}},"cause_txt":"x","channel":{"id":"{{{id}}}","state":"Down"}}""";
 
     [TestMethod]
     [DataRow("0312345678", "0312345678")]
@@ -109,20 +120,19 @@ public sealed class FaxSendTests
         Assert.IsTrue(pdf.AsSpan().StartsWith("%PDF-"u8));
         Assert.IsTrue(File.Exists(Path.Combine(rig.Spool, "fax", "out", $"{id}.tif")));
 
-        var originate = $"POST /channels?endpoint=Local%2F0312345678%40from-ext&app=koukan&appArgs=sendfax%2C{id}&channelId={id}&timeout=60";
-        await rig.Ari.WaitForAsync(originate, Ct);
-        Assert.AreEqual($$$"""{"variables":{"KOUKAN_OUTBOUND":"yes","KOUKAN_FAX":"{{{id}}}"}}""", rig.Ari.Bodies[originate]);
+        // HGW へ、登録と同じ名乗りと資格で INVITE する
+        var (invite, hgw) = await rig.NextInviteAsync(Ct);
+        Assert.AreEqual("sip:0312345678@192.168.1.1", invite.RequestUri);
+        Assert.AreEqual("3", invite.FromUser);
+        Assert.AreEqual("3", invite.Account!.User);
 
-        // 相手が出たら sendfax へ移す
-        await rig.Ari.SendAsync($$$"""{"type":"StasisStart","args":["sendfax","{{{id}}}"],"channel":{"id":"{{{id}}}","state":"Up"}}""", Ct);
-        await rig.Ari.WaitForAsync($"POST /channels/{id}/continue?context=sendfax&extension=s&priority=1", Ct);
-
-        // SendFAX は始めに失敗の値を書いてから、終わりに本当の値を書く
-        await rig.Ari.SendAsync(Varset(id, "FAXSTATUS", "FAILED"), Ct);
-        await rig.Ari.SendAsync(Varset(id, "FAXSTATUS", "SUCCESS"), Ct);
-        await rig.Ari.SendAsync(Varset(id, "FAXPAGES", "2"), Ct);
-        await rig.Ari.SendAsync(Varset(id, "FAXSTATUSSTRING", "OK"), Ct);
-        await rig.Ari.SendAsync(Destroyed(id, 16), Ct);
+        // 出たら TIFF を送る
+        hgw.Raise(new SipAnswered(HgwAnswer));
+        var (options, fax) = await rig.Faxes.NextAsync(Ct);
+        Assert.IsTrue(options.Sending);
+        Assert.AreEqual(Path.Combine(rig.Spool, "fax", "out", $"{id}.tif"), options.TiffPath);
+        fax.Complete(new FaxResult(true, 2, 0, null));
+        Assert.AreEqual("hangup", (await hgw.NextAsync(Ct)).Action);
 
         var call = await WaitOutcomeAsync(rig, id, Outcomes.FaxSent, Ct);
         await rig.FirstCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
@@ -136,70 +146,60 @@ public sealed class FaxSendTests
     }
 
     [TestMethod]
-    public async Task 回線は1つなので1通ずつ送り話し中と途中の失敗を残す()
+    public async Task 回線は1つなので1通ずつ送り話し中と途中で切れたのを残す()
     {
         await using var rig = await StartAsync();
         var pdf = "%PDF-1.4\n"u8.ToArray();
         using (var first = await SendAsync(rig, "0312345678", pdf, Ct)) Assert.AreEqual(HttpStatusCode.Redirect, first.StatusCode);
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0312345678", Ct);
+        var (_, busy) = await rig.NextInviteAsync(Ct);
         var firstId = rig.Log.ListFax().Single().Id;
         using (var second = await SendAsync(rig, "0451234567", pdf, Ct)) Assert.AreEqual(HttpStatusCode.Redirect, second.StatusCode);
         await Task.Delay(200, Ct);
-        Assert.DoesNotContain(r => r.StartsWith("POST /channels?endpoint=Local%2F0451234567", StringComparison.Ordinal), rig.Ari.Requests);
+        Assert.IsFalse(rig.Ua.Invites.Reader.TryRead(out _));
 
-        // 1 通目は話し中 (出ないまま cause 17)
-        await rig.Ari.SendAsync(Destroyed(firstId, 17), Ct);
+        // 1 通目は話し中
+        busy.Raise(new SipEnded(SipEndReason.Rejected, 486));
         await WaitOutcomeAsync(rig, firstId, Outcomes.FaxBusy, Ct);
 
         // 2 通目は出たが途中で切れた
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0451234567", Ct);
+        var (invite, hgw) = await rig.NextInviteAsync(Ct);
+        Assert.AreEqual("sip:0451234567@192.168.1.1", invite.RequestUri);
         var secondId = rig.Log.ListFax().Single(c => c.Number == "0451234567").Id;
-        await rig.Ari.SendAsync($$$"""{"type":"StasisStart","args":["sendfax","{{{secondId}}}"],"channel":{"id":"{{{secondId}}}","state":"Up"}}""", Ct);
-        await rig.Ari.SendAsync(Varset(secondId, "FAXSTATUS", "FAILED"), Ct);
-        await rig.Ari.SendAsync(Varset(secondId, "FAXPAGES", "1"), Ct);
-        await rig.Ari.SendAsync(Varset(secondId, "FAXSTATUSSTRING", "remote channel hungup"), Ct);
-        await rig.Ari.SendAsync(Destroyed(secondId, 16), Ct);
+        hgw.Raise(new SipAnswered(HgwAnswer));
+        await rig.Faxes.NextAsync(Ct);
+        hgw.Raise(new SipEnded(SipEndReason.RemoteHangUp));
         var call = await WaitOutcomeAsync(rig, secondId, Outcomes.FaxSendFailed, Ct);
-        Assert.AreEqual(1, call.Pages);
-        Assert.AreEqual("remote channel hungup", call.Error);
+        Assert.AreEqual(T30.Describe(49), call.Error);
     }
 
     [TestMethod]
-    public async Task 断られた発信は理由を残す()
-    {
-        await using var rig = await StartAsync();
-        using (var res = await SendAsync(rig, "0570123456", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
-        var id = rig.Log.ListFax().Single().Id;
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0570123456", Ct);
-        await rig.Ari.SendAsync(Destroyed(id, 21), Ct);
-        Assert.AreEqual("発信を断られました", (await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct)).Error);
-    }
-
-    [TestMethod]
-    public async Task sendfaxへ移せなければ切る()
+    public async Task 断られた発信と送れない番号は理由を残す()
     {
         await using var rig = await StartAsync();
         using (var res = await SendAsync(rig, "0312345678", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
         var id = rig.Log.ListFax().Single().Id;
-        rig.Ari.Failing[$"POST /channels/{id}/continue"] = true;
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0312345678", Ct);
-        await rig.Ari.SendAsync($$$"""{"type":"StasisStart","args":["sendfax","{{{id}}}"],"channel":{"id":"{{{id}}}","state":"Up"}}""", Ct);
-        await rig.Ari.WaitForAsync($"DELETE /channels/{id}", Ct);
-        await rig.Ari.SendAsync(Destroyed(id, 16), Ct);
-        await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct);
+        (await rig.NextInviteAsync(Ct)).Dialog.Raise(new SipEnded(SipEndReason.Rejected, 403));
+        Assert.AreEqual("発信を断られました", (await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct)).Error);
+
+        // 0570 は内線と同じ決まりで断り、HGW へ出さない
+        using (var res = await SendAsync(rig, "0570123456", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+        var blocked = rig.Log.ListFax().Single(c => c.Number == "0570123456").Id;
+        Assert.AreEqual("この番号には送れません", (await WaitOutcomeAsync(rig, blocked, Outcomes.FaxSendFailed, Ct)).Error);
+        Assert.IsFalse(rig.Ua.Invites.Reader.TryRead(out _));
     }
 
     [TestMethod]
     public async Task 発信が失敗しても回線を返して次を送る()
     {
         await using var rig = await StartAsync();
-        rig.Ari.Unreachable["Local/0312345678@from-ext"] = true;
+        rig.Ua.Unreachable.Add(new IPEndPoint(IPAddress.Parse("192.168.1.1"), 5060));
         using (var res = await SendAsync(rig, "0312345678", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
         var id = rig.Log.ListFax().Single().Id;
-        Assert.AreEqual("発信できませんでした", (await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct)).Error);
+        Assert.AreEqual("送れませんでした", (await WaitOutcomeAsync(rig, id, Outcomes.FaxSendFailed, Ct)).Error);
 
+        rig.Ua.Unreachable.Clear();
         using (var res = await SendAsync(rig, "0451234567", "%PDF-1.4\n"u8.ToArray(), Ct)) Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=Local%2F0451234567", Ct);
+        Assert.AreEqual("sip:0451234567@192.168.1.1", (await rig.NextInviteAsync(Ct)).Invite.RequestUri);
     }
 
     [TestMethod]
@@ -230,7 +230,7 @@ public sealed class FaxSendTests
         Assert.AreEqual("ページが多すぎます (51 ページ。50 ページまで)", await Rejected("0312345678", "%PDF-1.4\n"u8.ToArray()));
         Assert.IsEmpty(rig.Log.ListFax());
         Assert.IsEmpty(Directory.GetFiles(Path.Combine(rig.Spool, "fax", "out")));
-        Assert.DoesNotContain(r => r.StartsWith("POST /channels", StringComparison.Ordinal), rig.Ari.Requests);
+        Assert.IsFalse(rig.Ua.Invites.Reader.TryRead(out _));
     }
 
     [TestMethod]

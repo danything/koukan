@@ -4,19 +4,22 @@ using System.Threading.Channels;
 
 namespace Koukan.Sip;
 
-/// <summary>UDP の SIP (Asterisk とのトランク、段階 4 は HGW)。1 つのデータグラムに 1 つのメッセージ</summary>
+/// <summary>UDP の SIP (HGW)。1 つのデータグラムに 1 つのメッセージ</summary>
 public sealed class UdpSipTransport : ISipTransport
 {
     readonly Socket socket;
     readonly Channel<SipReceived> received = Channel.CreateBounded<SipReceived>(new BoundedChannelOptions(1024) { FullMode = BoundedChannelFullMode.DropWrite });
     readonly CancellationTokenSource stop = new();
     readonly Task loop;
+    readonly IPAddress? from;
 
-    /// <param name="bind">待ち受ける住所とポート (トランクは 127.0.0.1)。ポート 0 なら空いているもの</param>
-    public UdpSipTransport(IPEndPoint bind)
+    /// <param name="bind">待ち受ける住所とポート。ポート 0 なら空いているもの</param>
+    /// <param name="from">受ける送り主の住所 (HGW)。null なら誰からでも。ほかは読まずに捨てる</param>
+    public UdpSipTransport(IPEndPoint bind, IPAddress? from = null)
     {
         socket = new Socket(bind.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
         socket.Bind(bind);
+        this.from = from;
         LocalEndPoint = (IPEndPoint)socket.LocalEndPoint!;
         Host = LocalEndPoint.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{LocalEndPoint.Address}]" : LocalEndPoint.Address.ToString();
         loop = ReceiveLoopAsync();
@@ -51,6 +54,7 @@ public sealed class UdpSipTransport : ISipTransport
                 await Task.Delay(10, CancellationToken.None);
                 continue;
             }
+            if (from is not null && !((IPEndPoint)r.RemoteEndPoint).Address.Equals(from)) continue;
             if (SipWire.Parse(buffer.AsSpan(0, r.ReceivedBytes), datagram: true) is { } message)
                 received.Writer.TryWrite(new(message, new SipPeer(SipTransportKind.Udp, (IPEndPoint)r.RemoteEndPoint)));
         }

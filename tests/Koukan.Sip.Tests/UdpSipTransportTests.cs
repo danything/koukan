@@ -34,4 +34,20 @@ public sealed class UdpSipTransportTests
         var reply = await phone.ReceiveAsync(cts.Token);
         Assert.StartsWith("SIP/2.0 200 OK\r\n", Encoding.UTF8.GetString(reply.Buffer));
     }
+
+    [TestMethod]
+    [OSCondition(OperatingSystems.Linux)]
+    public async Task 送り主を決めたらほかからのものは捨てる()
+    {
+        await using var transport = new UdpSipTransport(new IPEndPoint(IPAddress.Loopback, 0), IPAddress.Parse("127.0.0.2"));
+        using var stranger = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var hgw = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0.2"), 0));
+        using var cts = new CancellationTokenSource(5000);
+        static byte[] Options(string id) => Encoding.UTF8.GetBytes(
+            $"OPTIONS sip:koukan@127.0.0.1 SIP/2.0\r\nVia: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK{id}\r\nFrom: <sip:a@b>;tag=1\r\nTo: <sip:koukan@127.0.0.1>\r\nCall-ID: {id}\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n");
+        await stranger.SendAsync(Options("s1"), transport.LocalEndPoint, cts.Token);
+        await hgw.SendAsync(Options("h1"), transport.LocalEndPoint, cts.Token);
+        var r = await transport.Received.ReadAsync(cts.Token);
+        Assert.AreEqual("h1", r.Message.Headers.Get("Call-ID"));
+    }
 }

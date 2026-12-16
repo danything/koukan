@@ -3,13 +3,13 @@ namespace Koukan.Data;
 /// <summary>着信 1 件 (call の行)。時刻は UNIX ミリ秒</summary>
 public sealed class Call
 {
-    /// <summary>HGW から来た channel の id (Asterisk の UNIQUEID)</summary>
+    /// <summary>着信か送った FAX の id (koukan が作る Guid)</summary>
     public string Id { get; set; } = "";
     public string Number { get; set; } = "";
     public string Name { get; set; } = "";
     public long StartedAt { get; set; }
     public long? EndedAt { get; set; }
-    /// <summary>出た内線 (PJSIP/201@koukan なら 201)</summary>
+    /// <summary>出た内線 (201 など)</summary>
     public string? AnsweredBy { get; set; }
     /// <summary><see cref="Outcomes"/> のどれか</summary>
     public string Outcome { get; set; } = Outcomes.Ringing;
@@ -30,7 +30,7 @@ public static class Outcomes
     /// <summary>誰も出ず、留守電も残さずに切れた</summary>
     public const string Missed = "missed";
     public const string Voicemail = "voicemail";
-    /// <summary>FAX を受けている (Asterisk の dialplan に渡した)</summary>
+    /// <summary>FAX を受けている</summary>
     public const string FaxReceiving = "fax-receiving";
     public const string Fax = "fax";
     /// <summary>FAX を受けようとしたが、ファイルが残らなかった</summary>

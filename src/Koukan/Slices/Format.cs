@@ -45,7 +45,7 @@ public static class Format
     };
 
     /// <summary>
-    /// FAX を送れなかったわけを短い日本語に。Asterisk の FAXSTATUSSTRING (spandsp の英語) と、FaxSender が切れた理由から書いた文を読む。
+    /// FAX を送れなかったわけを短い日本語に。spandsp の T.30 の完了の文 (英語) と、FaxSender が切れた理由から書いた文を読む。
     /// 当てはまらなければ null (画面は「送れず」だけ。元の文はログと DB に残る)
     /// </summary>
     public static string? FaxReason(string? error) => error?.ToLowerInvariant() switch
