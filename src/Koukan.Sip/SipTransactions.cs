@@ -32,6 +32,9 @@ internal interface ISipTransactionUser
 internal sealed class SipTransactionLayer : IAsyncDisposable
 {
     readonly Dictionary<SipTransportKind, ISipTransport> transports;
+    /// <summary>受けたトランザクションの数の上限</summary>
+    const int MaxServerTransactions = 1000;
+
     readonly Dictionary<string, SipServerTransaction> servers = [];
     readonly Dictionary<string, SipClientTransaction> clients = [];
     readonly Lock gate = new();
@@ -106,9 +109,23 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
                 return;
             }
             tx = new SipServerTransaction(this, key, r.Message, r.From);
-            lock (gate) servers[key] = tx;
+            lock (gate)
+            {
+                // 別々の branch を流し込まれても溜めすぎない (答えずに捨て、相手の再送に任せる)
+                if (servers.Count >= MaxServerTransactions) return;
+                servers[key] = tx;
+            }
             tx.Begin();
-            user!.OnRequest(tx);
+            try
+            {
+                user!.OnRequest(tx);
+            }
+            catch
+            {
+                // 答えないまま残さない (最終の応答のタイマーで消える)
+                if (!tx.IsFinal) _ = tx.RespondAsync(SipBuild.Response(m, 500, SipBuild.NewTag()), default).AsTask();
+                throw;
+            }
         }
         else
         {
@@ -208,7 +225,8 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
     /// 再送のタイマー (A・E・G) と、時間切れのタイマー (B・F・H) をまとめて回す。
     /// 間は T1 から倍にしていき、<paramref name="cap"/> で頭を打つ。確かなつながりでは再送しない
     /// </summary>
-    internal async Task RetransmitAsync(Func<SipMessage?> next, SipPeer to, TimeSpan cap, CancellationToken ct, Action timedOut)
+    /// <param name="atCap">真なら次の間を <paramref name="cap"/> にする (INVITE 以外の Proceeding は T2 ごと)</param>
+    internal async Task RetransmitAsync(Func<SipMessage?> next, SipPeer to, TimeSpan cap, CancellationToken ct, Action timedOut, Func<bool>? atCap = null)
     {
         var reliable = to.Transport == SipTransportKind.Tls;
         var started = Stopwatch.GetTimestamp();
@@ -221,7 +239,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
                 if (left <= TimeSpan.Zero) break;
                 await Task.Delay(reliable || interval > left ? left : interval, ct);
                 if (!reliable && Stopwatch.GetElapsedTime(started) < Timers.Timeout && next() is { } m) await SendQuietlyAsync(m, to);
-                interval = interval * 2 > cap ? cap : interval * 2;
+                interval = interval * 2 > cap || atCap?.Invoke() == true ? cap : interval * 2;
             }
             timedOut();
         }
@@ -324,7 +342,7 @@ internal sealed class SipServerTransaction
             _ = layer.AfterAsync(t.Timeout, timers.Token, Terminate);
         else
             // タイマー G (再送) と H (ACK を待つ)
-            _ = layer.RetransmitAsync(() => last, Peer, t.T2, timers.Token, Terminate);
+            _ = layer.RetransmitAsync(() => last, Peer, t.T2, timers.Token, TerminateIfCompleted);
     }
 
     internal void OnRetransmit()
@@ -360,6 +378,14 @@ internal sealed class SipServerTransaction
         }
     }
 
+    /// <summary>タイマー H (ACK が来なかった)。ACK と行き違って Confirmed なら、タイマー I に任せる</summary>
+    void TerminateIfCompleted()
+    {
+        lock (gate)
+            if (state != State.Completed) return;
+        Terminate();
+    }
+
     void Terminate()
     {
         lock (gate) state = State.Terminated;
@@ -379,6 +405,7 @@ internal sealed class SipClientTransaction
     readonly Action onFailed;
     readonly Lock gate = new();
     readonly CancellationTokenSource timers;
+    readonly CancellationToken timersToken;
     State state = State.Calling;
     SipMessage? ack;
 
@@ -391,6 +418,7 @@ internal sealed class SipClientTransaction
         Request = request;
         Peer = peer;
         timers = CancellationTokenSource.CreateLinkedTokenSource(layer.Stopping);
+        timersToken = timers.Token;
     }
 
     public SipMessage Request { get; }
@@ -400,6 +428,22 @@ internal sealed class SipClientTransaction
     bool IsInvite => Request.Method == "INVITE";
 
     bool Reliable => Peer.Transport == SipTransportKind.Tls;
+
+    /// <summary>
+    /// 最終の応答を待つのをやめて消す (応答も失敗も上へ渡さない)。
+    /// INVITE は 1xx の後に時間切れが無いので、CANCEL の後 64*T1 で 487 が来なければ UA が呼ぶ (RFC 3261 の 9.1)
+    /// </summary>
+    public void Abandon()
+    {
+        lock (gate)
+        {
+            if (state is not (State.Calling or State.Proceeding)) return;
+            state = State.Terminated;
+        }
+        StopTimers();
+        layer.Remove(key, this);
+        timers.Dispose();
+    }
 
     internal void Begin() => _ = RunAsync();
 
@@ -420,7 +464,15 @@ internal sealed class SipClientTransaction
         }
         // INVITE はタイマー A (頭打ちなし) と B、ほかは E (T2 で頭打ち) と F。どちらも最終の応答までの間だけ再送する
         var cap = IsInvite ? layer.Timers.Timeout : layer.Timers.T2;
-        await layer.RetransmitAsync(() => Resend(), Peer, cap, timers.Token, Fail);
+        await layer.RetransmitAsync(() => Resend(), Peer, cap, timersToken, Fail, () => !IsInvite && IsProceeding);
+    }
+
+    bool IsProceeding
+    {
+        get
+        {
+            lock (gate) return state == State.Proceeding;
+        }
     }
 
     SipMessage? Resend()

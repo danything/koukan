@@ -125,9 +125,9 @@ public sealed class SipTransactionTests
         transport.Deliver(Request("OPTIONS", "z9hG4bK7"));
         var tx = await Read(user.Requests);
         await tx.RespondAsync(SipBuild.Response(tx.Request, 200), default);
-        // タイマー J (64*T1) の後に消える。投げた 1 つ目は応答が無いまま残る
+        // 投げた 1 つ目には 500 を返し、どちらもタイマー J (64*T1) の後に消える
         await Task.Delay(Fast.Timeout * 2, TestContext.CancellationToken);
-        Assert.AreEqual(1, layer.Count);
+        Assert.AreEqual(0, layer.Count);
     }
 
     sealed class Throwing(User inner, Func<bool> shouldThrow) : ISipTransactionUser
