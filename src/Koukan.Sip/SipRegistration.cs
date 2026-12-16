@@ -59,7 +59,9 @@ public sealed class SipRegistration
                     Set(true, $"期限 {granted} 秒");
                     // 登録先は求めた期限を延ばせない (RFC 3261 の 10.3)
                     var half = TimeSpan.FromSeconds(Math.Min(granted, RequestedExpires) / 2.0);
-                    wait = half > timers.RetryBase ? half : timers.RetryBase;
+                    // 短い期限でも決めた待ち時間より詰めない。ただし期限が切れる前 (8 割) には送る
+                    var floor = TimeSpan.FromSeconds(granted * 0.8) < timers.RetryBase ? TimeSpan.FromSeconds(granted * 0.8) : timers.RetryBase;
+                    wait = half > floor ? half : floor;
                 }
                 else
                 {
