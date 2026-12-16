@@ -66,13 +66,9 @@ internal sealed class RtpSession : IRtpSession
         lock (_sendLock)
             lock (_receiveLock)
             {
+                // 投げたときは、渡されたコーデックは呼ぶ側のまま
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 var old = _parameters;
-                if (_disposed)
-                {
-                    // 渡されたコーデックはセッションのものなので捨てる
-                    if (!ReferenceEquals(old?.Codec, parameters.Codec)) parameters.Codec.Dispose();
-                    throw new ObjectDisposedException(nameof(RtpSession));
-                }
                 // 新しい文脈を先に作る (鍵が壊れていれば何も変えずに投げる)。鍵が同じなら ROC と窓を続ける
                 var sendKeep = SameKey(old?.SendKey, parameters.SendKey);
                 var receiveKeep = SameKey(old?.ReceiveKey, parameters.ReceiveKey);
@@ -139,9 +135,9 @@ internal sealed class RtpSession : IRtpSession
             timestamp = _timestamp;
         }
         var sent = 0;
+        using var timer = new PeriodicTimer(Frame);
         try
         {
-            using var timer = new PeriodicTimer(Frame);
             while (sent < DtmfFrames)
             {
                 sent++;
@@ -151,8 +147,12 @@ internal sealed class RtpSession : IRtpSession
         }
         finally
         {
-            // 止められても終わりは送る (相手の音が鳴りっぱなしにならないように)
-            for (var i = 0; i < 3; i++) SendDtmfPacket(payloadType, timestamp, code, step * sent, end: true, marker: false);
+            // 止められても終わりは 20 ms おきに 3 回送る (相手の音が鳴りっぱなしにならないように)
+            for (var i = 0; i < 3; i++)
+            {
+                if (i > 0) await timer.WaitForNextTickAsync(CancellationToken.None);
+                SendDtmfPacket(payloadType, timestamp, code, step * sent, end: true, marker: false);
+            }
             lock (_sendLock)
             {
                 _sendingDtmf = false;
