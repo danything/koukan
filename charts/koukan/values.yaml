@@ -23,7 +23,7 @@ oidc:
 # chart は Secret を作らない。名前だけを渡す (キーは README.md)
 secrets:
   koukan: koukan
-  # パスワード・内線の証明書 (キーは README.md)
+  # パスワード・内線の証明書
   sip: koukan-sip
 
 # 内線の SIP の TLS (koukan の 5061) の証明書の Secret (kubernetes.io/tls)。無いと koukan は起動しない
