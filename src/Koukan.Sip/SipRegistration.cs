@@ -46,6 +46,9 @@ public sealed class SipRegistration
     /// <summary>最後の 200 の Service-Route (RFC 3608)。発信の INVITE の Route にする。無ければ空</summary>
     public IReadOnlyList<string> ServiceRoute { get; private set; } = [];
 
+    /// <summary>最後の 200 の P-Associated-URI (RFC 3455) に登録した番号があるか。ヘッダーが無ければ true</summary>
+    public bool OwnsNumber { get; private set; } = true;
+
     bool everRegistered;
 
     /// <summary>止めるまで登録し続ける。止めると (一度でも登録できていれば) 登録を消すので、UA を閉じる前にこれの終わりを待つ</summary>
@@ -138,7 +141,11 @@ public sealed class SipRegistration
             var code = response.StatusCode;
             if (code is >= 200 and < 300)
             {
-                if (expires > 0) ServiceRoute = [.. response.Headers.GetAll("Service-Route").SelectMany(SipSyntax.SplitList)];
+                if (expires > 0)
+                {
+                    ServiceRoute = [.. response.Headers.GetAll("Service-Route").SelectMany(SipSyntax.SplitList)];
+                    OwnsNumber = Owns(response);
+                }
                 return (Granted(response, request) ?? expires, null, "200 で期限が 0");
             }
             // 期限が短すぎる (423) なら、Min-Expires で 1 回だけ送り直し、次からもそれを求める
@@ -184,6 +191,13 @@ public sealed class SipRegistration
         }
         if (auth is { } a) m.Headers.Add(a.Name, a.Value);
         return m;
+    }
+
+    /// <summary>P-Associated-URI が無いか、その sip: のユーザーか tel: の番号に登録した番号がある</summary>
+    bool Owns(SipMessage ok)
+    {
+        var uris = ok.Headers.GetAll("P-Associated-URI").SelectMany(SipSyntax.SplitList).Select(SipSyntax.ParseNameAddr).OfType<SipNameAddr>().ToList();
+        return uris.Count == 0 || uris.Any(a => (a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : SipSyntax.ParseUri(a.Uri)?.User) == account.User);
     }
 
     /// <summary>200 で認められた期限。こちらの Contact (ユーザー・住所・ポートで見る。1 つだけならそれ) の expires、無ければ Expires</summary>

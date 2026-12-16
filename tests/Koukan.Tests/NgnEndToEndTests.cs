@@ -90,6 +90,10 @@ public sealed partial class HgwEndToEndTests
     {
         await using var rig = await StartNgnAsync();
         await rig.Ngn.RegisteredAsync(Ct);
+        // 200 の P-Associated-URI に登録した番号がある
+        var line = rig.Host.App.Services.GetRequiredService<OutsideLine>();
+        for (var i = 0; i < 200 && line.Registration?.Registered != true; i++) await Task.Delay(25, Ct);
+        Assert.IsTrue(line.Registration!.Registered && line.Registration.OwnsNumber);
         await using var phone = await rig.Base.PhoneAsync(Ct);
         await phone.RegisterAsync(Ct);
 
@@ -107,11 +111,12 @@ public sealed partial class HgwEndToEndTests
         await rig.Ngn.AckAsync(incoming, ok, Ct);
         await BothWaysAsync(ngnMedia.Rtp, phoneMedia.Rtp);
 
-        // 話している間の 2 本目は鳴らさず 486。登録していない番号へは 404
+        // 話している間の 2 本目は鳴らさず 486。登録の Contact と番号かポートが違えば 404
         await using (var second = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
         {
             Assert.AreEqual(486, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", NgnNumber, second.Offer(), Ct), Ct)).StatusCode);
             Assert.AreEqual(404, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", "0399999999", second.Offer(), Ct), Ct)).StatusCode);
+            Assert.AreEqual(404, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", NgnNumber, second.Offer(), Ct, port: 5070), Ct)).StatusCode);
         }
         await rig.Ngn.ByeAsync(incoming, ok, Ct);
         await phone.NextRequestAsync("BYE", Ct);
@@ -243,6 +248,7 @@ public sealed partial class HgwEndToEndTests
                         var res = SipBuild.Response(m, 200);
                         res.Headers.Add("Contact", $"{m.Headers.Get("Contact")};expires=3600");
                         res.Headers.Add("Service-Route", ServiceRoute);
+                        res.Headers.Add("P-Associated-URI", $"<sip:{NgnNumber}@{NgnDomain}>, <tel:{NgnNumber}>");
                         if (m.Headers.Get("Expires") != "0") Interlocked.Increment(ref registered);
                         await transport.SendAsync(res, Koukan, stop.Token);
                         continue;
@@ -322,9 +328,9 @@ public sealed partial class HgwEndToEndTests
         }
 
         /// <summary>koukan へ着信を作る。Request-URI は登録の Contact、To は番号。番号は P-Asserted-Identity で渡す</summary>
-        public async Task<SipMessage> InviteAsync(string from, string to, string sdp, CancellationToken ct)
+        public async Task<SipMessage> InviteAsync(string from, string to, string sdp, CancellationToken ct, int port = 5060)
         {
-            var m = new SipMessage { Method = "INVITE", RequestUri = $"sip:{to}@127.0.5.4:5060" };
+            var m = new SipMessage { Method = "INVITE", RequestUri = $"sip:{to}@127.0.5.4:{port}" };
             m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.5.2:5060;branch={SipBuild.NewBranch()}");
             m.Headers.Add("Max-Forwards", "70");
             m.Headers.Add("From", $"<sip:{from}@{NgnDomain}>;tag={SipBuild.NewTag()}");
