@@ -176,7 +176,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 
 | 項目 | koukan | 根拠 |
 |---|---|---|
-| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP をしない (網は DHCPINFORM を受けず、住所を付けるにはホストの権限が要る)。自分の住所、SIP サーバ (option 120)、番号とドメインは `NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` で渡す (ホストの DHCP が受けた値を写す)。`SIP_ADDRESS` は LAN の側のまま。網へは SIP も RTP も `NGN_ADDRESS` から送る。UDP は `NGN_PROXY` からだけ受ける。ONU の側の経路は既定経路にせず、網の宛先への経路は option 121 で受ける | [資料] 3.3.1、[UNI] 本編の表 B-1・B-2、公開の実装 (番号とドメイン) |
+| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP をしない (網は DHCPINFORM を受けず、住所を付けるにはホストの権限が要る)。自分の住所、SIP サーバ (option 120)、番号とドメインは `NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` で渡す (ホストの DHCP が受けた値を写す)。`SIP_ADDRESS` は LAN の側のまま。網へは SIP も RTP も `NGN_ADDRESS` から送る。SIP は `NGN_PROXY` からだけ受ける (RTP は SDP の相手から来る)。ONU の側の経路は既定経路にせず、網の宛先への経路は option 121 で受ける | [資料] 3.3.1、[UNI] 本編の表 B-1・B-2、公開の実装 (番号とドメイン) |
 | SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
 | 優先度 | SIP と、音声の RTP に DSCP 46 (最優先クラス) を付ける。m=audio は sendrecv でしか張らない (保留も音を送る) | [資料] 7.5.2〜7.5.4、[UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
 | 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は網が指す値に合わせ、423 には Min-Expires で送り直す。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
