@@ -1,4 +1,5 @@
 {{- $sel := dict "root" . "component" "koukan" }}
+{{- if not (has .Values.line (list "hgw" "ngn")) }}{{ fail "line は hgw か ngn" }}{{ end }}
 # koukan (.NET)。HGW の内線として登録し、内線と HGW の間をつなぐので hostNetwork で動かす (docs/architecture.md)。
 # ノードで待つのは port (画面)・5061/TCP (内線の TLS)・5060/UDP (HGW の SIP)・10000〜10039/UDP (RTP)
 apiVersion: apps/v1
