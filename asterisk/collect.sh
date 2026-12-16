@@ -23,5 +23,14 @@ done | sort -u | while read -r so; do
   esac
 done
 
+# Debian から写したライブラリの著作権の表示
+for so in "$out$lib"/*; do
+  pkg=$(dpkg -S "$(basename "$so")" 2>/dev/null | head -n 1 | cut -d: -f1)
+  if [ -n "$pkg" ]; then
+    mkdir -p "$out/licenses/debian/$pkg"
+    cp "/usr/share/doc/$pkg/copyright" "$out/licenses/debian/$pkg/"
+  fi
+done
+
 # デバッグの情報を落とす (Asterisk と同梱の pjproject は落とさずに入る)
 strip --strip-unneeded "$out/usr/sbin/asterisk" "$out"/usr/lib/asterisk/modules/*.so "$out$lib"/libasterisk*.so.*
