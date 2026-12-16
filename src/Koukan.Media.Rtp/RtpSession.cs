@@ -66,16 +66,37 @@ internal sealed class RtpSession : IRtpSession
         lock (_sendLock)
             lock (_receiveLock)
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
                 var old = _parameters;
-                if (old is not null && !ReferenceEquals(old.Codec, parameters.Codec)) old.Codec.Dispose();
+                if (_disposed)
+                {
+                    // 渡されたコーデックはセッションのものなので捨てる
+                    if (!ReferenceEquals(old?.Codec, parameters.Codec)) parameters.Codec.Dispose();
+                    throw new ObjectDisposedException(nameof(RtpSession));
+                }
+                // 新しい文脈を先に作る (鍵が壊れていれば何も変えずに投げる)。鍵が同じなら ROC と窓を続ける
+                var sendKeep = SameKey(old?.SendKey, parameters.SendKey);
+                var receiveKeep = SameKey(old?.ReceiveKey, parameters.ReceiveKey);
+                var send = sendKeep ? _sendSrtp : Create(parameters.SendKey);
+                SrtpContext? receive;
+                try
+                {
+                    receive = receiveKeep ? _receiveSrtp : Create(parameters.ReceiveKey);
+                }
+                catch
+                {
+                    if (!sendKeep) send?.Dispose();
+                    throw;
+                }
+                if (!sendKeep) _sendSrtp?.Dispose();
+                if (!receiveKeep) _receiveSrtp?.Dispose();
+                _sendSrtp = send;
+                _receiveSrtp = receive;
                 if (old is null || !ReferenceEquals(old.Codec, parameters.Codec) || old.PayloadType != parameters.PayloadType)
                 {
                     _jitter.Reset();
                     _pcmCount = 0;
                 }
-                if (!SameKey(old?.SendKey, parameters.SendKey)) Replace(ref _sendSrtp, parameters.SendKey);
-                if (!SameKey(old?.ReceiveKey, parameters.ReceiveKey)) Replace(ref _receiveSrtp, parameters.ReceiveKey);
+                if (old is not null && !ReferenceEquals(old.Codec, parameters.Codec)) old.Codec.Dispose();
                 _remote = parameters.Remote;
                 _parameters = parameters;
             }
@@ -85,11 +106,7 @@ internal sealed class RtpSession : IRtpSession
         a is null ? b is null
         : b is not null && a.Suite == b.Suite && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
 
-    static void Replace(ref SrtpContext? context, SrtpKey? key)
-    {
-        context?.Dispose();
-        context = key is null ? null : new SrtpContext(key);
-    }
+    static SrtpContext? Create(SrtpKey? key) => key is null ? null : new SrtpContext(key);
 
     public void Send(ReadOnlySpan<short> frame)
     {
@@ -121,24 +138,26 @@ internal sealed class RtpSession : IRtpSession
             step = p.Codec.Info.TimestampStep;
             timestamp = _timestamp;
         }
+        var sent = 0;
         try
         {
             using var timer = new PeriodicTimer(Frame);
-            for (var i = 1; i <= DtmfFrames; i++)
+            while (sent < DtmfFrames)
             {
-                SendDtmfPacket(payloadType, timestamp, code, step * i, end: false, marker: i == 1);
+                sent++;
+                SendDtmfPacket(payloadType, timestamp, code, step * sent, end: false, marker: sent == 1);
                 await timer.WaitForNextTickAsync(ct);
             }
         }
         finally
         {
             // 止められても終わりは送る (相手の音が鳴りっぱなしにならないように)
-            for (var i = 0; i < 3; i++) SendDtmfPacket(payloadType, timestamp, code, step * DtmfFrames, end: true, marker: false);
+            for (var i = 0; i < 3; i++) SendDtmfPacket(payloadType, timestamp, code, step * sent, end: true, marker: false);
             lock (_sendLock)
             {
                 _sendingDtmf = false;
                 // 音の timestamp を DTMF の終わりより後にする (Send が呼ばれていなかったとき)
-                var end = timestamp + (uint)(step * DtmfFrames);
+                var end = timestamp + (uint)(step * sent);
                 if ((int)(_timestamp - end) < 0) _timestamp = end;
             }
         }
@@ -249,6 +268,8 @@ internal sealed class RtpSession : IRtpSession
     void Receive(Span<byte> data, IPEndPoint from)
     {
         if (_parameters is not { } p || _disposed) return;
+        // 平文は SDP の相手からだけ受ける (Asterisk と HGW は NAT の内側にいない)
+        if (_receiveSrtp is null && !from.Address.Equals(p.Remote.Address)) return;
         var length = data.Length;
         if (_receiveSrtp is not null && !_receiveSrtp.Unprotect(data, out length)) return;
         if (!RtpPacket.TryRead(data[..length], out var header, out var range)) return;
@@ -273,8 +294,8 @@ internal sealed class RtpSession : IRtpSession
             }
         }
         else return;
-        // symmetric RTP: 確かめて受けたパケットの送り元へ送り返す
-        if (!from.Equals(_remote)) _remote = from;
+        // symmetric RTP: SRTP で確かめたパケットの送り元へ送り返す。平文は偽の送り元で乗っ取れるので SDP の住所のまま
+        if (_receiveSrtp is not null && !from.Equals(_remote)) _remote = from;
     }
 
     public async ValueTask DisposeAsync()

@@ -55,8 +55,18 @@ public sealed class JitterBufferTests
     public void 溜まりすぎたら古いものを捨てる()
     {
         var buffer = new JitterBuffer();
-        Push(buffer, [.. Enumerable.Range(1, 15)]);
+        Push(buffer, 1, 2, 3);
+        Assert.AreEqual("1", Pop(buffer));
+        Push(buffer, [.. Enumerable.Range(4, 12)]);
         Assert.AreEqual("6 7", Pop(buffer, 2));
+    }
+
+    [TestMethod]
+    public void 出し始める前も溜めすぎない()
+    {
+        var buffer = new JitterBuffer();
+        Push(buffer, [.. Enumerable.Range(0, 1000).Select(i => i * 100)]);
+        Assert.IsLessThanOrEqualTo(JitterBuffer.MaxDepth, buffer.Count);
     }
 
     [TestMethod]

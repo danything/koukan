@@ -21,6 +21,9 @@ internal sealed class JitterBuffer
     ushort _next;
     ushort _last;
 
+    /// <summary>溜めているパケットの数</summary>
+    public int Count => _packets.Count;
+
     public void Reset()
     {
         _packets.Clear();
@@ -30,6 +33,8 @@ internal sealed class JitterBuffer
 
     public void Push(ushort seq, ReadOnlySpan<byte> payload)
     {
+        // 出し始める前 (読む側がまだ居ない) も溜めすぎない
+        if (!_started && _packets.Count >= MaxDepth) Reset();
         if (_started)
         {
             var d = (short)(seq - _next);

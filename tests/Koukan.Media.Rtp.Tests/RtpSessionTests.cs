@@ -11,7 +11,7 @@ public sealed class RtpSessionTests
     const int PayloadType = 96;
     const int DtmfPayloadType = 101;
 
-    static readonly RtpSessionFactory Factory = new(41000, 41999);
+    static readonly RtpSessionFactory Factory = new(21000, 21999);
 
     public TestContext TestContext { get; set; } = null!;
 
@@ -82,17 +82,20 @@ public sealed class RtpSessionTests
     public Task 鍵が違えば届かない() => Talk(Key(1), Key(2), "");
 
     [TestMethod]
-    public async Task 届いた住所に送り返す()
+    [DataRow(true, "7 8 9")]
+    [DataRow(false, "")]
+    public async Task SRTPなら届いた住所に送り返す(bool srtp, string expected)
     {
         await using var a = await Open();
         await using var b = await Open();
-        a.Configure(Parameters(b.LocalEndPoint));
-        // b は相手の住所を知らない (届かない先) が、a から届けば a へ返す
-        b.Configure(Parameters(new IPEndPoint(IPAddress.Loopback, 9)));
+        SrtpKey? key = srtp ? Key(4) : null;
+        a.Configure(Parameters(b.LocalEndPoint, send: key, receive: key));
+        // b は相手の住所を知らない (届かない先)。SRTP で a から届けば a へ返す。平文は SDP の住所のまま
+        b.Configure(Parameters(new IPEndPoint(IPAddress.Loopback, 9), send: key, receive: key));
         for (short i = 1; i <= 3; i++) a.Send(Frame(i));
-        await ReadSound(b, 1);
+        Assert.AreEqual("1", string.Join(" ", await ReadSound(b, 1)));
         for (short i = 7; i <= 9; i++) b.Send(Frame(i));
-        Assert.AreEqual("7 8 9", string.Join(" ", await ReadSound(a, 3)));
+        Assert.AreEqual(expected, string.Join(" ", await ReadSound(a, 3)));
     }
 
     [TestMethod]
@@ -149,12 +152,25 @@ public sealed class RtpSessionTests
     }
 
     [TestMethod]
+    public async Task 鍵が壊れていれば前の設定のまま()
+    {
+        var first = new TestCodec();
+        await using var session = await Open();
+        var remote = new IPEndPoint(IPAddress.Loopback, 9);
+        session.Configure(Parameters(remote, first, send: Key(1)));
+        var broken = new SrtpKey(SrtpSuite.AesCm128HmacSha1_80, new byte[15], new byte[14]);
+        Assert.ThrowsExactly<ArgumentException>(() => session.Configure(Parameters(remote, new TestCodec(), send: Key(2), receive: broken)));
+        Assert.AreEqual(0, first.Disposed);
+        session.Send(Frame(1));
+    }
+
+    [TestMethod]
     public async Task 範囲の偶数のポートを使い_無くなれば断る()
     {
-        var factory = new RtpSessionFactory(40011, 40014);
+        var factory = new RtpSessionFactory(20011, 20014);
         await using var a = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
         await using var b = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
-        Assert.AreSequenceEqual(new[] { 40012, 40014 }, new[] { a.LocalEndPoint.Port, b.LocalEndPoint.Port }.Order());
+        Assert.AreSequenceEqual(new[] { 20012, 20014 }, new[] { a.LocalEndPoint.Port, b.LocalEndPoint.Port }.Order());
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken).AsTask());
     }
 }
