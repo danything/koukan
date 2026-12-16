@@ -22,63 +22,43 @@
 ## 構成
 
 ```
-HGW ──SIP/UDP・G.711──▶ Asterisk
-                          │  ▲
-       ARI・SIP トランク   │  │  (127.0.0.1、μ-law)
-                          ▼  │
-                    koukan (.NET) ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
-                     │                                (プッシュは Acrobits の SIPIS)
-                     ├ 内線の登録と通話 (Opus と μ-law の変換)
-                     ├ 着信の流れを決める。留守電の案内と録音 (外部メディアの WebSocket)
-                     ├ 留守電・FAX を受けて PWA に通知 (Web Push)
-                     └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
+HGW ──SIP/UDP・μ-law──▶ koukan (.NET) ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
+                         │                                (プッシュは Acrobits の SIPIS)
+                         ├ HGW の内線として登録し、着信と発信をつなぐ (Opus と μ-law の変換)
+                         ├ 着信の流れ・留守電の案内と録音・FAX (spandsp)
+                         ├ 留守電・FAX を受けて PWA に通知 (Web Push)
+                         └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
 ```
 
-- Asterisk と koukan は別の Pod にし、どちらも `hostNetwork` にする (SIP と RTP を NAT させない)
-- 録音と FAX のファイルは同じ PVC に置く
+- koukan は 1 つの Pod で `hostNetwork` にする (SIP と RTP を NAT させない)
+- 録音と FAX のファイルは PVC (`SPOOL_DIR`) に置く
 
 ### 着信の流れ
 
-HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図する。内線は koukan が持ち、Asterisk からは SIP トランクの先に見える。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
-
-1. HGW からの着信は dialplan の Stasis で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (`PJSIP/<内線>@koukan` を originate。koukan は内線の登録先を全部呼ぶ。出たら `dial,<着信の id>` を付けて Stasis に入る)
-2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
+1. HGW からの INVITE (送り主が `HGW_ADDRESS` のもの) を着信にする。koukan は鳴らし (180)、内線 (`EXTENSIONS`、既定 201〜204) の登録先を全部同時に呼ぶ
+2. 最初に出た内線と HGW の側をつなぎ (200)、ほかの内線は取り消す
 3. `RING_SECONDS` (既定 20 秒。FAX の送り手が諦める前に留守電に出る) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て留守電にする ([下](#留守電))
-4. FAX は Asterisk が聞き分ける (HGW の endpoint の `fax_detect`。内線と話している間も留守電の間も効く)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する。koukan は内線を切る
-5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする。緊急通報の後はその内線だけ切って呼び直す)。koukan が止まっていた間に終わらなかった着信は、次の起動で不在 (FAX は失敗) にし、Stasis に残った鳴っている channel は切る
+4. 出た後は HGW の側の届いた音をずっと FAX の CNG の聞き分けに渡す。聞き分けたら内線を切って (留守電なら止めて) spandsp で `fax/<id>.tif` に受ける
+5. 着信が終わったら結果を決めて履歴 (SQLite) に書く。FAX を受けられたら FAX (留守電の途中なら録った WAV は消す)、1 秒以上の WAV があれば留守電 (FAX を受けられなかったときも)、FAX を受けられず WAV も無ければ FAX の失敗、内線とつながっていれば応答、どれでもなければ不在。koukan が止まっていた間に終わらなかった着信は、次の起動で不在 (FAX は失敗) にする
 
-Asterisk との決まり (アプリの名前・ファイルの置き場所・FAX を送る道) は [asterisk.md](asterisk.md#koukan-とつなぐ)。
-
-`fax/`・`fax/out/`・`voicemail/` のフォルダは koukan が起動のときに作る (空の PVC には無く、無いと FAX を受けられない)。`fax/` には Asterisk (別の uid) が書くので、作るときにグループも書けるようにする (2775。Pod の fsGroup をそろえる)。
+`fax/`・`fax/out/`・`voicemail/` のフォルダは koukan が起動のときに作る (空の PVC には無い)。
 
 ### 留守電
 
-1. 着信に出て、ARI の外部メディア (`POST /channels/externalMedia`) で WebSocket の channel を作る (`transport=websocket`・`encapsulation=none`・`connection_type=server`・`format=ulaw`・`transport_data=f(json)`、`data=media,<着信の id>` が Stasis の引数になる)。koukan は返事の `MEDIA_WEBSOCKET_CONNECTION_ID` で Asterisk の `/media/<id>` (ARI と同じ HTTP の口) につなぐ。その channel が Stasis に入ったら、着信と同じ bridge に入れる
-2. bridge に入れ終えたら (その前に送った音は流れない)、案内 (`GREETING`) と「ピー」(1 kHz・0.5 秒。コードで作る) を送り、`{"command":"MARK_MEDIA"}` を送る。`MEDIA_MARK_PROCESSED` (流し終えた) から届く音を録る。μ-law を 16 bit の PCM に直し、`voicemail/<id>.wav` (8 kHz・mono) に書く
-3. 録り終えるのは、`VOICEMAIL_MAX_SECONDS`・無音 10 秒 (μ-law を直した値の平均の大きさが 256 未満)・`#` (WebSocket の `DTMF_END`)。終えたら着信を切る。着信が Stasis を出たら (相手が切った・FAX) WebSocket の channel を切る。着信の channel が無くなったら、WAV を閉じ終える (書くのを止めて頭に大きさを書く) のを待ってから、ファイルで結果を決める
-4. 外部メディアが作れない・つながらない (5 秒)・bridge に入れられないときは、両方を切る (不在)
+1. 着信に出て、HGW の側の RTP で案内 (`GREETING`) と「ピー」(1 kHz・0.5 秒。コードで作る) を送る
+2. 送り終えてから届く音を録る。μ-law を 16 bit の PCM に直し、`voicemail/<id>.wav` (8 kHz・mono) に書く
+3. 録り終えるのは、`VOICEMAIL_MAX_SECONDS`・無音 10 秒 (16 bit の値の絶対値の平均が 256 未満)・`#` (telephone-event)・相手が切ったとき。終えたら着信を切り、WAV の頭に大きさを書いて閉じる
 
-`GREETING` は 8 kHz の μ-law の生のファイル (Asterisk の `.ulaw`)。既定はイメージに入れた `vm-intro.ulaw` (core-sounds-ja。CC BY-SA 3.0 の表示もイメージに入れる)。
+`GREETING` は 8 kHz の μ-law の生のファイル。既定はイメージに入れた `vm-intro.ulaw` (asterisk-core-sounds-ja。CC BY-SA 3.0 の表示もイメージに入れる)。
 
-Asterisk の `chan_websocket` (と、それが要る `res_websocket_client`) を使う。音の間合い (20 ms ごと) は `chan_websocket` が持つ。koukan は 160 バイト (20 ms) の倍数を 1 秒ずつのメッセージで送る (端は捨てられるので無音で埋める)。待ち行列は 20 秒ほどで、満杯で届いた音は捨てられるので、`MEDIA_XOFF` から `MEDIA_XON` までは送らない。着信と WebSocket の 2 つだけの bridge は相手の音をそのまま渡すので、相手の RTP が止まると何も届かず、長さも無音も数えられない。なので koukan は時計でも切る (案内の長さ + 2 秒 + `VOICEMAIL_MAX_SECONDS`)。
-
-RTP と音の扱い:
-
-| 方法 | 決め手 |
-|---|---|
-| 外部メディアの WebSocket (`chan_websocket`) と自前 (μ-law の表と WAV の頭、50 行ほど) | 決めたもの。`ClientWebSocket` は ARI で使っている。間合いと揺らぎは Asterisk がする。koukan はポートを開けない |
-| 外部メディアの RTP (`chan_rtp`) と自前 | RTP の頭・20 ms ごとに送る時計・届く順の入れ替わりを自前で持つ。UDP のポートを決めて開ける |
-| AudioSocket (`chan_audiosocket`) | Asterisk から koukan へつなぐので koukan が TCP で待つ。PCM だけで、送る間合いは koukan が持つ |
-| SIPSorcery (★2.0k) | 追加の利用制限があり AGPL と両立しない (依存の SIP の行と同じ) |
-| NAudio.Core (MIT、★6.3k、3.3.0 は 2026 年 10 月) | G.711 と WAV を書く部品はあるが、使うのは表 1 つと頭 44 バイトだけ |
-| GroovyG711 (LGPL-3.0、2018 年から止まっている)・Asterisk.Sdk.VoiceAi.AudioSocket (MIT、2026 年 5 月が最後、ソースの置き場が見えない) | 止まっている・中が確かめられない |
+RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので、相手の RTP が止まっても長さと無音を数えられる。
 
 ### FAX を送る
 
 1. 画面で PDF か画像を選び (1 ファイル 20 MB・50 ページまで)、宛先の番号を入れる。画像はブラウザの canvas で JPEG にして送る (サーバーは画像を読まない)
 2. koukan は JPEG を 1 枚の PDF に包み (DCTDecode。描き直さない)、PDF を PDFium で 1 ページずつ絵にする (204×196 dpi、幅 1728 点、灰色。横長のページは 90° 回して縦にする)。イメージにフォントは入れないので、フォントを埋め込んでいない PDF は字が出ない。PDFium は koukan 自身を別のプロセスとして起こして動かし、壊れた PDF で落ちても、時間 (1 ページ 10 秒) を超えても、koukan は落ちない
 3. しきい値 (128、固定) で白黒にし (文字がにじまない。送るのは文書が主なので、写真のためのディザは入れない)、圧縮しない TIFF を書く (幅 1728、XResolution 204、YResolution 196、ResolutionUnit inch)。符号は spandsp が相手と決めた方式で付け直す
-4. ARI で `Local/<番号>@from-ext` へ発信し、内線と同じ決まり (010 などを断る) を通して、つながったら `SendFAX` する ([asterisk.md](asterisk.md#koukan-とつなぐ))。結果 (送れた・話し中・失敗、ページ数) は履歴に残し、Web Push で知らせる
+4. 内線と同じ決まり (010 などを断る) を通して HGW へ INVITE し (60 秒で取り消す)、出たら spandsp で送る。結果 (送れた・話し中・失敗、ページ数) は履歴に残し、Web Push で知らせる
 5. 宛先は 0 で始まる 10 桁か 11 桁の番号だけ受け付ける (緊急通報・内線には送らない)
 6. 回線は 1 つなので、1 通ずつ送る。ファイルの失敗 (PDF でない・ページが多い・時間切れ) はその場で画面に返し、履歴には残さない。送った PDF は `fax/out/<id>.pdf` に残して画面から開け (消す決まりは容量が気になったら作る)、TIFF は送り終えたら消す。送っている途中で koukan が止まったものは、次の起動で失敗にする
 
@@ -130,7 +110,7 @@ RTP と音の扱い:
 
 内線は 2 から始める。1 から始めると、110・119 などの特番とぶつかる。
 
-緊急通報 (110・118・119。184・186 付きも) は必ず外へ通し、自動で掛け直す動きは入れない (端末設備等規則。[法律と認証](legal.md))。かけた後 30 分 (切れたときから数える) は、緊急機関からの呼び返しに出るため、着信を留守電に回さず、相手が切るまで内線を鳴らし続ける。時刻は dialplan が AstDB の `koukan/emergency` に残し、`Stasis(koukan,incoming,emergency=1)` で koukan に伝える (Asterisk を起動し直すと消える)。
+緊急通報 (110・118・119。184・186 付きも) は必ず外へ通し、自動で掛け直す動きは入れない (端末設備等規則。[法律と認証](legal.md))。かけた後 30 分 (切れたときから数える) は、緊急機関からの呼び返しに出るため、着信を留守電に回さず、相手が切るまで内線を鳴らし続ける。時刻は koukan の DB (SQLite の `setting` の `emergency`) に残す (起動し直しても消えない)。
 
 ## 音声のコーデック
 
@@ -151,8 +131,8 @@ RTP と音の扱い:
 | 0 | 全部。dialplan も留守電も FAX も設定ファイルで書く | なし |
 | 1 | SIP・RTP・FAX | ARI で着信の流れを決める。画面、OIDC、Web Push |
 | 2 | SIP・RTP・FAX | 留守電の音 (ARI の外部メディアの WebSocket で受けて送る)。案内、録音 ([上](#留守電)) |
-| 3 (今) | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
-| 4 | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
+| 3 | HGW との接続と FAX | 内線 (TLS・SRTP、登録の受け付け) |
+| 4 (今) | なし | HGW との接続。FAX は spandsp を P/Invoke で呼ぶ |
 | 5 | なし | HGW を通さず、ひかり電話に直接つなぐ (ONU の先で NTT の技術的条件に合わせる)。NTT の適合検査を受ける ([下](#段階-5-ひかり電話に直接つなぐ)) |
 
 段階は順に進め、それぞれ手元で通して確かめてから出す。前の段階のための設定やコードは残さない (戻すときは git revert)。
@@ -168,20 +148,18 @@ RTP と音の扱い:
 | Koukan.Sip | `ISipTransport` (UDP・TLS)、`SipMessage`、`IRegistrar`、`ISipUserAgent` と `ISipDialog`。SDP は文字列で渡す | なし |
 | Koukan.Media.Rtp | `IRtpSession` (RTP・SRTP・揺らぎ・DTMF) | Codecs |
 | Koukan.Fax | `IFaxSession`・`IFaxToneDetector` (spandsp の T.30) | Codecs |
-| Koukan | 通話の制御 (上をつなぐ)、ARI、画面 | 全部 |
+| Koukan | 通話の制御 (上をつなぐ)、画面 | 全部 |
 
 - テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `build`)
 
-段階 3 の Asterisk とのつなぎ: localhost の SIP トランク ([asterisk.md](asterisk.md#koukan-とつなぐ))。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。
-
 ### 段階 4 の作り
 
-Asterisk が今していることを koukan に移し、Asterisk に関わるもの (設定・イメージ・CI・chart・ARI のコード・asterisk.md と、README とこの設計の記述) を全部消す。asterisk.md の「開通してから確かめること」は koukan の言葉 (ログ・SQLite・環境変数) に直して docs/hgw.md に移す。
+Asterisk がしていたことを koukan に移し、Asterisk に関わるものは全部消した。回線が来てから確かめることは [hgw.md](hgw.md)。
 
 - HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After か、30 秒から倍にして 10 分までの待ち時間の後に登録し直す (32 条の 4)。HGW への INVITE も 401・407 に答え、From は `HGW_USER` にする
 - UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)
 - HGW との RTP は μ-law と telephone-event の RTP/AVP。ポートは内線と同じ `RTP_PORTS` から取り、HGW から来たものだけ受ける
-- dialplan の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す。緊急通報をかけたときと切れたときの時刻は SQLite に残す
+- 番号の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す。緊急通報をかけたときと切れたときの時刻は SQLite に残す
 - 留守電は HGW の側の RTP で案内と「ピー」を送り、届いた音を WAV に録る
 - FAX は HGW の側の届いた音を、出た後はずっと `IFaxToneDetector` に渡し、CNG を聞いたら内線を切って (留守電なら止めて) `IFaxSession` (ECM あり) で受ける。送るときは HGW へ INVITE し (60 秒で CANCEL)、出たら `IFaxSession` で送る
 - 着信の id は koukan が作る (Guid。ファイル名に使うので、外から来る Call-ID は使わない)
@@ -215,15 +193,6 @@ Asterisk が今していることを koukan に移し、Asterisk に関わるも
 2. NTT に事前相談し、適合検査を申し込む ([法律と認証](legal.md#ひかり電話に直接つなぐとき))。合格してから HGW を外す。インターネットの側も、HGW の代わりのルーターが要る
 3. 回線でしか確かめられないこと: HGW 以外の機械にも DHCP が番号を返すか、REGISTER と INVITE の実物、ふくそうの信号 (記入要領の例では Warning 399) と緊急の呼び返しの見分け方
 
-## Asterisk のイメージ
-
-`asterisk/Dockerfile` で Asterisk をソースから組み、`ghcr.io/danything/koukan-asterisk` に置く。設定は `asterisk/config/` で、家ごとの値とパスワードは Git の外 (`/run/secrets/koukan/`) から `#include` で読む。使い方は [asterisk.md](asterisk.md)。
-
-- 入れるモジュールは要るものだけ (pjsip・μ-law・FAX・ARI と外部メディアの WebSocket)。留守電 (app_voicemail) と音のファイルは入れない (留守電は koukan)。chan_sip は無い
-- spandsp もソースから組む (Debian のものは古い)
-- `/licenses` にライセンスの表示と、GPL・LGPL のもの (Asterisk・pjproject・spandsp・Debian の jbigkit と libxcrypt) のソースを入れる
-- 実行の土台は `gcr.io/distroless/cc-debian13` (nonroot)。組む側の Debian 13 と glibc が同じなので、ldd で拾った共有ライブラリをそのまま写せる。Ubuntu の chiseled は .NET 用の版 (runtime-deps) はあるが、C の汎用の土台は自分で切り出すことになる
-
 ## .NET の決まり
 
 - aizuchi・noren と同じ形: `Directory.Build.props`、Native AOT (警告 0)、distroless (chiseled)、テストは MSTest (MSTest.Sdk、Microsoft.Testing.Platform)
@@ -242,27 +211,26 @@ Asterisk が今していることを koukan に移し、Asterisk に関わるも
 
 | 用途 | 決めたもの | 比べたもの |
 |---|---|---|
-| ARI (Asterisk の REST と WebSocket) | 自前 (`HttpClient`・`ClientWebSocket`・System.Text.Json のソース生成) | AsterNET.ARI (MIT、NuGet の最後は 2018 年、Native AOT に対応しない)・AsterNET (MIT、AMI だけ、2023 年から止まっている)・Sufficit.Asterisk.* (AMI と FastAGI だけ)。使う API は 10 個ほど |
 | Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
 | FAX の PDF (受けた FAX を見る) | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
 | PDF を絵にする (FAX を送る) | PDFium (bblanchon/pdfium-binaries の Linux 用、9 MB ほど。同梱のライセンスもイメージに入れる) を自前の P/Invoke (`LibraryImport`。使う関数は 10 個ほど) | Docnet.Core (MIT、PDFium の包み、2023 年から止まっている)・PDFtoImage (MIT、PDFium に SkiaSharp を足すので大きい)・MuPDF.NET (Artifex 公式、AGPL。SkiaSharp や ONNX Runtime まで引き込み大きい)・Ghostscript (AGPL、コマンドをイメージに足す、大きい)・pdf.js (ブラウザで描く、画面に 1.7 MB の JS が要る)。自前で PDF を描くのは重すぎる |
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
 | ログイン | Microsoft.AspNetCore.Authentication.OpenIdConnect | プロトコルは公式に任せる |
 | 履歴・購読の保存 | Microsoft.Data.Sqlite | SQLite は .NET に入っていない。読み書きは自前 (Dapper・EF Core は使わない) |
-| 留守電の音 | 自前 (外部メディアの WebSocket、μ-law と WAV) | 外部メディアの RTP・AudioSocket・SIPSorcery・NAudio・GroovyG711。比べた表は[留守電](#留守電) |
+| 留守電の音 | 自前 (HGW の側の RTP の上で、μ-law と WAV の頭 44 バイト) | NAudio.Core (MIT、★6.3k、3.3.0 は 2026 年 10 月。使うのは表 1 つと頭だけ)・SIPSorcery (追加の利用制限があり AGPL と両立しない) |
 | テスト | MSTest (MSTest.Sdk) | TUnit。Microsoft が保守し、4.4 から Native AOT に対応し、同じ Microsoft.Testing.Platform で動く。配るイメージには入らない |
 | SIP (段階 3〜4) | 自前。UDP と TLS (`SslStream`)、メッセージの読み書き、トランザクション、ダイアログ、登録 (受ける側と HGW へする側)、ダイジェスト認証 (MD5 は .NET にある)、SDP の申し出と答え。RFC 3261 の一部だけで、3,000〜5,000 行ほど。SIPIS も普通の SIP (TLS) で登録してくる | pjproject (GPL-2.0-or-later と商用、★2.7k、2.18 は 2026 年 11 月。C で大きく、包みの pjsua2 は電話機の側で登録を受け付けない)・sofia-sip (LGPL-2.1、★360、1.13.20 は 2026 年 12 月。C でコールバックが多い)・reSIProcate (BSD 系、★800、1.15.0 は 2026 年 12 月。C++ で P/Invoke できない)・re (baresip の土台、BSD-3、★199、4.14.0 は 2026 年 12 月。C で、包む量が自前と変わらない)・drachtio-server (MIT、★340、0.9.14 は 2026 年 12 月。sofia-sip の上の別プロセスで、指図の口を自前で書く)・SIPSorcery (★2.0k、10.0.22 は 2026 年 12 月。追加の利用制限があり AGPL と両立しない)。.NET で保守されているものはほかに無い |
 | RTP・SRTP (段階 3) | 自前。RTP の頭と、SDES (RFC 4568) の AES_CM_128_HMAC_SHA1_80 (RFC 3711。32 は扱わない)。鍵の列は `Aes.EncryptEcb`、認証は `HMACSHA1`。ROC と再送の窓も持ち、RFC 3711 の付録の値で試す。300 行ほど | libsrtp を P/Invoke (BSD-3、★1.4k、2.8.3 は 2026 年 12 月。koukan のイメージにも組んで足す)・SharpSRTP (MIT、★6、0.7.0 は 2026 年 12 月。BouncyCastle に依る)・pjmedia (pjproject の中。上と同じ)・SIPSorcery (上と同じ)。DTLS-SRTP は WebRTC 向けで、Groundwire とは SDES で足りるので作らない |
 | Opus (段階 3) | libopus 1.6.1 (BSD-3、★3.4k、2026 年 1 月) をソースから組み、自前の P/Invoke (関数は 6 個ほど)。8 kHz で入れて出せば、G.711 との間で標本化を変えずに済む | Concentus (BSD 系、★369、2.2.3 は 2026 年 11 月。C# の移植で、元は libopus 1.1.2、速さは 4〜5 割)・OpusSharp.Core (MIT、★39、1.6.1.4 は 2026 年 6 月。組んだ .so を同梱し、版は相手任せ)・OpusDotNet (MIT、2019 年から止まっている)・FFmpeg の libavcodec (LGPL、大きい)。符号化の自前は無理 |
 | G.711・DTMF (段階 3) | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
 | 揺らぎの吸収 (段階 3) | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
-| FAX の信号処理 (段階 4。T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。今の Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
+| FAX の信号処理 (段階 4。T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
 | 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼ぶ (認識と VAD の 15 個ほど)。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。モデルは ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0、170 MB) と silero VAD (MIT、0.6 MB) | whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上の表)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。自前は ONNX Runtime の上に特徴量と復号を書くことになり、sherpa-onnx の C API と同じものを持つだけ |
 | FAX の文字起こし (OCR) | PP-OCRv6 small (PaddleOCR 3.7 (2026 年 6 月) から、Apache-2.0、★94.5k。RapidOCR が配る ONNX (PaddleOCR の重みを変換したもの、検出と認識で 31 MB)。日本語を含む) を、上の ONNX Runtime の C API (関数表を `delegate* unmanaged` で呼ぶ。12 個ほど) と自前の前後の処理で動かす | Tesseract 5.5.5 (Apache-2.0、★77.9k、2026 年 11 月。表は上。縦書きの枠を読めない)・RapidOCR 3.10.1 (Apache-2.0、★8.8k、2026 年 12 月。Python と OpenCV)・RapidOcrNet (Apache-2.0、★109、4.2.0 は 2026 年 9 月。SkiaSharp を引き込む)・Microsoft.ML.OnnxRuntime (MIT、1.32.0 は 2026 年 11 月。`GetDelegateForFunctionPointer` を使い Native AOT で警告が出る)・NDLOCR-Lite (CC-BY-4.0、★1.5k、2.0.0 は 2026 年 11 月。Python で、試せていない)・YomiToku (非商用)・EasyOCR (Apache-2.0、★30.2k、2024 年 9 月から出ていない)・Azure と Google の OCR (FAX の中身が外に出る)。認識のモデルを自前で作るのは無理 |
 
 T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
-spandsp (段階 4 の FAX 用で、今は読まない)・libopus と、spandsp と OCR が使う libtiff は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`・`libtiff.so.6`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。sherpa-onnx は組まずに配布物を版と sha256 で固定して取り、PDFium と同じくアプリの隣に置く。中の ONNX Runtime とあわせて著作権の表示を `licenses/` に入れる。
+spandsp・libopus と、spandsp と OCR が使う libtiff は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`・`libtiff.so.6`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。sherpa-onnx は組まずに配布物を版と sha256 で固定して取り、PDFium と同じくアプリの隣に置く。中の ONNX Runtime とあわせて著作権の表示を `licenses/` に入れる。
 
 ## 使わないもの
 

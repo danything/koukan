@@ -6,7 +6,7 @@ namespace Koukan.Sip;
 
 public enum SipTransportKind
 {
-    /// <summary>Asterisk との間 (段階 3) と HGW (段階 4)</summary>
+    /// <summary>HGW (5060)</summary>
     Udp,
 
     /// <summary>内線と SIPIS (5061)。クライアント証明書を求める</summary>

@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Koukan.Sip.Tests" />
+    <InternalsVisibleTo Include="Koukan.Tests" />
   </ItemGroup>
 </Project>

@@ -14,7 +14,7 @@ on:
       - "charts/**"
       - ".github/workflows/chart.yml"
   workflow_run:
-    workflows: ["Build and Push Docker Image", "Asterisk image", "Models image"]
+    workflows: ["Build and Push Docker Image", "Models image"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
       - name: Lint and render
         run: |
           set -eu
-          req="--set publicUrl=https://koukan.example --set oidc.issuer=https://login.example/t/v2.0 --set oidc.clientId=x"
+          req="--set publicUrl=https://koukan.example --set oidc.issuer=https://login.example/t/v2.0 --set oidc.clientId=x --set hgw.address=192.0.2.1 --set hgw.user=koukan"
           helm lint charts/koukan $req
           mkdir out
           helm template koukan charts/koukan -n koukan $req > out/min.yaml
@@ -45,6 +45,7 @@ jobs:
           if grep -q koukan-models out/nomodels.yaml; then exit 1; fi
           # 要る値が無ければ描かずに止まる
           if helm template koukan charts/koukan >/dev/null 2>&1; then exit 1; fi
+          if helm template koukan charts/koukan $req --set hgw.address= >/dev/null 2>&1; then exit 1; fi
           if helm template koukan charts/koukan $req --set httpRoute.enabled=true >/dev/null 2>&1; then exit 1; fi
           if helm template koukan charts/koukan $req --set tls.certificate.enabled=true >/dev/null 2>&1; then exit 1; fi
 
@@ -89,7 +90,7 @@ jobs:
         if: steps.src.outputs.skip != 'true'
         run: |
           set -eu
-          for name in koukan asterisk models; do
+          for name in koukan models; do
             repo=$(yq ".image.$name.repository" charts/koukan/values.yaml)
             digest=$(docker buildx imagetools inspect "$repo:latest" --format '{{json .Manifest}}' | jq -r .digest)
             echo "$repo@$digest"

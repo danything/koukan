@@ -1,6 +1,5 @@
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
-using Koukan.Ari;
 using Koukan.Calls;
 using Koukan.Data;
 using Koukan.Fax;
@@ -41,16 +40,11 @@ public static class App
         builder.Services.AddSingleton(sp => new PushSender(new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) }, sp.GetRequiredService<PushStore>(), config, sp.GetRequiredService<ILogger<PushSender>>()));
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, PushJson.Default));
         builder.Services.AddSingleton(config.Calls);
-        if (config.Ari is { } ari)
+        if (config.Phones is { } phones)
         {
-            builder.Services.AddSingleton(ari);
-            builder.Services.AddSingleton(new AriClient(AriClient.Http(ari), ari));
-            builder.Services.AddSingleton<CallFlow>();
+            builder.Services.AddPhones(phones);
             builder.Services.AddSingleton(sp => FaxRenderer.Self(sp.GetRequiredService<ILogger<FaxRenderer>>()));
             builder.Services.AddSingleton<FaxSender>();
-            builder.Services.AddHostedService<AriEvents>();
-            // Config は ARI と一緒に作る (テストは ARI だけを渡す)
-            if (config.Phones is { } phones) builder.Services.AddPhones(phones);
             // モデルは chart が image volume で /models に付ける (docs/architecture.md の「文字起こし」)
             builder.Services.AddSingleton(sp => new Transcriber(sp.GetRequiredService<CallLog>(), config.Calls.SpoolDir, "/models", TranscribeProcess.Self(), sp.GetRequiredService<ILogger<Transcriber>>()));
             builder.Services.AddHostedService(sp => sp.GetRequiredService<Transcriber>());
@@ -62,12 +56,12 @@ public static class App
         var app = builder.Build();
         CreateSpoolDirs(config.Calls.SpoolDir);
         app.Services.GetRequiredService<CallLog>().CloseUnfinished(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        if (config.Ari is null) app.Logger.LogWarning("ARI_URL が空です。着信の流れは動かしません (画面だけ)");
+        if (config.Phones is null) app.Logger.LogWarning("HGW_ADDRESS が空です。通話は動かしません (画面だけ)");
         else
         {
             var push = app.Services.GetRequiredService<PushSender>();
             var transcriber = app.Services.GetRequiredService<Transcriber>();
-            app.Services.GetRequiredService<CallFlow>().Completed += async call =>
+            app.Services.GetRequiredService<PhoneSwitch>().Completed += async call =>
             {
                 // 留守電と FAX の知らせは、文字起こしの 1 行目を 30 秒まで待って付ける
                 transcriber.Enqueue(call);
@@ -103,19 +97,10 @@ public static class App
         return app;
     }
 
-    /// <summary>
-    /// SPOOL_DIR の fax/・fax/out/ (送るもの)・voicemail/ を作る。空の PVC には無く、無いと Asterisk が FAX を受けられない。
-    /// fax/ には Asterisk (別の uid) も書くので、作ったときはグループも書けるようにし、グループを引き継がせる (PVC の fsGroup)
-    /// </summary>
+    /// <summary>SPOOL_DIR の fax/・fax/out/ (送るもの)・voicemail/ を作る (空の PVC には無い)</summary>
     static void CreateSpoolDirs(string spool)
     {
-        foreach (var dir in new[] { "fax", "voicemail" }.Select(d => Path.Combine(spool, d)).Where(d => !Directory.Exists(d)))
-        {
-            Directory.CreateDirectory(dir);
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(dir, UnixFileMode.SetGroup | UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                    UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-        }
         Directory.CreateDirectory(Path.Combine(spool, "fax", "out"));
+        Directory.CreateDirectory(Path.Combine(spool, "voicemail"));
     }
 }

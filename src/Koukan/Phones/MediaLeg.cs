@@ -7,8 +7,8 @@ using Koukan.Sdp;
 namespace Koukan.Phones;
 
 /// <summary>
-/// 通話の片側 (内線か Asterisk) の音。RTP のセッション 1 つと、その側との SDP の申し出・答えを持つ。
-/// 内線の側は SRTP (RTP/SAVP) だけ受ける。Asterisk の側は RTP/AVP
+/// 通話の片側 (内線か HGW) の音。RTP のセッション 1 つと、その側との SDP の申し出・答えを持つ。
+/// 内線の側は SRTP (RTP/SAVP) だけ受ける。HGW の側は RTP/AVP
 /// </summary>
 /// <param name="codecs">申し出る・受けるコーデック (良いものから)</param>
 public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, bool secure) : IAsyncDisposable

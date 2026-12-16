@@ -2,12 +2,14 @@ using System.Net;
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Koukan.Calls;
+using Koukan.Fax;
 using Koukan.Media.Rtp;
 using Koukan.Sip;
 
 namespace Koukan.Phones;
 
-/// <summary>内線 (SIP の TLS と Asterisk とのトランク) を組む</summary>
+/// <summary>内線 (SIP の TLS) と HGW (UDP) を組む</summary>
 public static class PhoneServices
 {
     public static void AddPhones(this IServiceCollection services, PhoneConfig config)
@@ -18,8 +20,8 @@ public static class PhoneServices
         services.AddSingleton(sp => new ServerCertificate(config, sp.GetRequiredService<ILogger<ServerCertificate>>()));
         services.AddSingleton(sp => new SipRegistrar(sp.GetRequiredService<ISipCredentials>(), sp.GetRequiredService<SipBans>(), "koukan"));
         services.AddSingleton<IRegistrar>(sp => sp.GetRequiredService<SipRegistrar>());
-        // 待ち受けは UA の後に閉じる (DI は作った順の逆に閉じる)
-        services.AddSingleton(_ => new UdpSipTransport(config.Trunk));
+        // 待ち受けは UA の後に閉じる (DI は作った順の逆に閉じる)。HGW の SIP は LAN の住所で待ち、HGW からだけ受ける
+        services.AddSingleton(_ => new UdpSipTransport(new IPEndPoint(config.LocalAddress, PhoneConfig.SipPort), config.HgwAddress));
         services.AddSingleton(sp =>
         {
             var certificate = sp.GetRequiredService<ServerCertificate>();
@@ -28,7 +30,7 @@ public static class PhoneServices
             return new TlsSipTransport(new IPEndPoint(IPAddress.Any, PhoneConfig.TlsPort), certificate.Host, certificate.Get,
                 [config.ClientCa()], c => credentials.ExtensionOf(c) is not null);
         });
-        services.AddSingleton<ISipUserAgent>(sp =>
+        services.AddSingleton(sp =>
         {
             var ua = new SipUserAgent([sp.GetRequiredService<UdpSipTransport>(), sp.GetRequiredService<TlsSipTransport>()], sp.GetRequiredService<SipRegistrar>());
             var log = sp.GetRequiredService<ILogger<SipUserAgent>>();
@@ -36,8 +38,28 @@ public static class PhoneServices
             sp.GetRequiredService<SipBans>().Banned += who => log.LogWarning("{Who} を締め出しました (認証の失敗が続いた)", who);
             return ua;
         });
+        services.AddSingleton<ISipUserAgent>(sp => sp.GetRequiredService<SipUserAgent>());
         services.AddSingleton<IRtpSessionFactory>(_ => new RtpSessionFactory(config.RtpPorts.Min, config.RtpPorts.Max));
-        services.AddHostedService<PhoneSwitch>();
+        services.AddSingleton<IFaxSessionFactory, FaxSessionFactory>();
+        services.AddSingleton(sp => new EmergencyLog(sp.GetRequiredService<Data.Db>(), TimeProvider.System));
+        services.AddSingleton<PhoneSwitch>();
+        services.AddHostedService(sp => sp.GetRequiredService<PhoneSwitch>());
+        services.AddHostedService<HgwRegistration>();
+    }
+}
+
+/// <summary>HGW へ登録し続ける (<see cref="SipRegistration"/>)。登録できた・できなかったをログに出す</summary>
+public sealed class HgwRegistration(SipUserAgent ua, PhoneConfig config, ILogger<HgwRegistration> log) : BackgroundService
+{
+    protected override Task ExecuteAsync(CancellationToken ct)
+    {
+        var registration = ua.Register(config.Hgw);
+        registration.Changed += (ok, reason) =>
+        {
+            if (ok) log.LogInformation("HGW に登録しました ({Reason})", reason);
+            else log.LogWarning("HGW に登録できません: {Reason}", reason);
+        };
+        return registration.RunAsync(ct);
     }
 }
 

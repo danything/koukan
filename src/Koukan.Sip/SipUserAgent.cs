@@ -4,8 +4,8 @@ using System.Threading.Channels;
 namespace Koukan.Sip;
 
 /// <summary>
-/// SIP の UA。トランスポート (UDP のトランクと TLS の内線) をまとめ、登録・INVITE・CANCEL・BYE・OPTIONS に答える。
-/// 内線 (TLS) からの INVITE はダイジェスト認証 (407) を通したものだけ <see cref="Incoming"/> に出す。UDP は待ち受けの住所 (127.0.0.1) で守る
+/// SIP の UA。トランスポート (UDP の HGW と TLS の内線) をまとめ、登録・INVITE・CANCEL・BYE・OPTIONS に答える。
+/// 内線 (TLS) からの INVITE はダイジェスト認証 (407) を通したものだけ <see cref="Incoming"/> に出す。UDP はトランスポートが HGW の住所からだけ受けて守る
 /// </summary>
 public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransactionUser
 {
@@ -50,6 +50,11 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         return ValueTask.FromResult<ISipDialog>(dialog);
     }
 
+    /// <summary>登録先 (HGW) への登録を作る。<see cref="SipRegistration.RunAsync"/> で登録し続ける (UDP のトランスポートが要る)</summary>
+    public SipRegistration Register(SipAccount account) => new(this, account, SipRegistrationTimers.Default);
+
+    internal SipRegistration Register(SipAccount account, SipRegistrationTimers timers) => new(this, account, timers);
+
     static string Key(string callId, string localTag) => callId + "|" + localTag;
 
     void Add(SipDialog d)
@@ -86,7 +91,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         foreach (var d in all) d.Rebind(peer);
     }
 
-    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所とポート。同じ機械のほかのプログラムにトランクの通話を切らせない)</summary>
+    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所とポート。ほかの相手に通話を切らせない)</summary>
     internal static bool SameSender(SipPeer known, SipPeer p) =>
         p.Transport == known.Transport
         && (known.ClientCertificate is { } cert ? p.ClientCertificate?.Thumbprint == cert.Thumbprint : p.EndPoint.Equals(known.EndPoint));

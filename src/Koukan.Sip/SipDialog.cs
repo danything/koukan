@@ -38,6 +38,9 @@ internal sealed class SipDialog : ISipDialog
 
     // 発信
     SipMessage? invite;
+    /// <summary>401・407 に答える資格 (<see cref="SipInvite.Account"/>)。答えるのは 1 回だけ</summary>
+    SipAccount? account;
+    bool authorized;
     SipClientTransaction? inviteTx;
     bool provisional;
     bool cancelRequested;
@@ -63,6 +66,8 @@ internal sealed class SipDialog : ISipDialog
         var r = tx.Request;
         var from = SipSyntax.ParseNameAddr(r.Headers.Get("From")!)!;
         var localTag = SipBuild.NewTag();
+        // UDP (HGW) は相手の番号を P-Asserted-Identity で知らせる (無ければ From)。内線 (TLS) は認証した内線番号
+        var asserted = extension is null && r.Headers.Get("P-Asserted-Identity") is { } pai ? SipSyntax.ParseNameAddr(SipSyntax.SplitList(pai)[0]) : null;
         var contact = SipSyntax.ParseNameAddr(SipSyntax.SplitList(r.Headers.Get("Contact")!)[0])!;
         return new SipDialog(ua, ua.Layer.Transport(tx.Peer.Transport), tx.Peer, r.Headers.Get("Call-ID")!, localTag,
             r.Headers.Get("To")! + ";tag=" + localTag, r.Headers.Get("From")!, contact.Uri)
@@ -70,12 +75,16 @@ internal sealed class SipDialog : ISipDialog
             InviteTransaction = tx,
             remoteCseq = SipBuild.CSeq(r).Number,
             routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList)],
-            RemoteUser = extension ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
-            RemoteDisplayName = from.DisplayName,
+            RemoteUser = extension ?? UserOf(asserted) ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
+            RemoteDisplayName = asserted?.DisplayName ?? from.DisplayName,
             LocalUser = SipSyntax.ParseUri(r.RequestUri!)?.User ?? "",
             RemoteSdp = Encoding.UTF8.GetString(r.Body.Span),
         };
     }
+
+    /// <summary>sip: か tel: の URI のユーザー (番号)</summary>
+    static string? UserOf(SipNameAddr? a) =>
+        a is null ? null : a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : SipSyntax.ParseUri(a.Uri)?.User;
 
     /// <summary>送る INVITE から (<see cref="Start"/> で送る)</summary>
     public static SipDialog Outgoing(SipUserAgent ua, SipInvite i)
@@ -84,10 +93,12 @@ internal sealed class SipDialog : ISipDialog
         var localTag = SipBuild.NewTag();
         var display = i.FromDisplayName is { } name ? SipUserAgent.Quote(name) + " " : "";
         var d = new SipDialog(ua, transport, i.To, SipBuild.NewCallId(), localTag,
-            $"{display}<sip:{i.FromUser}@{transport.Host}>;tag={localTag}", $"<{i.RequestUri}>", i.RequestUri)
+            // HGW へは登録と同じ名乗り (sip:内線番号@HGW)
+            $"{display}<sip:{i.FromUser}@{i.Account?.Host ?? transport.Host}>;tag={localTag}", $"<{i.RequestUri}>", i.RequestUri)
         {
             RemoteUser = SipSyntax.ParseUri(i.RequestUri)?.User ?? "",
             LocalUser = i.FromUser,
+            account = i.Account,
         };
         var m = d.NewRequest("INVITE", 1);
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
@@ -136,6 +147,15 @@ internal sealed class SipDialog : ISipDialog
     internal bool SamePeer(SipPeer p)
     {
         lock (gate) return SipUserAgent.SameSender(peer, p);
+    }
+
+    /// <summary>2xx への ACK。INVITE と同じ CSeq の番号と資格 (RFC 3261 の 13.2.2.4)</summary>
+    SipMessage Ack(string? to)
+    {
+        var m = NewRequest("ACK", SipBuild.CSeq(invite!).Number, to);
+        foreach (var name in (string[])["Authorization", "Proxy-Authorization"])
+            if (invite!.Headers.Get(name) is { } credentials) m.Headers.Add(name, credentials);
+        return m;
     }
 
     SipMessage NewRequest(string method, uint cseq, string? to = null)
@@ -487,6 +507,7 @@ internal sealed class SipDialog : ISipDialog
         }
         if (code >= 300)
         {
+            if (code is 401 or 407 && Reauthorize(r)) return;
             End(SipEndReason.Rejected, code);
             return;
         }
@@ -505,7 +526,7 @@ internal sealed class SipDialog : ISipDialog
                 routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
                 // 内線がつなぎ直して別のつながりで答えたら、そちらへ送る
                 if (SipUserAgent.SameSender(peer, received.From)) peer = received.From;
-                ack = ack2xx = NewRequest("ACK", 1);
+                ack = ack2xx = Ack(null);
                 first = true;
                 // 切った後に届いた 2xx は ACK してから BYE で切る
                 hangUp = state == State.Ended;
@@ -514,7 +535,7 @@ internal sealed class SipDialog : ISipDialog
             else if (toTag != SipSyntax.ParseNameAddr(remoteHeader)!.Tag)
             {
                 // 分かれた先 (フォーク) からの 2 つ目の 2xx は、その tag で ACK して BYE で切る
-                ack = NewRequest("ACK", 1, toHeader);
+                ack = Ack(toHeader);
                 forkedBye = NewRequest("BYE", ++localCseq, toHeader);
             }
             else ack = ack2xx;
@@ -523,6 +544,28 @@ internal sealed class SipDialog : ISipDialog
         if (forkedBye is not null) layer.Send(forkedBye, Peer, _ => { }, () => { });
         if (hangUp) SendBye();
         else if (first) Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span)));
+    }
+
+    /// <summary>401・407 に 1 回だけ答えて INVITE を送り直す (同じ Call-ID と From の tag、CSeq は次)。答えられない・もう答えた・切ったなら false</summary>
+    bool Reauthorize(SipMessage challenge)
+    {
+        // 秘密のファイルを読むので、ロックの外で答えを作る
+        if (account is null || SipDigestClient.Authorize(challenge, "INVITE", invite!.RequestUri!, account) is not { } auth) return false;
+        lock (gate)
+        {
+            if (authorized || cancelRequested || state != State.Early) return false;
+            authorized = true;
+            provisional = false;
+            // 断られた INVITE の 1xx の tag は使わない
+            remoteHeader = $"<{invite.RequestUri}>";
+            var m = NewRequest("INVITE", ++localCseq);
+            foreach (var name in (string[])["Contact", "Allow", "Content-Type"]) m.Headers.Add(name, invite.Headers.Get(name)!);
+            m.Headers.Add(auth.Name, auth.Value);
+            m.Body = invite.Body;
+            invite = m;
+        }
+        Start();
+        return true;
     }
 
     internal void OnStray2xx(SipMessage response)
@@ -542,7 +585,7 @@ internal sealed class SipDialog : ISipDialog
         m.Headers.Add("From", invite.Headers.Get("From")!);
         m.Headers.Add("To", invite.Headers.Get("To")!);
         m.Headers.Add("Call-ID", CallId);
-        m.Headers.Add("CSeq", "1 CANCEL");
+        m.Headers.Add("CSeq", $"{SipBuild.CSeq(invite).Number} CANCEL");
         layer.Send(m, Peer, _ => { }, () => { });
         // 487 が来ないままでも、64*T1 で INVITE のトランザクションを捨てる
         _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, () => inviteTx?.Abandon());

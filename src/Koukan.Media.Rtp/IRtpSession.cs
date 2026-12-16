@@ -64,7 +64,7 @@ public enum RtpDirection
 /// <summary>SDES (RFC 4568) で渡す SRTP (AES_CM_128_HMAC_SHA1_80 だけ) の主鍵 (16 バイト) と塩 (14 バイト)</summary>
 public sealed record SrtpKey(byte[] MasterKey, byte[] MasterSalt);
 
-/// <summary>RTP のセッションを作る。ポートは決めた範囲 (HGW で開けた範囲) から取る (127.0.0.1 は OS に任せる)</summary>
+/// <summary>RTP のセッションを作る。ポートは決めた範囲 (HGW で開けた範囲) から取る</summary>
 public interface IRtpSessionFactory
 {
     ValueTask<IRtpSession> OpenAsync(IPAddress localAddress, CancellationToken ct);
