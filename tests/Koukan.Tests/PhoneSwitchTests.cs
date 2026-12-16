@@ -453,9 +453,9 @@ public sealed class PhoneSwitchTests
         Assert.AreEqual(MediaDirection.RecvOnly, SessionDescription.Parse(sdp!).Media[0].Direction);
         Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.RecvOnly, phoneRtp.Parameters!.Direction);
 
-        // 合わない re-INVITE (SRTP でない) は 488 で断り、通話は続ける
+        // 合わない re-INVITE (SRTP でない) は 488 と Warning 302 で断り、通話は続ける
         phone.Raise(new SipReoffered(PhoneOffer("RTP/AVP")));
-        Assert.AreEqual("rejectreoffer 488", (await phone.NextAsync(Ct)).Action);
+        Assert.AreEqual("rejectreoffer 488 302", (await phone.NextAsync(Ct)).Action);
 
         // 取り消された re-INVITE (住所の変わり) は、前の送り先に戻して続ける
         phone.ReofferCancelled = true;
@@ -559,7 +559,7 @@ public sealed class PhoneSwitchTests
         await rig.StartAsync(Ct);
         var phone = FromPhone("201", "0312345678", PhoneOffer("RTP/AVP"));
         await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
-        Assert.AreEqual("reject 488", (await phone.NextAsync(Ct)).Action);
+        Assert.AreEqual("reject 488 302", (await phone.NextAsync(Ct)).Action);
     }
 
     [TestMethod]

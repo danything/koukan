@@ -52,14 +52,19 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their, SessionDescription.Reverse(media.Direction));
     }
 
-    /// <summary>相手の申し出 (着信・re-INVITE) に答え、RTP を設定する。合うものが無ければ null (488 で断る)</summary>
+    /// <summary>相手の申し出 (着信・re-INVITE) に答え、RTP を設定する。合うものが無ければ null (488 で断る。Warning は <see cref="Refusal"/>)</summary>
     public string? Answer(string sdp)
     {
+        Refusal = null;
         if (Read(sdp) is not { } offer) return null;
         // 読めない a=crypto (短い寿命や MKI の付いたもの) は選ばせない
         offer = offer with { Media = [.. offer.Media.Select(m => m.Crypto is null ? m : m with { Crypto = [.. m.Crypto.Where(c => Srtp.FromCrypto(c) is not null)] })] };
         var crypto = localKey is null ? null : Srtp.ToCrypto(1, localKey);
-        if (offer.Answer(Formats, Address, rtp.LocalEndPoint.Port, crypto) is not { } answer) return null;
+        if (offer.Answer(Formats, Address, rtp.LocalEndPoint.Port, crypto) is not { } answer)
+        {
+            Refusal = Why(offer);
+            return null;
+        }
         // 答えは申し出と同じ並びで、選んだ m= だけ Port が 0 でない
         var index = answer.Media.ToList().FindIndex(m => m.Port != 0);
         var (offered, chosen) = (offer.Media[index], answer.Media[index]);
@@ -73,8 +78,27 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
             receiveKey = their;
         }
         // 届いた先 (相手の c= と m=) へ送り、コーデックとペイロード型は答えのもの
-        if (!Configure(offered.Address ?? offer.Address, offered.Port, chosen.Formats, sendKey, receiveKey, chosen.Direction)) return null;
+        if (!Configure(offered.Address ?? offer.Address, offered.Port, chosen.Formats, sendKey, receiveKey, chosen.Direction))
+        {
+            Refusal = Why(offer);
+            return null;
+        }
         return (answer with { SessionId = sessionId, Version = ++version }).Format();
+    }
+
+    /// <summary>
+    /// 最後の <see cref="Answer"/> が断ったわけ。488 の Warning の番号 (UNI 別表 1 の 5.2.3、RFC 3261 の 20.43): 住所の種類が違う 300、RTP/AVP と RTP/SAVP が違う 302、音声が無い 304、コーデックが合わない 305。
+    /// 読めない SDP なら null
+    /// </summary>
+    public int? Refusal { get; private set; }
+
+    /// <summary>住所の種類を先に、メディア、コーデックの順に見る</summary>
+    int Why(SessionDescription offer)
+    {
+        var live = offer.Media.Where(m => m.Port != 0).ToList();
+        if (live.Count > 0 && live.All(m => IPAddress.TryParse(m.Address ?? offer.Address, out var ip) && ip.AddressFamily != rtp.LocalEndPoint.AddressFamily)) return 300;
+        var audio = live.Where(m => m.Kind == "audio").ToList();
+        return audio.Count == 0 ? 304 : audio.Any(m => m.Protocol == Protocol) ? 305 : 302;
     }
 
     /// <summary>今の設定。同じなら RTP には渡し直さない (re-INVITE でコーデックの状態と SRTP の数を崩さない)</summary>
@@ -95,7 +119,8 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     /// <param name="direction">こちらから見た向き</param>
     bool Configure(string remoteAddress, int remotePort, IReadOnlyList<PayloadFormat> formats, SrtpKey? sendKey, SrtpKey? receiveKey, MediaDirection direction)
     {
-        if (!IPAddress.TryParse(remoteAddress, out var ip)) return false;
+        // RTP と違う種類の住所 (IPv4 の RTP に IPv6) へは送れない
+        if (!IPAddress.TryParse(remoteAddress, out var ip) || ip.AddressFamily != rtp.LocalEndPoint.AddressFamily) return false;
         if (formats.FirstOrDefault(f => !IsTelephoneEvent(f)) is not { } format) return false;
         // 同じ時計のものが無ければ 8000 (Sdp の答えと同じ)
         var dtmf = formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == format.ClockRate) ?? formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == 8000);

@@ -33,9 +33,9 @@ public sealed class SipUserAgentTests
         public async ValueTask DisposeAsync() => await Ua.DisposeAsync();
     }
 
-    const string Sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\n";
+    internal const string Sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\n";
 
-    static SipMessage Invite(string branch = "z9hG4bKa1", string? sdp = Sdp, string callId = "in-1", string uri = "sip:201@127.0.0.1:5070")
+    internal static SipMessage Invite(string branch = "z9hG4bKa1", string? sdp = Sdp, string callId = "in-1", string uri = "sip:201@127.0.0.1:5070")
     {
         var m = new SipMessage { Method = "INVITE", RequestUri = uri };
         m.Headers.Add("Via", $"SIP/2.0/UDP 192.0.2.10:5060;rport;branch={branch}");
@@ -202,8 +202,10 @@ public sealed class SipUserAgentTests
         rejected.Headers.Add("Contact", "<sip:moved@192.0.2.99:5060>");
         h.Trunk.Deliver(rejected);
         await NextEventAsync(d);
-        await d.RejectReofferAsync(488, default);
-        Assert.AreEqual(488, (await ResponseToAsync(h.Trunk, 104)).StatusCode);
+        await d.RejectReofferAsync(488, 305, default);
+        var refused = await ResponseToAsync(h.Trunk, 104);
+        Assert.AreEqual(488, refused.StatusCode);
+        Assert.AreEqual("305 127.0.0.1 \"Incompatible media format\"", refused.Headers.Get("Warning"));
         h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 105, "v=0\r\na=sendonly\r\n"));
         Assert.AreEqual(new SipReoffered("v=0\r\na=sendonly\r\n"), await NextEventAsync(d));
         var answer = d.AnswerReofferAsync("v=0\r\na=recvonly\r\n", default).AsTask();

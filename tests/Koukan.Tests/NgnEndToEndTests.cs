@@ -91,6 +91,10 @@ public sealed partial class HgwEndToEndTests
     {
         await using var rig = await StartNgnAsync();
         await rig.Ngn.RegisteredAsync(Ct);
+        // 200 の P-Associated-URI に登録した番号がある
+        var line = rig.Host.App.Services.GetRequiredService<OutsideLine>();
+        for (var i = 0; i < 200 && line.Registration?.Registered != true; i++) await Task.Delay(25, Ct);
+        Assert.IsTrue(line.Registration!.Registered && line.Registration.OwnsNumber);
         await using var phone = await rig.Base.PhoneAsync(Ct);
         await phone.RegisterAsync(Ct);
 
@@ -108,15 +112,29 @@ public sealed partial class HgwEndToEndTests
         await rig.Ngn.AckAsync(incoming, ok, Ct);
         await BothWaysAsync(ngnMedia.Rtp, phoneMedia.Rtp);
 
-        // 話している間の 2 本目は鳴らさず 486。登録していない番号へは 404
+        // 話している間の 2 本目は鳴らさず 486。登録の Contact と番号かポートが違えば 404
         await using (var second = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
         {
             Assert.AreEqual(486, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", NgnNumber, second.Offer(), Ct), Ct)).StatusCode);
             Assert.AreEqual(404, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", "0399999999", second.Offer(), Ct), Ct)).StatusCode);
+            Assert.AreEqual(404, (await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312345679", NgnNumber, second.Offer(), Ct, port: 5070), Ct)).StatusCode);
         }
         await rig.Ngn.ByeAsync(incoming, ok, Ct);
         await phone.NextRequestAsync("BYE", Ct);
         Assert.AreEqual(Outcomes.Answered, (await rig.Base.OutcomeAsync(null, c => c.Number == "0312345678" && c.EndedAt is not null, Ct)).Outcome);
+
+        // 受けられない申し出は 488 と Warning (IPv6 は 300、音声が無ければ 304、コーデックが合わなければ 305)
+        foreach (var (media, warning) in new[]
+        {
+            ("c=IN IP6 2001:db8::1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n", "300"),
+            ("c=IN IP4 127.0.5.2\r\nt=0 0\r\nm=video 30000 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n", "304"),
+            ("c=IN IP4 127.0.5.2\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n", "305"),
+        })
+        {
+            var refused = await rig.Ngn.FinalAsync(await rig.Ngn.InviteAsync("0312340" + warning, NgnNumber, "v=0\r\no=- 1 1 IN IP4 127.0.5.2\r\ns=-\r\n" + media, Ct), Ct);
+            Assert.AreEqual(488, refused.StatusCode, warning);
+            Assert.StartsWith(warning + " ", refused.Headers.Get("Warning") ?? "", warning);
+        }
 
         // 内線から 184 付きで発信。網へは 184 を外し Privacy: id、Route は登録の Service-Route
         await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
@@ -128,6 +146,7 @@ public sealed partial class HgwEndToEndTests
             var ngnInvite = await toNgn;
             Assert.AreEqual($"sip:0451234567@{NgnDomain}", ngnInvite.RequestUri);
             Assert.AreEqual("id", ngnInvite.Headers.Get("Privacy"));
+            Assert.AreEqual($"<sip:{NgnNumber}@{NgnDomain}>", ngnInvite.Headers.Get("P-Preferred-Identity"));
             await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
             await rig.Ngn.AnswerAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
             var answer = await phone.FinalAsync(outgoing, Ct);
@@ -338,6 +357,7 @@ public sealed partial class HgwEndToEndTests
                         var res = SipBuild.Response(m, 200);
                         res.Headers.Add("Contact", $"{m.Headers.Get("Contact")};expires=3600");
                         res.Headers.Add("Service-Route", ServiceRoute);
+                        res.Headers.Add("P-Associated-URI", $"<tel:+81{NgnNumber[1..]}>");
                         if (m.Headers.Get("Expires") != "0") Interlocked.Increment(ref registered);
                         await transport.SendAsync(res, Koukan, stop.Token);
                         continue;
@@ -417,9 +437,9 @@ public sealed partial class HgwEndToEndTests
         }
 
         /// <summary>koukan へ着信を作る。Request-URI は登録の Contact、To は番号。番号は P-Asserted-Identity で渡す</summary>
-        public async Task<SipMessage> InviteAsync(string from, string to, string sdp, CancellationToken ct)
+        public async Task<SipMessage> InviteAsync(string from, string to, string sdp, CancellationToken ct, int port = 5060)
         {
-            var m = new SipMessage { Method = "INVITE", RequestUri = $"sip:{to}@127.0.5.4:5060" };
+            var m = new SipMessage { Method = "INVITE", RequestUri = $"sip:{to}@127.0.5.4:{port}" };
             m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.5.2:5060;branch={SipBuild.NewBranch()}");
             m.Headers.Add("Max-Forwards", "70");
             m.Headers.Add("From", $"<sip:{from}@{NgnDomain}>;tag={SipBuild.NewTag()}");
@@ -431,13 +451,34 @@ public sealed partial class HgwEndToEndTests
             m.Headers.Add("Supported", "timer, 100rel");
             m.Headers.Add("Session-Expires", "1800");
             m.Headers.Add("Content-Type", "application/sdp");
-            m.Body = Encoding.UTF8.GetBytes(sdp);
+            // telephone-event は 100 にする (答えのペイロード型が申し出のままかを見る)
+            m.Body = Encoding.UTF8.GetBytes(sdp.Replace(" 0 101\r\n", " 0 100\r\n").Replace(":101 ", ":100 "));
             await SendAsync(m, ct);
             return m;
         }
 
-        public Task<SipMessage> FinalAsync(SipMessage invite, CancellationToken ct) =>
-            TakeAsync(m => !m.IsRequest && m.StatusCode >= 200 && m.Headers.Get("Call-ID") == invite.Headers.Get("Call-ID"), ct);
+        /// <summary>koukan の最終の応答。2xx の答えは、ペイロード型と a= の値が申し出と同じかを見る (付表 ii-4 の 6・7)</summary>
+        public async Task<SipMessage> FinalAsync(SipMessage invite, CancellationToken ct)
+        {
+            var m = await TakeAsync(m => !m.IsRequest && m.StatusCode >= 200 && m.Headers.Get("Call-ID") == invite.Headers.Get("Call-ID"), ct);
+            if (m.StatusCode < 300) SameAsOffer(Encoding.UTF8.GetString(invite.Body.Span), Encoding.UTF8.GetString(m.Body.Span));
+            return m;
+        }
+
+        void SameAsOffer(string offer, string answer)
+        {
+            static string[] Lines(string sdp) => sdp.Split("\r\n");
+            var tokens = Lines(answer).First(l => l.StartsWith("m=audio ", StringComparison.Ordinal)).Split(' ')[3..];
+            foreach (var pt in tokens)
+                foreach (var attribute in (string[])[$"a=rtpmap:{pt} ", $"a=fmtp:{pt} "])
+                {
+                    var mine = Lines(offer).FirstOrDefault(l => l.StartsWith(attribute, StringComparison.Ordinal));
+                    var theirs = Lines(answer).FirstOrDefault(l => l.StartsWith(attribute, StringComparison.Ordinal));
+                    if (mine != theirs) lock (Problems) Problems.Add($"答えの {attribute.Trim()} が申し出と違う: {mine} と {theirs}");
+                }
+            var ptime = Lines(offer).FirstOrDefault(l => l.StartsWith("a=ptime:", StringComparison.Ordinal));
+            if (ptime is not null && !Lines(answer).Contains(ptime)) lock (Problems) Problems.Add($"答えの a=ptime が申し出 ({ptime}) と違う");
+        }
 
         public Task AckAsync(SipMessage invite, SipMessage ok, CancellationToken ct) => SendAsync(InDialog(invite, ok, "ACK", 1), ct);
 
