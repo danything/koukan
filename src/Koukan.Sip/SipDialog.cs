@@ -257,9 +257,9 @@ internal sealed class SipDialog : ISipDialog
         {
             await tx.RespondAsync(ok, layer.Stopping);
         }
-        catch when (Peer.ConnectionId != tx.Peer.ConnectionId)
+        catch when (tx.Peer.ConnectionId is not null)
         {
-            // 内線がつなぎ直した後。WaitAckAsync が新しいつながりへ送り直す
+            // TLS はつなぎ直しを待つ。WaitAckAsync が新しいつながりへ送り直し、64*T1 で BYE と Failed
         }
         catch
         {

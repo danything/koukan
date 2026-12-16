@@ -108,7 +108,7 @@ public sealed class SipUserAgentTests
         Assert.AreEqual(200, ok.StatusCode);
         Assert.AreEqual("v=0\r\n", Encoding.UTF8.GetString(ok.Body.Span));
         // ACK が来るまで 2xx を再送する
-        Assert.AreEqual(200, (await h.Trunk.NextAsync(500)).StatusCode);
+        Assert.AreEqual(200, (await h.Trunk.NextAsync()).StatusCode);
         h.Trunk.Deliver(InDialog(invite, ok, "ACK", 102));
         await accept.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
         h.Trunk.Deliver(InDialog(invite, ok, "BYE", 103));
@@ -252,6 +252,8 @@ public sealed class SipUserAgentTests
         var ok = await NextAsync(h.Trunk);
         await d.HangUpAsync(default);
         Assert.AreEqual(new SipEnded(SipEndReason.LocalHangUp), await NextEventAsync(d));
+        // ACK が来るまでは BYE を出さず 200 を再送する
+        Assert.AreEqual(200, (await h.Trunk.NextAsync()).StatusCode);
         h.Trunk.Deliver(InDialog(invite, ok, "ACK", 102));
         SipMessage m;
         do m = await h.Trunk.NextAsync(); while (m.Method != "BYE");
