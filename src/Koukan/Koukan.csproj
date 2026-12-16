@@ -22,7 +22,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!--
-      OpenIdConnect が引く Microsoft.IdentityModel.Tokens 8.25.0 の Microsoft.Bcl.Cryptography 10.0.2 に GHSA-jhxf-6qff-p2jg (NU1903) があるので、
+      OpenIdConnect が引く Microsoft.IdentityModel.Tokens の Microsoft.Bcl.Cryptography 10.0.2 に GHSA-jhxf-6qff-p2jg (NU1903) があるので、
       直したものを直接参照する (5ym/noren と同じ)。IdentityModel が 11.0.1 以上を引くようになったら消す
     -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
