@@ -144,7 +144,6 @@ RTP と音の扱い:
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と koukan が持たない |
 | G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
 
-
 ## 置き換えの段階
 
 | 段階 | Asterisk | koukan (.NET) |
@@ -172,6 +171,7 @@ RTP と音の扱い:
 | Koukan | 通話の制御 (上をつなぐ)、ARI、画面 | 全部 |
 
 - テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `build`)
+
 段階 3 の Asterisk とのつなぎ: localhost の SIP トランク ([asterisk.md](asterisk.md#koukan-とつなぐ))。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。
 
 ### 段階 5: ひかり電話に直接つなぐ
@@ -262,4 +262,4 @@ spandsp (段階 4 の FAX 用で、今は読まない)・libopus と、spandsp �
 クラスタには Helm の chart ([charts/koukan](../charts/koukan/README.md)、`oci://ghcr.io/danything/charts/koukan`) で出す。
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
-- ソースや配布物から取るもの (Dockerfile の ARG の版と sha256) は Renovate が上げないので、手で上げる
+- ソースや配布物から取るもの (Dockerfile の版と sha256) は Renovate が上げないので、手で上げる
