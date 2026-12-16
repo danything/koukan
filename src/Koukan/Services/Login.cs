@@ -34,7 +34,7 @@ public static class Login
                 o.Cookie.Name = "koukan";
                 o.Cookie.HttpOnly = true;
                 o.Cookie.SameSite = SameSiteMode.Lax;
-                // 前段 (Ingress) が https を受けるので、要求が http でも PUBLIC_URL に合わせる (X-Forwarded-Proto は読まない)
+                // 前段 (Gateway) が https を受けるので、要求が http でも PUBLIC_URL に合わせる (X-Forwarded-Proto は読まない)
                 o.Cookie.SecurePolicy = https ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
                 // ホーム画面の PWA から開くたびにログインし直さないよう長めにし、使っている間は延ばす
                 o.ExpireTimeSpan = TimeSpan.FromDays(30);
