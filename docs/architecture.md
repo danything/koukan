@@ -269,7 +269,6 @@ spandsp・libopus・libtiff は Dockerfile の `native` の段でソースから
 
 ## 出すときにすること
 
-クラスタには Helm の chart ([charts/koukan](../charts/koukan/README.md)、`oci://ghcr.io/danything/charts/koukan`) で出す。
+クラスタには Helm の chart ([charts/koukan](../charts/koukan/README.md)、`oci://ghcr.io/danything/charts/koukan`) で出す。手順は [deploy.md](deploy.md)。
 
-- Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
 - ソースや配布物から取るもの (ライブラリ・モデル・音) の版とハッシュは Renovate が上げないので、手で上げる
