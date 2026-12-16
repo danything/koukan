@@ -38,11 +38,13 @@
 ホストには何も入れず、.NET の SDK のコンテナで組みます (wslc か docker)。
 
 ```sh
-docker build --target test .
+docker build --target test .   # libopus と spandsp を読むテスト
+docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot \
+  sh -c 'dotnet build Koukan.slnx && dotnet run --project tests/Koukan.Sip.Tests --no-build'
 ```
 
 - 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
-- テストは MSTest (`tests/Koukan.*.Tests`。上で流すものは [設計](docs/architecture.md#段階-34-の作り)。ほかは SDK のコンテナで `dotnet run --project tests/<名前>`)
+- テストは MSTest (`tests/Koukan.*.Tests`。どれを上の 1 行目で流すかは [設計](docs/architecture.md#段階-34-の作り))
 - イメージ: `docker build -t koukan .` (Native AOT。警告もエラー)。main に入ると `ghcr.io/danything/koukan` に `latest` とコミットの sha で置く
 - クラスタへは Helm の chart ([charts/koukan](charts/koukan/README.md))。main で chart かイメージが変わると `oci://ghcr.io/danything/charts/koukan` に出る
 
