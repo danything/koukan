@@ -200,12 +200,19 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         {
             calls.FinishFax(id, outcome, pages, error, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             if (calls.Get(id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
-            // TIFF は送るためだけのもの。見るのは PDF
-            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
         }
         catch (Exception ex)
         {
-            log.LogWarning(ex, "FAX {Id} の履歴を書けないか、TIFF を消せませんでした", id);
+            log.LogWarning(ex, "FAX {Id} の履歴を書けませんでした", id);
+        }
+        // TIFF は送るためだけのもの (見るのは PDF)。履歴に書けなくても消す
+        try
+        {
+            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "FAX {Id} の TIFF を消せませんでした", id);
         }
     }
 

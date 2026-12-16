@@ -76,7 +76,7 @@ public sealed class EmergencyLog(Db db, TimeProvider time)
             using var c = db.Open();
             value = c.ExecuteScalar<string?>("SELECT value FROM setting WHERE key = 'emergency'");
         }
-        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
             return true;
         }
