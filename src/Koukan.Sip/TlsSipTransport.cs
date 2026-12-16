@@ -9,17 +9,17 @@ namespace Koukan.Sip;
 
 /// <summary>
 /// TLS の SIP (内線と SIPIS、5061)。クライアント証明書を求め、自前の CA だけで確かめる。
-/// 証明書が無い・合わないつながりは、SIP を 1 つも読まずに切る (パスワードを試させない)。締め出し中の住所はつないだらすぐ切る
+/// 証明書が無い・合わないつながりは、SIP を 1 つも読まずに切る (パスワードを試させない)。締め出し中の証明書のつながりも切る
 /// </summary>
 public sealed class TlsSipTransport : ISipTransport
 {
     /// <summary>TLS の握手を待つ長さ</summary>
-    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(3);
 
     /// <summary>同時のつながりの上限 (握手の済んだもの)</summary>
     const int MaxConnections = 256;
 
-    /// <summary>同時の握手の上限 (全部と、1 つの住所から)。証明書の無い相手が握手で枠を埋められないように</summary>
+    /// <summary>同時の握手の上限 (全部と、1 つの住所 (IPv6 は /64) から)。証明書の無い相手が握手で枠を埋められないように</summary>
     const int MaxHandshakes = 64;
 
     const int MaxHandshakesPerAddress = 4;
@@ -34,11 +34,11 @@ public sealed class TlsSipTransport : ISipTransport
     }
 
     readonly TcpListener listener;
-    readonly Func<X509Certificate2> serverCertificate;
+    readonly Func<SslStreamCertificateContext> serverCertificate;
     readonly X509Certificate2Collection clientCa;
     readonly SipBans bans;
     readonly ConcurrentDictionary<string, Connection> connections = new();
-    readonly Dictionary<IPAddress, int> handshaking = [];
+    readonly Dictionary<string, int> handshaking = [];
     readonly Channel<SipReceived> received = Channel.CreateBounded<SipReceived>(new BoundedChannelOptions(1024) { FullMode = BoundedChannelFullMode.Wait });
     readonly CancellationTokenSource stop = new();
     readonly Task loop;
@@ -46,10 +46,10 @@ public sealed class TlsSipTransport : ISipTransport
 
     /// <param name="bind">待ち受ける住所とポート (5061)</param>
     /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
-    /// <param name="serverCertificate">サーバーの証明書 (鍵つき)。つながりごとに呼ぶので、cert-manager が更新したものに替えられる</param>
+    /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。つながりごとに呼ぶので、cert-manager が更新したら作り直したものを返す</param>
     /// <param name="clientCa">内線のクライアント証明書を出す自前の CA (これだけを信じる)</param>
     /// <param name="bans">締め出し (ダイジェスト認証の失敗を数える <see cref="SipRegistrar"/> と同じもの)</param>
-    public TlsSipTransport(IPEndPoint bind, string host, Func<X509Certificate2> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
+    public TlsSipTransport(IPEndPoint bind, string host, Func<SslStreamCertificateContext> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
     {
         this.serverCertificate = serverCertificate;
         this.clientCa = clientCa;
@@ -93,7 +93,7 @@ public sealed class TlsSipTransport : ISipTransport
                 continue;
             }
             var remote = (IPEndPoint)socket.RemoteEndPoint!;
-            if (bans.IsBanned(remote.Address) || connections.Count >= MaxConnections || !EnterHandshake(remote.Address))
+            if (connections.Count >= MaxConnections || !EnterHandshake(remote.Address))
             {
                 socket.Dispose();
                 continue;
@@ -107,19 +107,31 @@ public sealed class TlsSipTransport : ISipTransport
 
     bool EnterHandshake(IPAddress address)
     {
+        var key = Block(address);
         lock (handshaking)
         {
-            var mine = handshaking.GetValueOrDefault(address);
+            var mine = handshaking.GetValueOrDefault(key);
             if (mine >= MaxHandshakesPerAddress || handshaking.Values.Sum() >= MaxHandshakes) return false;
-            handshaking[address] = mine + 1;
+            handshaking[key] = mine + 1;
             return true;
         }
     }
 
     void LeaveHandshake(IPAddress address)
     {
+        var key = Block(address);
         lock (handshaking)
-            if (--handshaking[address] == 0) handshaking.Remove(address);
+            if (--handshaking[key] == 0) handshaking.Remove(key);
+    }
+
+    /// <summary>IPv6 は /64 ごと (回線は /64 を丸ごと持つので、1 つずつでは替えて枠を埋められる)</summary>
+    static string Block(IPAddress a)
+    {
+        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+        if (a.AddressFamily != AddressFamily.InterNetworkV6) return a.ToString();
+        var bytes = a.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes) + "/64";
     }
 
     async Task HandleAsync(Socket socket, IPEndPoint remote)
@@ -133,7 +145,7 @@ public sealed class TlsSipTransport : ISipTransport
             timeout.CancelAfter(HandshakeTimeout);
             await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
-                ServerCertificate = serverCertificate(),
+                ServerCertificateContext = serverCertificate(),
                 ClientCertificateRequired = true,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
                 RemoteCertificateValidationCallback = (_, c, _, _) => c is not null && Trusted(c),
@@ -154,7 +166,7 @@ public sealed class TlsSipTransport : ISipTransport
         {
             LeaveHandshake(remote.Address);
         }
-        if (cert is null) return;
+        if (cert is null || bans.IsBanned(cert)) return;
         var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert));
         connections[id] = connection;
         try
@@ -197,7 +209,7 @@ public sealed class TlsSipTransport : ISipTransport
         var needed = 0;
         // 続けて届いた CRLF の数 (キープアライブが 2 回の読みに分かれても数える)
         var crlfs = 0;
-        var address = connection.Peer.EndPoint.Address;
+        var cert = connection.Peer.ClientCertificate!;
         try
         {
             while (true)
@@ -228,8 +240,8 @@ public sealed class TlsSipTransport : ISipTransport
                         break;
                     }
                     crlfs = 0;
-                    // 締め出された住所 (ダイジェスト認証に続けて失敗した) は切る
-                    if (bans.IsBanned(address)) return;
+                    // ダイジェスト認証に続けて失敗した証明書は切る
+                    if (bans.IsBanned(cert)) return;
                     if (SipWire.Parse(buffer.AsSpan(skip, length), datagram: false) is not { } message) return;
                     await received.Writer.WriteAsync(new(message, connection.Peer), stop.Token);
                     var used = skip + length;

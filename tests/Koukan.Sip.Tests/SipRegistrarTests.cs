@@ -88,6 +88,19 @@ public sealed class SipRegistrarTests
         Assert.HasCount(1, h.Registrar.Lookup("201"));
         h.Registrar.ForgetConnection("c1");
         Assert.IsEmpty(h.Registrar.Lookup("201"));
+        // 切れたのと行き違って届いた REGISTER では登録しない
+        Assert.AreEqual(200, (await h.RegisterWithAuthAsync(Contact)).StatusCode);
+        Assert.IsEmpty(h.Registrar.Lookup("201"));
+    }
+
+    [TestMethod]
+    public async Task 別のrealmへの答えは数えずに問い直す()
+    {
+        await using var h = new Harness(new SipBans(TimeProvider.System, maxFailures: 1));
+        var challenge = await h.RegisterAsync(Contact);
+        var auth = DigestClient.Answer(challenge.Headers.Get("WWW-Authenticate")!.Replace("\"koukan\"", "\"other\"", StringComparison.Ordinal), "201", "pw-201", "REGISTER", "sip:koukan.test");
+        Assert.AreEqual(401, (await h.RegisterAsync(Contact, auth)).StatusCode);
+        Assert.IsFalse(h.Bans.IsBanned(TestCerts.Shared.Phone201));
     }
 
     [TestMethod]
@@ -131,7 +144,7 @@ public sealed class SipRegistrarTests
         var stale = await h.RegisterAsync(Contact, auth);
         Assert.AreEqual(401, stale.StatusCode);
         Assert.Contains("stale=true", stale.Headers.Get("WWW-Authenticate")!);
-        Assert.IsFalse(h.Bans.IsBanned(FakeTransport.Phone.EndPoint.Address));
+        Assert.IsFalse(h.Bans.IsBanned(TestCerts.Shared.Phone201));
     }
 
     [TestMethod]
@@ -140,11 +153,11 @@ public sealed class SipRegistrarTests
         await using var h = new Harness();
         for (var i = 0; i < 5; i++)
             Assert.AreEqual(403, (await h.RegisterWithAuthAsync(Contact, "wrong")).StatusCode);
-        Assert.IsTrue(h.Bans.IsBanned(IPAddress.Parse("192.0.2.10")));
-        // 証明書も締め出すので、正しいパスワードでも断る
+        Assert.IsTrue(h.Bans.IsBanned(TestCerts.Shared.Phone201));
+        // 正しいパスワードでも断る
         Assert.AreEqual(403, (await h.RegisterAsync(Contact)).StatusCode);
         h.Time.Now += TimeSpan.FromHours(1.1);
-        Assert.IsFalse(h.Bans.IsBanned(IPAddress.Parse("192.0.2.10")));
+        Assert.IsFalse(h.Bans.IsBanned(TestCerts.Shared.Phone201));
     }
 
     [TestMethod]

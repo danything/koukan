@@ -27,11 +27,9 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
         switch (result)
         {
             case SipDigestResult.Ok:
-                bans.Succeed(peer.EndPoint.Address, cert);
+                bans.Succeed(cert);
                 return extension;
             case SipDigestResult.Failed:
-                // 住所と証明書の両方を数える (証明書を盗まれても住所を替えて試し続けられない)
-                bans.Fail(peer.EndPoint.Address);
                 bans.Fail(cert);
                 await tx.RespondAsync(SipBuild.Response(request, 403), ct);
                 return null;
@@ -59,6 +57,10 @@ public sealed class SipRegistrar : IRegistrar
     readonly TimeProvider time;
     readonly SipAuthenticator authenticator;
     readonly Dictionary<string, List<SipContact>> bindings = [];
+
+    /// <summary>切れたばかりのつながり (切れたのと行き違った REGISTER で登録しない)。新しいものだけ覚える</summary>
+    readonly HashSet<string> closed = [];
+    readonly Queue<string> closedOrder = new();
     readonly Lock gate = new();
 
     /// <param name="realm">ダイジェスト認証の realm (内線の設定に書くもの)</param>
@@ -85,8 +87,12 @@ public sealed class SipRegistrar : IRegistrar
     public void ForgetConnection(string connectionId)
     {
         lock (gate)
+        {
             foreach (var list in bindings.Values)
                 list.RemoveAll(c => c.Peer.ConnectionId == connectionId);
+            if (closed.Add(connectionId)) closedOrder.Enqueue(connectionId);
+            if (closedOrder.Count > 256) closed.Remove(closedOrder.Dequeue());
+        }
     }
 
     /// <summary>REGISTER に答える</summary>
@@ -141,7 +147,7 @@ public sealed class SipRegistrar : IRegistrar
             foreach (var (uri, expires) in changes)
             {
                 list.RemoveAll(b => b.Uri == uri);
-                if (expires > 0) list.Add(new SipContact(extension, uri, tx.Peer, now.AddSeconds(expires)));
+                if (expires > 0 && !(tx.Peer.ConnectionId is { } id && closed.Contains(id))) list.Add(new SipContact(extension, uri, tx.Peer, now.AddSeconds(expires)));
             }
             if (list.Count > MaxContacts) list.RemoveRange(0, list.Count - MaxContacts);
             foreach (var b in list)

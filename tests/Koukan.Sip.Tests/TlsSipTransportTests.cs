@@ -14,7 +14,9 @@ public sealed class TlsSipTransportTests
     static TestCerts Certs => TestCerts.Shared;
 
     static TlsSipTransport Listen(SipBans bans) =>
-        new(new IPEndPoint(IPAddress.Loopback, 0), "koukan.test", () => Certs.Server, [Certs.Ca], bans);
+        new(new IPEndPoint(IPAddress.Loopback, 0), "koukan.test", () => ServerContext, [Certs.Ca], bans);
+
+    static readonly SslStreamCertificateContext ServerContext = SslStreamCertificateContext.Create(Certs.Server, null);
 
     /// <summary>内線のふりをしてつなぐ (サーバーの証明書はテストの CA で確かめる)</summary>
     static async Task<SslStream> ConnectAsync(TlsSipTransport transport, X509Certificate2? clientCert, CancellationToken ct)
@@ -104,20 +106,22 @@ public sealed class TlsSipTransportTests
             Assert.IsTrue(await RejectedAsync(transport, stranger ? Certs.Stranger : null, cts.Token));
         Assert.IsFalse(transport.Received.TryRead(out _));
         // パスワードを試す前なので締め出しには数えない (同じ住所の正しい内線は通る)
-        Assert.IsFalse(bans.IsBanned(IPAddress.Loopback));
         await using var ssl = await ConnectAsync(transport, Certs.Phone201, cts.Token);
         await ssl.WriteAsync(Encoding.ASCII.GetBytes(Options), cts.Token);
         Assert.AreEqual("OPTIONS", (await transport.Received.ReadAsync(cts.Token)).Message.Method);
     }
 
     [TestMethod]
-    public async Task 締め出した住所はつないだらすぐ切る()
+    public async Task 締め出した証明書は切りほかの内線は通す()
     {
         var bans = new SipBans(TimeProvider.System, maxFailures: 1);
         await using var transport = Listen(bans);
         using var cts = new CancellationTokenSource(10_000);
-        bans.Fail(IPAddress.Loopback);
+        bans.Fail(Certs.Phone201);
         Assert.IsTrue(await RejectedAsync(transport, Certs.Phone201, cts.Token));
         Assert.IsFalse(transport.Received.TryRead(out _));
+        await using var ssl = await ConnectAsync(transport, Certs.Phone202, cts.Token);
+        await ssl.WriteAsync(Encoding.ASCII.GetBytes(Options), cts.Token);
+        Assert.AreEqual("OPTIONS", (await transport.Received.ReadAsync(cts.Token)).Message.Method);
     }
 }

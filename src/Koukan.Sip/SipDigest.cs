@@ -48,8 +48,9 @@ internal sealed class SipDigest(string realm, TimeProvider time)
         if (authorization is null) return SipDigestResult.Missing;
         var p = ParseCredentials(authorization);
         if (p is null || !p.TryGetValue("username", out username)) return SipDigestResult.Failed;
-        if (!p.TryGetValue("realm", out var r) || r != realm
-            || !p.TryGetValue("nonce", out var nonce) || !p.TryGetValue("uri", out var uri) || !p.TryGetValue("response", out var response)
+        // 別の realm への答え (設定の違い) はパスワードを試していないので、数えずに問い直す
+        if (!p.TryGetValue("realm", out var r) || r != realm) return SipDigestResult.Missing;
+        if (!p.TryGetValue("nonce", out var nonce) || !p.TryGetValue("uri", out var uri) || !p.TryGetValue("response", out var response)
             || p.GetValueOrDefault("qop") != "auth" || !p.TryGetValue("cnonce", out var cnonce) || !p.TryGetValue("nc", out var nc)
             || (p.TryGetValue("algorithm", out var alg) && !string.Equals(alg, "MD5", StringComparison.OrdinalIgnoreCase)))
             return SipDigestResult.Failed;
