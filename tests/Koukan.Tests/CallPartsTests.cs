@@ -152,15 +152,16 @@ public sealed class CallPartsTests
     }
 
     [TestMethod]
-    public async Task 留守電の途中でCNGを聞いたらFAXで返し録った分を消し相手が切ったら閉じる()
+    public async Task 留守電の途中でCNGを聞いたらFAXで返し相手が切ったら閉じる()
     {
         using var temp = new Temp();
         Assert.AreEqual(VoicemailEnd.Fax, await Voicemail.RunAsync(Rtp(1000), Greeting, temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(at: 3), Ct));
         // 案内の間なので WAV は無い
         Assert.IsFalse(File.Exists(temp.Path("a.wav")));
-        // 録り始めてから聞いたら、録った分 (CNG の音) を消す
+        // 録り始めてから聞いたら、録った分は閉じて残す (FAX を受けられなければ留守電になる)
         Assert.AreEqual(VoicemailEnd.Fax, await Voicemail.RunAsync(Rtp(1000), Greeting, temp.Path("c.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(at: GreetingFrames + 60), Ct));
-        Assert.IsFalse(File.Exists(temp.Path("c.wav")));
+        var faxed = await File.ReadAllBytesAsync(temp.Path("c.wav"), Ct);
+        Assert.AreEqual(faxed.Length - 44, BitConverter.ToInt32(faxed, 40));
 
         using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var rtp = Rtp(1000);
