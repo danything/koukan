@@ -262,4 +262,4 @@ spandsp (段階 4 の FAX 用で、今は読まない)・libopus と、spandsp �
 クラスタには Helm の chart ([charts/koukan](../charts/koukan/README.md)、`oci://ghcr.io/danything/charts/koukan`) で出す。
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
-- ソースや配布物から取るもの (Dockerfile の版とハッシュ) は Renovate が上げないので、手で上げる
+- ソースや配布物から取るもの (ライブラリ・モデル・音) の版とハッシュは Renovate が上げないので、手で上げる
