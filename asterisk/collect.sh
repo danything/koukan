@@ -20,7 +20,7 @@ done | sort -u | while read -r so; do
     # 土台 (distroless の cc) にあるもの
     libc.so.*|libm.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*|libstdc++.so.*|libgcc_s.so.*) ;;
     # ソースから組んだもの。ライセンスは Dockerfile で入れる
-    libasterisk*|libspandsp.so.*|libsrtp2.so.*) cp -L "$so" "$out$lib/$(basename "$so")" ;;
+    libasterisk*|libspandsp.so.*) cp -L "$so" "$out$lib/$(basename "$so")" ;;
     # Debian のものは、著作権の表示も写す
     *)
       cp -L "$so" "$out$lib/$(basename "$so")"

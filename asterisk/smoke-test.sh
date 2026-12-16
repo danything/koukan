@@ -45,7 +45,7 @@ done
 
 cli 'core show version'
 modules=$(cli 'module show')
-for m in chan_pjsip res_pjsip res_srtp res_rtp_asterisk codec_opus_open_source codec_g722 codec_ulaw \
+for m in chan_pjsip res_pjsip res_rtp_asterisk codec_ulaw \
   res_fax res_fax_spandsp app_stasis app_dial res_ari res_http_websocket res_security_log pbx_config func_db \
   chan_websocket; do
   # 状態の列は Running か Not Running
@@ -61,9 +61,9 @@ if echo "$modules" | grep -q '^chan_sip\.so'; then
 fi
 cli 'core show translation' | head -n 12
 
-# 秘密があれば、設定のひな形が読めたかも見る (HGW と内線 4 つと緊急通報)
+# 秘密があれば、設定のひな形が読めたかも見る (HGW と koukan のトランクと緊急通報)
 if [ -n "$secrets" ]; then
-  for e in hgw 201 202 203 204; do
+  for e in hgw koukan; do
     cli "pjsip show endpoint $e" | grep -q "Endpoint:  $e" || { echo "endpoint が無い: $e" >&2; exit 1; }
   done
   for x in 110 119; do
@@ -74,13 +74,15 @@ if [ -n "$secrets" ]; then
     cli "dialplan show $x@from-ext" | grep -m 1 '=>' | grep -qF "'_18[46]11[089]'" || { echo "緊急通報が出ない: $x" >&2; exit 1; }
   done
   cli 'dialplan show outbound' | grep -q 'deny' || { echo "外線を断る道が無い" >&2; exit 1; }
+  # 内線の発信 (koukan から) は、外線を許す内線かを見てから from-ext へ
+  cli 'dialplan show from-koukan' | grep -q 'OUTBOUND_EXTENSIONS' || { echo "from-koukan が外線の許しを見ない" >&2; exit 1; }
   for x in 0101234567 0570123456 0990123456; do
     cli "dialplan show $x@from-ext" | grep -q 'Hangup(21)' || { echo "断らない: $x" >&2; exit 1; }
   done
 
   # 着信は koukan (Stasis のアプリ) に渡る。ここに koukan は居ないので 603 で断られる。
   # 緊急通報の後かは引数で渡る (dialplan が AstDB の時刻と比べる)
-  call() { "$docker" exec "$name" /usr/local/bin/sipp 127.0.0.1:5060 -sf /sipp/stasis.xml -m 1 -p 5070 -nostdin -timeout 30s >/dev/null; }
+  call() { "$docker" exec "$name" /usr/local/bin/sipp 127.0.0.1:5060 -sf /sipp/stasis.xml -m 1 -p 5080 -nostdin -timeout 30s >/dev/null; }
   # ログの色 (エスケープ) を落としてから、Stasis に渡した引数を数える (0 件でも止めない)
   stasis() { "$docker" logs "$name" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -cF "\"koukan,incoming,emergency=$1\"" || true; }
   # 呼ぶ前の数との差で見る (同じコンテナで繰り返しても数が合う)
