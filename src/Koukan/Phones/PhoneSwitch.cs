@@ -198,7 +198,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                     case SipEnded:
                         foreach (var d in callee is null ? ringing : [callee]) await HangUpAsync(d, ct);
                         return;
-                    case SipReoffered r when !await ReanswerAsync(caller, callerMedia, r.Sdp, ct):
+                    case SipReoffered r when !Reanswer(caller, callerMedia, r.Sdp, events.Writer, ct):
                         await HangUpAsync(caller, ct);
                         foreach (var d in callee is null ? ringing : [callee]) await HangUpAsync(d, ct);
                         return;
@@ -219,9 +219,10 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         calleeMedia.Address = forks[from];
                         foreach (var other in ringing.Where(d => d != from)) await HangUpAsync(other, ct);
                         answered.Value = true;
-                        await caller.AcceptAsync(callerAnswer, ct);
+                        // 音を先に流し、ACK を待つ間も事件を読む
                         pumps.Add(PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, events.Writer, mediaCt));
                         pumps.Add(PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, events.Writer, mediaCt));
+                        Respond(() => caller.AcceptAsync(callerAnswer, ct).AsTask(), events.Writer, ct);
                         break;
                     case SipAnswered:
                         log.LogWarning("{CallId}: 使えない答えの SDP です。切ります", from.CallId);
@@ -246,34 +247,43 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                     case SipEnded:
                         await HangUpAsync(caller, ct);
                         return;
-                    case SipReoffered r when !await ReanswerAsync(callee, calleeMedia, r.Sdp, ct):
+                    case SipReoffered r when !Reanswer(callee, calleeMedia, r.Sdp, events.Writer, ct):
                         await HangUpAsync(callee, ct);
                         await HangUpAsync(caller, ct);
                         return;
                 }
             }
-            else if (e is SipAnswered)
-            {
-                // ほぼ同時に出た相手 (切る前に答えが届いていた)
-                await HangUpAsync(from, ct);
-            }
         }
     }
 
     /// <summary>re-INVITE (保留・住所の変わり) に答える。合うものが無ければ false (切る)</summary>
-    static async Task<bool> ReanswerAsync(ISipDialog dialog, MediaLeg leg, string sdp, CancellationToken ct)
+    bool Reanswer(ISipDialog dialog, MediaLeg leg, string sdp, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
         if (leg.Answer(sdp) is not { } answer) return false;
+        Respond(() => dialog.AnswerReofferAsync(answer, ct).AsTask(), writer, ct);
+        return true;
+    }
+
+    /// <summary>
+    /// 200 を返す。ACK が来るまで返らない (長くて 32 秒) ので、事件を読む繰り返しを止めないよう別に回す。
+    /// 送れなければ両側を切る (null で知らせる)
+    /// </summary>
+    void Respond(Func<Task> send, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct) => _ = Task.Run(async () =>
+    {
         try
         {
-            await dialog.AnswerReofferAsync(answer, ct);
+            await send();
         }
         catch (InvalidOperationException)
         {
-            // 相手が re-INVITE を取り消した (CANCEL)。通話は続ける
+            // 相手が取り消した (CANCEL)。終わりは相手の事件で届く
         }
-        return true;
-    }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "応答を送れませんでした");
+            writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
+        }
+    }, CancellationToken.None);
 
     /// <summary>片側の音をもう片側へ渡す (受ける側の 20 ms の時計で回る)。DTMF も渡す</summary>
     async Task PumpAsync(IRtpSession from, IRtpSession to, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
