@@ -11,7 +11,7 @@ namespace Koukan.Dhcp.Tests;
 /// wslc run -d --name dhcp-server --network koukan-dhcp -e KOUKAN_DHCP_E2E=server -v ...:/src -w /src SDK dotnet run --project tests/Koukan.Dhcp.Tests -- --filter Name=Server
 /// wslc run --rm --network koukan-dhcp --cap-add NET_ADMIN --cap-add NET_RAW -e KOUKAN_DHCP_E2E=client -v ...:/src -w /src SDK dotnet run --project tests/Koukan.Dhcp.Tests -- --filter Name=Client
 /// </code>
-/// 端末の側は eth0 の住所を消して、偽のサーバから受けた 10.231.7.200/24 と経路 (198.51.100.0/24) を付け、止めたら外す
+/// 端末の側は eth0 に、偽のサーバから受けた 10.231.7.200/24 と経路 (198.51.100.0/24) を koukan の表に付け、止めたら外す
 /// </summary>
 [TestClass]
 public sealed class LinuxEndToEndTests
@@ -59,12 +59,13 @@ public sealed class LinuxEndToEndTests
         Assert.AreEqual(Leased, lease.Address);
         Assert.AreEqual(FakeDhcpServer.Number, lease.Number);
         Assert.AreEqual(FakeDhcpServer.Domain, lease.Domain);
-        Assert.AreSequenceEqual(new[] { Leased }, Addresses());
-        // /proc/net/route の宛先は 16 進のリトルエンディアン (198.51.100.0 は 006433C6)
-        Assert.Contains("006433C6", File.ReadAllText("/proc/net/route"));
+        Assert.Contains(Leased, Addresses());
+        // 経路は koukan の表に、サブネットと 121 の 198.51.100.0/24 の 2 つ
+        Assert.HasCount(2, host.OwnedRoutes());
         await stop.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() => running);
-        Assert.IsEmpty(Addresses());
+        Assert.DoesNotContain(Leased, Addresses());
+        Assert.IsEmpty(host.OwnedRoutes());
     }
 
     static IPAddress[] Addresses() =>

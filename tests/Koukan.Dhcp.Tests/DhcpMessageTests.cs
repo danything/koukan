@@ -60,18 +60,11 @@ public sealed class DhcpMessageTests
     }
 
     [TestMethod]
-    public void SIPサーバは住所とドメイン名の両方を読む()
+    public void SIPサーバはIPv4の住所だけ読む()
     {
-        var (ips, names) = DhcpLease.ParseSipServers([1, 192, 0, 2, 9, 192, 0, 2, 10]);
-        Assert.AreSequenceEqual(new[] { IPAddress.Parse("192.0.2.9"), IPAddress.Parse("192.0.2.10") }, ips.ToArray());
-        Assert.IsEmpty(names);
-        // RFC 3361 の例: example.com と sip.example.com (後ろは圧縮で前を指す。位置は enc の次から数える)
-        (ips, names) = DhcpLease.ParseSipServers([0, 7, .. "example"u8, 3, .. "com"u8, 0, 3, .. "sip"u8, 0xC0, 0x00]);
-        Assert.IsEmpty(ips);
-        Assert.AreSequenceEqual(new[] { "example.com", "sip.example.com" }, names.ToArray());
-        // 前を指さない圧縮は受けない
-        (_, names) = DhcpLease.ParseSipServers([0, 0xC0, 0x05]);
-        Assert.IsEmpty(names);
+        Assert.AreSequenceEqual(new[] { IPAddress.Parse("192.0.2.9"), IPAddress.Parse("192.0.2.10") }, DhcpLease.ParseSipServers([1, 192, 0, 2, 9, 192, 0, 2, 10]).ToArray());
+        // ドメイン名の形 (先頭が 0) は網が使わないので読まない
+        Assert.IsEmpty(DhcpLease.ParseSipServers([0, 7, .. "example"u8, 3, .. "com"u8, 0]));
     }
 
     [TestMethod]
@@ -89,13 +82,11 @@ public sealed class DhcpMessageTests
     public void NTTのoption125を読む()
     {
         var ntt = FakeDhcpServer.NttOption("0300000000", "ngn.test");
-        // ほかの企業番号の中身は読まない。203 はカンマで並ぶ
+        // ほかの企業番号の中身は読まない
         byte[] other = [0, 0, 0, 9, 4, 202, 2, (byte)'9', (byte)'9'];
-        byte[] more = [0, 0, 0, 210, 11, 203, 9, .. "0311,0322"u8];
-        var (number, additional, domain) = DhcpLease.ParseNtt([.. other, .. ntt, .. more]);
+        var (number, domain) = DhcpLease.ParseNtt([.. other, .. ntt]);
         Assert.AreEqual("0300000000", number);
         Assert.AreEqual("ngn.test", domain);
-        Assert.AreSequenceEqual(new[] { "0311", "0322" }, additional.ToArray());
     }
 
     [TestMethod]
@@ -150,13 +141,17 @@ public sealed class DhcpMessageTests
     {
         var lease = new DhcpLease(IPAddress.Parse("192.0.2.2"), 30, IPAddress.Parse("192.0.2.1"), TimeSpan.FromHours(4), TimeSpan.FromHours(2), TimeSpan.FromHours(3),
             IPAddress.Parse("192.0.2.1"), [new(IPAddress.Any, 0, IPAddress.Parse("192.0.2.1")), new(IPAddress.Parse("198.51.100.0"), 24, IPAddress.Parse("192.0.2.1"))],
-            [IPAddress.Parse("203.0.113.9")], [], null, [], null);
-        Assert.AreEqual(IPAddress.Parse("198.51.100.0"), NetlinkHost.Routes(lease).Single().Destination);
+            [IPAddress.Parse("203.0.113.9")], null, null);
+        // サブネットはリンクの上 (住所に接続の経路を作らせないので、koukan の表に入れる)
+        var subnet = new DhcpRoute(IPAddress.Parse("192.0.2.0"), 30, IPAddress.Any);
+        Assert.AreSequenceEqual(new[] { subnet, new DhcpRoute(IPAddress.Parse("198.51.100.0"), 24, IPAddress.Parse("192.0.2.1")) }, NetlinkHost.Routes(lease));
         // 121 が無ければ、SIP サーバへの /32 をルーター経由で
-        Assert.AreEqual(new DhcpRoute(IPAddress.Parse("203.0.113.9"), 32, IPAddress.Parse("192.0.2.1")), NetlinkHost.Routes(lease with { Routes = [] }).Single());
+        Assert.AreEqual(new DhcpRoute(IPAddress.Parse("203.0.113.9"), 32, IPAddress.Parse("192.0.2.1")), NetlinkHost.Routes(lease with { Routes = [] })[1]);
         // 121 が既定経路だけなら、そのゲートウェイで (option 3 は見ない)
         var onlyDefault = lease with { Router = null, Routes = [new(IPAddress.Any, 0, IPAddress.Parse("192.0.2.3"))] };
-        Assert.AreEqual(new DhcpRoute(IPAddress.Parse("203.0.113.9"), 32, IPAddress.Parse("192.0.2.3")), NetlinkHost.Routes(onlyDefault).Single());
+        Assert.AreEqual(new DhcpRoute(IPAddress.Parse("203.0.113.9"), 32, IPAddress.Parse("192.0.2.3")), NetlinkHost.Routes(onlyDefault)[1]);
+        // 121 の宛先の幅より下のビットは落とす
+        Assert.AreEqual(IPAddress.Parse("10.128.0.0"), DhcpLease.ParseRoutes([9, 10, 255, 192, 0, 2, 1])!.Single().Destination);
     }
 
     [TestMethod]
