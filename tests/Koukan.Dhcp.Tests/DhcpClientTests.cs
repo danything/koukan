@@ -123,6 +123,17 @@ public sealed class DhcpClientTests
     }
 
     [TestMethod]
+    public async Task サーバへ送れなくても落ちずにブロードキャストで延ばす()
+    {
+        await using var rig = new Rig().Start();
+        await UntilAsync(() => rig.Bound.Count > 0, TestContext.CancellationToken);
+        rig.Server.Unreachable = true;
+        await UntilAsync(() => rig.Host.Applied.Count >= 2, TestContext.CancellationToken);
+        Assert.IsFalse(rig.Running.IsCompleted);
+        Assert.IsEmpty(rig.Lost);
+    }
+
+    [TestMethod]
     public async Task 期限が切れたら外して初めから()
     {
         await using var rig = new Rig().Start();

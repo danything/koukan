@@ -43,6 +43,9 @@ sealed class FakeDhcpServer(IPAddress address, int prefix, IPAddress server)
     /// <summary>ユニキャスト (延ばす REQUEST) に答えない</summary>
     public bool IgnoreUnicast { get; set; }
 
+    /// <summary>ユニキャストを送れない (経路が無い)。送る側で SocketException</summary>
+    public bool Unreachable { get; set; }
+
     /// <summary>延ばす REQUEST に NAK を返す</summary>
     public bool NakRenew { get; set; }
 
@@ -122,6 +125,7 @@ sealed class FakeNet(FakeDhcpServer server) : IDhcpTransport
 
     public ValueTask SendAsync(DhcpMessage message, IPAddress? to, CancellationToken ct)
     {
+        if (to is not null && server.Unreachable) throw new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.NetworkUnreachable);
         // 書いたバイトを読み直して渡す (Encode と Parse も通す)
         if (server.Handle(DhcpMessage.Parse(message.Encode())!, to is not null) is { } reply) replies.Writer.TryWrite(DhcpMessage.Parse(reply.Encode())!);
         return ValueTask.CompletedTask;

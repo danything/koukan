@@ -64,8 +64,9 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
             while (true)
             {
                 var (lease, at) = await AcquireAsync(ct);
-                await host.ApplyAsync(null, lease, ct);
+                // 付ける途中で止められても RELEASE を送って外すよう、先に持つ
                 Lease = lease;
+                await host.ApplyAsync(null, lease, ct);
                 Bound?.Invoke(lease);
                 var reason = await KeepAsync(lease, at, ct);
                 await host.RemoveAsync(Lease, ct);
@@ -99,7 +100,7 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
         {
             var xid = NewId();
             var started = time.GetUtcNow();
-            await net.SendAsync(Request(DhcpMessageType.Discover, xid, null, null, null), null, ct);
+            await SendAsync(Request(DhcpMessageType.Discover, xid, null, null, null), null, ct);
             var offer = await WaitAsync(xid, Backoff(attempt), m => m.Type == DhcpMessageType.Offer && DhcpLease.From(m) is not null, ct);
             if (offer is null)
             {
@@ -110,7 +111,7 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
             for (var i = 0; i < 4; i++)
             {
                 var sent = time.GetUtcNow();
-                await net.SendAsync(Request(DhcpMessageType.Request, xid, null, offer.YourAddress, server, Seconds(sent - started)), null, ct);
+                await SendAsync(Request(DhcpMessageType.Request, xid, null, offer.YourAddress, server, Seconds(sent - started)), null, ct);
                 var reply = await WaitAsync(xid, Backoff(i), m => m.Type is DhcpMessageType.Ack or DhcpMessageType.Nak, ct);
                 if (reply?.Type == DhcpMessageType.Ack && DhcpLease.From(reply) is { } lease) return (lease, sent);
                 if (reply?.Type == DhcpMessageType.Nak)
@@ -138,7 +139,7 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
                 var xid = NewId();
                 sent = time.GetUtcNow();
                 // 延ばすときは ciaddr に今の住所を入れ、50 と 54 は付けない (RFC 2131 の 4.3.2)
-                await net.SendAsync(Request(DhcpMessageType.Request, xid, lease.Address, null, null), rebinding ? null : lease.ServerId, ct);
+                await SendAsync(Request(DhcpMessageType.Request, xid, lease.Address, null, null), rebinding ? null : lease.ServerId, ct);
                 var wait = until - sent;
                 reply = await WaitAsync(xid, wait / 2 > MinRetry ? wait / 2 : wait < MinRetry ? wait : MinRetry, m => m.Type is DhcpMessageType.Ack or DhcpMessageType.Nak, ct);
             }
@@ -173,6 +174,19 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return null;
+        }
+    }
+
+    /// <summary>送る。送れなくても (経路が無い・リンクが落ちた) 落とさず、答えが来ないのと同じに扱う (送り直しか T2 のブロードキャストで延びる)</summary>
+    async Task SendAsync(DhcpMessage m, IPAddress? server, CancellationToken ct)
+    {
+        try
+        {
+            await net.SendAsync(m, server, ct);
+        }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException)
+        {
+            Log?.Invoke($"DHCP を送れません: {ex.Message}");
         }
     }
 

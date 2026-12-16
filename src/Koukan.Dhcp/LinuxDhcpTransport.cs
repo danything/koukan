@@ -148,6 +148,8 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
             catch (IOException)
             {
                 if (stop.IsCancellationRequested) return;
+                // 続けて失敗しても空回りしない
+                Thread.Sleep(100);
             }
         }
     }
@@ -165,6 +167,7 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
             catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
             {
                 if (stop.IsCancellationRequested) return;
+                await Task.Delay(100);
             }
         }
     }

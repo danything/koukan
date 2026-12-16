@@ -29,7 +29,8 @@ public sealed class LineLease
             .ToDictionary(p => p[0], p => p[1]);
 
     internal static string Format(IEnumerable<(string Name, string? Value)> values) =>
-        string.Concat(values.Where(v => v.Value is { Length: > 0 }).Select(v => $"{v.Name}={v.Value}\n"));
+        // 網から来た値に改行などがあれば書かない (ほかの行を差し込ませない)
+        string.Concat(values.Where(v => v.Value is { Length: > 0 } s && !s.Any(char.IsControl)).Select(v => $"{v.Name}={v.Value}\n"));
 
     /// <summary>
     /// LINE=ngn で <c>NGN_LEASE_FILE</c> があれば、ファイルができるまで待って読む (住所が付くまで網とは話せない)。無ければ null
@@ -44,7 +45,7 @@ public sealed class LineLease
             {
                 return new LineLease(path, File.ReadAllText(path));
             }
-            catch (FileNotFoundException)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 if (!told) Console.Error.WriteLine($"網の住所を待っています ({path} ができるまで)");
                 told = true;

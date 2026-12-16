@@ -30,6 +30,8 @@ public sealed class ConfigTests
         Assert.AreEqual(System.Net.IPAddress.Parse("192.0.2.9"), config.Phones.HgwAddress);
         Assert.AreEqual("0300000000", config.Phones.HgwUser);
         Assert.AreEqual("override.test", config.Phones.NgnDomain);
+        // 改行の入った値は書かない (ほかの行を差し込ませない)
+        Assert.AreEqual("NGN_NUMBER=1\n", LineLease.Format([("NGN_DOMAIN", "a\nNGN_PROXY=192.0.2.66"), ("NGN_NUMBER", "1")]));
         // LINE=hgw か NGN_LEASE_FILE が無ければ待たない
         Assert.IsNull(LineLease.Wait(Full.GetValueOrDefault, TestContext.CancellationToken));
     }
