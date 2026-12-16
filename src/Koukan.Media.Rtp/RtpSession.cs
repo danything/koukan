@@ -277,7 +277,7 @@ internal sealed class RtpSession : IRtpSession
     void Receive(Span<byte> data, IPEndPoint from)
     {
         if (_parameters is not { } p || _disposed) return;
-        // 平文は SDP の相手からだけ受ける (Asterisk と HGW は NAT の内側にいない)
+        // 平文は SDP の相手からだけ受ける (HGW は NAT の内側にいない)
         if (_receiveSrtp is null && !from.Address.Equals(p.Remote.Address)) return;
         var length = data.Length;
         var newest = false;

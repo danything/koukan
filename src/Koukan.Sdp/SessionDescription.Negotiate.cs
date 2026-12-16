@@ -38,7 +38,7 @@ public sealed partial record SessionDescription
     }
 
     /// <summary>
-    /// 申し出を作る (内線と Asterisk のトランクへかけるとき)。<paramref name="formats"/> の順に並べ、その時計ごとに telephone-event (0-15) を足す。
+    /// 申し出を作る (内線と HGW へかけるとき)。<paramref name="formats"/> の順に並べ、その時計ごとに telephone-event (0-15) を足す。
     /// <paramref name="crypto"/> があれば RTP/SAVP、無ければ RTP/AVP
     /// </summary>
     /// <param name="formats">申し出るもの (良いものから)。PayloadType はそのまま使う。telephone-event はここで足すので入れない</param>
