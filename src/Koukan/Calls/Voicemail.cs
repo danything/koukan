@@ -20,7 +20,7 @@ public enum VoicemailEnd
 /// </summary>
 public static class Voicemail
 {
-    /// <summary>無音とみなす大きさ (16 bit の値の平均の絶対値)</summary>
+    /// <summary>無音とみなす大きさ (16 bit の値の絶対値の平均)</summary>
     const int SilenceLevel = 256;
 
     /// <param name="greeting">案内 (8 kHz の μ-law の生のファイル)</param>
@@ -83,7 +83,7 @@ public static class Voicemail
             }
         }
         // 相手が切った・RTP が閉じた・書けなくなった (ディスクが満杯など)。そこまでで録り終える
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException || (ex is OperationCanceledException && ct.IsCancellationRequested))
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException || (ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             return VoicemailEnd.Done;
         }
