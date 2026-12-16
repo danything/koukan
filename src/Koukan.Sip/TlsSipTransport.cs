@@ -137,10 +137,16 @@ public sealed class TlsSipTransport : ISipTransport
     async Task HandleAsync(Socket socket, IPEndPoint remote)
     {
         var id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        await using var stream = new SslStream(new NetworkStream(socket, ownsSocket: true));
-        X509Certificate2? cert;
+        SslStream? stream = null;
+        X509Certificate2? cert = null;
         try
         {
+            // スマホが網を移ると古いつながりは何も言わずに消えるので、TCP のキープアライブで気づいて枠を空ける
+            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 300);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 30);
+            socket.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 3);
+            stream = new SslStream(new NetworkStream(socket, ownsSocket: true));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             timeout.CancelAfter(HandshakeTimeout);
             await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
@@ -160,13 +166,14 @@ public sealed class TlsSipTransport : ISipTransport
         catch (Exception)
         {
             // 証明書が無い・合わない・時間切れ・途中で切れた。パスワードを試す前なので締め出しには数えない
-            return;
         }
         finally
         {
             LeaveHandshake(remote.Address);
         }
-        if (cert is null || bans.IsBanned(cert)) return;
+        await using var owned = stream;
+        if (stream is null) socket.Dispose();
+        if (stream is null || cert is null || bans.IsBanned(cert)) return;
         var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert));
         connections[id] = connection;
         try

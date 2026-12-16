@@ -55,6 +55,7 @@ public sealed class SipRegistrar : IRegistrar
     const int MaxContacts = 8;
 
     readonly TimeProvider time;
+    readonly ISipCredentials credentials;
     readonly SipAuthenticator authenticator;
     readonly Dictionary<string, List<SipContact>> bindings = [];
 
@@ -67,6 +68,7 @@ public sealed class SipRegistrar : IRegistrar
     public SipRegistrar(ISipCredentials credentials, SipBans bans, string realm, TimeProvider? time = null)
     {
         this.time = time ?? TimeProvider.System;
+        this.credentials = credentials;
         authenticator = new SipAuthenticator(credentials, bans, new SipDigest(realm, this.time));
     }
 
@@ -78,7 +80,8 @@ public sealed class SipRegistrar : IRegistrar
         lock (gate)
         {
             if (!bindings.TryGetValue(extension, out var list)) return [];
-            list.RemoveAll(c => c.Expires <= now);
+            // 外した端末 (証明書がもうその内線を指さない) へは、登録の期限の前でも送らない
+            list.RemoveAll(c => c.Expires <= now || (c.Peer.ClientCertificate is { } cert && credentials.ExtensionOf(cert) != c.Extension));
             return [.. list];
         }
     }

@@ -56,17 +56,18 @@ sealed class TestCerts
     }
 }
 
-/// <summary>内線の番号は証明書の CN。パスワードは「pw-内線」</summary>
+/// <summary>内線は証明書の指紋で引く (Removed に入れたものは外した端末)。パスワードは「pw-内線」</summary>
 sealed class TestCredentials : ISipCredentials
 {
+    public HashSet<string> Removed { get; } = [];
+
     public string? Password(string extension) => extension is "201" or "202" ? "pw-" + extension : null;
 
-    public string? ExtensionOf(X509Certificate2 certificate) => certificate.GetNameInfo(X509NameType.SimpleName, false) switch
-    {
-        "201" => "201",
-        "202" => "202",
-        _ => null,
-    };
+    public string? ExtensionOf(X509Certificate2 certificate) =>
+        Removed.Contains(certificate.Thumbprint) ? null
+        : certificate.Thumbprint == TestCerts.Shared.Phone201.Thumbprint ? "201"
+        : certificate.Thumbprint == TestCerts.Shared.Phone202.Thumbprint ? "202"
+        : null;
 }
 
 /// <summary>手で進める時計</summary>

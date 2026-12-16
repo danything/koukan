@@ -11,12 +11,14 @@ public sealed class SipRegistrarTests
         public Harness(SipBans? bans = null)
         {
             Bans = bans ?? new SipBans(Time);
-            Registrar = new SipRegistrar(new TestCredentials(), Bans, "koukan", Time);
+            Registrar = new SipRegistrar(Credentials, Bans, "koukan", Time);
             Layer = new SipTransactionLayer([Transport], SipTransactionTests.Fast);
             Layer.Start(this);
         }
 
         public ManualTime Time { get; } = new();
+
+        public TestCredentials Credentials { get; } = new();
 
         public SipBans Bans { get; }
 
@@ -101,6 +103,15 @@ public sealed class SipRegistrarTests
         var auth = DigestClient.Answer(challenge.Headers.Get("WWW-Authenticate")!.Replace("\"koukan\"", "\"other\"", StringComparison.Ordinal), "201", "pw-201", "REGISTER", "sip:koukan.test");
         Assert.AreEqual(401, (await h.RegisterAsync(Contact, auth)).StatusCode);
         Assert.IsFalse(h.Bans.IsBanned(TestCerts.Shared.Phone201));
+    }
+
+    [TestMethod]
+    public async Task 外した端末へは期限の前でも送らない()
+    {
+        await using var h = new Harness();
+        await h.RegisterWithAuthAsync(Contact);
+        h.Credentials.Removed.Add(TestCerts.Shared.Phone201.Thumbprint);
+        Assert.IsEmpty(h.Registrar.Lookup("201"));
     }
 
     [TestMethod]
