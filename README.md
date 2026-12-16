@@ -40,7 +40,7 @@
 ```sh
 docker build --target test .   # libopus と spandsp を読むテスト
 docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot \
-  sh -c 'dotnet build Koukan.slnx && for p in Sip Sdp Media.Rtp; do dotnet run --project tests/Koukan.$p.Tests --no-build; done'
+  sh -ec 'dotnet build Koukan.slnx && for p in Sip Sdp Media.Rtp; do dotnet run --project tests/Koukan.$p.Tests --no-build; done'
 ```
 
 - 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
