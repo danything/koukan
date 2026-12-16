@@ -3,7 +3,7 @@ using Koukan.Codecs;
 
 namespace Koukan.Fax;
 
-/// <summary>spandsp の T.30 (FAX の手順)。spandsp は Koukan.Codecs と同じものを読む (<see cref="NativeLibraries.SpanDsp"/>)</summary>
+/// <summary>spandsp の T.30 (FAX の手順)。spandsp は <see cref="NativeLibraries.SpanDsp"/> の名前で読む</summary>
 public static partial class T30
 {
     /// <summary>完了コード (<c>T30_ERR_*</c>) の説明</summary>

@@ -9,6 +9,6 @@ public static class NativeLibraries
     /// <summary>libopus (BSD-3)</summary>
     public const string Opus = "libopus.so.0";
 
-    /// <summary>spandsp (LGPL-2.1。G.722 と FAX)。Koukan.Fax もこの名前で呼ぶ</summary>
+    /// <summary>spandsp (LGPL-2.1。FAX)。Koukan.Fax がこの名前で呼ぶ</summary>
     public const string SpanDsp = "libspandsp.so.4";
 }

@@ -3,7 +3,7 @@
 #   docker build -t koukan .
 #   docker build --target test .   (libopus と spandsp を使うテスト)
 
-# libopus (Opus)・spandsp (G.722 と FAX) と、spandsp が要る libtiff をソースから組む。
+# libopus (Opus)・spandsp (FAX) と、spandsp が要る libtiff をソースから組む。
 # 版を上げるときは、版と sha256 をまとめて直す (Renovate は上げない)
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS native
 RUN apt-get update \

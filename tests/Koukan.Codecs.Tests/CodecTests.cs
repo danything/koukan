@@ -1,7 +1,7 @@
 namespace Koukan.Codecs.Tests;
 
 /// <summary>
-/// コーデック。Opus と G.722 は Dockerfile の native の段で組んだ libopus と spandsp を読む
+/// コーデック。Opus は Dockerfile の native の段で組んだ libopus を読む
 /// (<c>docker build --target test .</c> で流す。Windows の手元では読めない)
 /// </summary>
 [TestClass]
@@ -46,7 +46,6 @@ public sealed class CodecTests
 
     [TestMethod]
     [DataRow("opus")]
-    [DataRow("G722")]
     [DataRow("PCMU")]
     public void 正弦波を行き来できる(string name)
     {
@@ -71,7 +70,6 @@ public sealed class CodecTests
 
     [TestMethod]
     [DataRow("opus")]
-    [DataRow("G722")]
     [DataRow("PCMU")]
     public void 欠けを埋める(string name)
     {
@@ -91,7 +89,6 @@ public sealed class CodecTests
 
     [TestMethod]
     [DataRow("opus", 0)]
-    [DataRow("G722", AudioFrame.MaxSamples + 1)]
     [DataRow("PCMU", AudioFrame.MaxSamples + 1)]
     public void 読めないパケットはInvalidDataException(string name, int bytes)
     {
@@ -103,7 +100,7 @@ public sealed class CodecTests
     public void timestampの進み()
     {
         Assert.AreEqual(960, OpusCodec.Codec.TimestampStep);
-        Assert.AreEqual(160, G722Codec.Codec.TimestampStep);
+        Assert.AreEqual(160, UlawCodec.Codec.TimestampStep);
         Assert.IsNull(AudioCodecs.Create("PCMA"));
     }
 
