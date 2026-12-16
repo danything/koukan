@@ -57,7 +57,7 @@ public static class PhoneNumbers
                 continue;
             }
             var s = text[start..i].Replace("ゼロ", "〇");
-            // 頭の 0 は位取りの前でも数字のまま残す (ゼロ四十六 → 046)
+            // 頭の 0 は位取りの前でも数字のまま残す (ゼロ九十 → 090)
             var zeros = s.Length - s.TrimStart('〇', '零', '0', '０').Length;
             var rest = s[zeros..];
             var positional = rest.Any(c => Unit(c) > 0);

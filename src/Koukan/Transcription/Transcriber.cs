@@ -61,8 +61,19 @@ public sealed class Transcriber(CallLog calls, string spoolDir, string modelsDir
             Job? job;
             lock (gate) job = jobs.Values.OrderByDescending(j => j.Call.StartedAt).FirstOrDefault();
             if (job is null) continue;
-            await RunAsync(job, ct);
-            lock (gate) jobs.Remove(job.Call.Id);
+            try
+            {
+                await RunAsync(job, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // 子を起こせない・DB に書けないときも koukan は止めない (NULL のまま残り、次の起動で入れ直す)
+                log.LogError(ex, "{Id} の文字起こしで失敗しました", job.Call.Id);
+            }
+            finally
+            {
+                lock (gate) jobs.Remove(job.Call.Id);
+            }
         }
     }
 
