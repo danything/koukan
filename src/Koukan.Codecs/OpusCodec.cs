@@ -52,6 +52,7 @@ public sealed unsafe partial class OpusCodec : IAudioCodec
     public int Decode(ReadOnlySpan<byte> payload, Span<short> pcm)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (payload.IsEmpty) throw new InvalidDataException("libopus: 空のパケット");
         fixed (byte* data = payload)
         fixed (short* output = pcm)
         {
@@ -63,6 +64,7 @@ public sealed unsafe partial class OpusCodec : IAudioCodec
     public void Conceal(ReadOnlySpan<byte> next, Span<short> frame)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentOutOfRangeException.ThrowIfLessThan(frame.Length, AudioFrame.Samples);
         // FEC は次のパケットから、欠けた長さ (frame_size) の分だけを戻す。次が無いか読めなければ PLC (data を NULL にする)
         fixed (byte* data = next)
         fixed (short* output = frame)
