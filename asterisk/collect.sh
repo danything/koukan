@@ -32,4 +32,4 @@ done | sort -u | while read -r so; do
 done
 
 # デバッグの情報を落とす (Asterisk と同梱の pjproject は落とさずに入る)
-strip --strip-unneeded "$out/usr/sbin/asterisk" "$out"/usr/lib/asterisk/modules/*.so "$out$lib"/libasterisk*.so.*
+strip --strip-unneeded "$out/usr/sbin/asterisk" "$out"/usr/lib/asterisk/modules/*.so "$out$lib"/libasterisk*.so.* "$out$lib"/libspandsp.so.*
