@@ -136,8 +136,12 @@ sealed class FakeRtpFactory : IRtpSessionFactory
 
     int next = 10000;
 
+    /// <summary>ポートが尽きた</summary>
+    public bool Exhausted { get; set; }
+
     public ValueTask<IRtpSession> OpenAsync(IPAddress localAddress, CancellationToken ct)
     {
+        if (Exhausted) throw new InvalidOperationException("RTP のポートが空いていません");
         var port = Interlocked.Add(ref next, 2);
         var rtp = new FakeRtp(new IPEndPoint(localAddress, port), (short)(port - 10000));
         Opened.Enqueue(rtp);

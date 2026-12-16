@@ -78,7 +78,7 @@ public sealed class ConfigTests
         phones = Config.From(env.GetValueOrDefault).Phones!;
         Assert.AreEqual("203.0.113.10", phones.ExternalAddress!.ToString());
         Assert.AreEqual((20000, 20009), phones.RtpPorts);
-        foreach (var (name, value) in new[] { ("RTP_PORTS", "10001-10039"), ("RTP_PORTS", "10000"), ("SIP_ADDRESS", "koukan.local"), ("EXTENSIONS", "201,abc") })
+        foreach (var (name, value) in new[] { ("RTP_PORTS", "10001-10039"), ("RTP_PORTS", "10000"), ("RTP_PORTS", "10000-10001"), ("SIP_ADDRESS", "koukan.local"), ("EXTENSIONS", "201,abc") })
         {
             var bad = new Dictionary<string, string>(env) { [name] = value };
             Assert.Contains(name, Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(bad.GetValueOrDefault)).Message);

@@ -61,15 +61,16 @@ public sealed record Config
             if (!Uri.TryCreate(ariUrl.TrimEnd('/') + "/", UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
                 throw new InvalidOperationException($"ARI_URL が http(s) の URL ではありません: {ariUrl}");
             ari = new AriConfig(url, Get("ARI_USER")!, Get("ARI_PASSWORD")!, Get("ARI_APP") ?? "koukan");
-            var rtpPorts = (Get("RTP_PORTS") ?? "10000-10039").Split('-');
-            if (rtpPorts is not [var min, var max] || !int.TryParse(min, CultureInfo.InvariantCulture, out var lo) || !int.TryParse(max, CultureInfo.InvariantCulture, out var hi)
-                || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 1)
-                throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
             if (Address("SIP_ADDRESS") is { } sip)
             {
                 // 内線を受けるときは、番号をファイル名と SIP の宛先に使うので数字だけ
                 if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
                     throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
+                // 1 つの通話で 2 つ (内線の側と Asterisk の側) 使う
+                var rtpPorts = (Get("RTP_PORTS") ?? "10000-10039").Split('-');
+                if (rtpPorts is not [var min, var max] || !int.TryParse(min, CultureInfo.InvariantCulture, out var lo) || !int.TryParse(max, CultureInfo.InvariantCulture, out var hi)
+                    || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 2)
+                    throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
                 phones = new PhoneConfig(extensions, sip, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip", (lo, hi));
             }
         }

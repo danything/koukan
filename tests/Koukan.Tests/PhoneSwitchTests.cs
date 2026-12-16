@@ -189,13 +189,13 @@ public sealed class PhoneSwitchTests
         await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
         var (_, first) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
         var (_, second) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        first.Raise(new SipEnded(SipEndReason.Rejected, 486));
-        second.Raise(new SipEnded(SipEndReason.Rejected, 480));
+        first.Raise(new SipEnded(SipEndReason.Rejected, 480));
+        second.Raise(new SipEnded(SipEndReason.Rejected, 486));
         Assert.AreEqual("reject 486", (await trunk.NextAsync(Ct)).Action);
     }
 
     [TestMethod]
-    public async Task つながりの切れた登録先は飛ばし全部だめなら480()
+    public async Task つながりの切れた登録先は飛ばし全部だめなら480でポートが尽きたら503()
     {
         await using var rig = new Rig();
         rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
@@ -210,6 +210,12 @@ public sealed class PhoneSwitchTests
         var again = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
         await rig.Ua.IncomingChannel.Writer.WriteAsync(again, Ct);
         Assert.AreEqual("reject 480", (await again.NextAsync(Ct)).Action);
+
+        // RTP のポートが尽きたら 503 (487 は CANCEL への応答なので使わない)
+        rig.Rtp.Exhausted = true;
+        var full = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(full, Ct);
+        Assert.AreEqual("reject 503", (await full.NextAsync(Ct)).Action);
     }
 
     [TestMethod]
@@ -333,9 +339,14 @@ public sealed class PhoneCredentialsTests
         using var key = System.Security.Cryptography.ECDsa.Create();
         X509Certificate2 Cert(string cn) => new CertificateRequest($"CN={cn}", key, System.Security.Cryptography.HashAlgorithmName.SHA256)
             .CreateSelfSigned(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1));
-        using var c201 = Cert("201");
-        using var c299 = Cert("299");
-        Assert.AreEqual("201", credentials.ExtensionOf(c201));
-        Assert.IsNull(credentials.ExtensionOf(c299));
+        using var phone = Cert("201");
+        using var tablet = Cert("201");
+        using var removed = Cert("201");
+        File.WriteAllText(temp.Path("sip/cert-201.crt"), phone.ExportCertificatePem() + "\n" + tablet.ExportCertificatePem());
+        var withCerts = new PhoneCredentials(new PhoneConfig(["201", "202"], IPAddress.Loopback, null, temp.Path("sip"), (10000, 10039)));
+        Assert.AreEqual("201", withCerts.ExtensionOf(phone));
+        Assert.AreEqual("201", withCerts.ExtensionOf(tablet));
+        // CN が同じでも、並べていない証明書 (外した端末) は通さない
+        Assert.IsNull(withCerts.ExtensionOf(removed));
     }
 }

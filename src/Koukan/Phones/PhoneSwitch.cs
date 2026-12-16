@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Net.Sockets;
 using System.Threading.Channels;
 using Koukan.Codecs;
@@ -59,8 +60,8 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         catch (Exception ex)
         {
             if (!ct.IsCancellationRequested) log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", dialog.CallId);
-            // 答える前なら断り、つながっていれば切る (止めるときも)
-            await HangUpAsync(dialog, CancellationToken.None);
+            // つなぐ前の失敗 (RTP のポートが尽きたなど)。487 は CANCEL への応答なので 503 で断る
+            await RejectAsync(dialog, 503);
         }
         finally
         {
@@ -132,6 +133,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         var forks = new Dictionary<ISipDialog, string>();
         var open = new HashSet<ISipDialog>();
         var pumps = new List<Task>();
+        var answered = new StrongBox<bool>();
         try
         {
             foreach (var (address, invite) in targets)
@@ -155,14 +157,15 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                 await caller.RejectAsync(480, ct);
                 return;
             }
-            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, open, pumps, events, ct, media.Token);
+            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, open, pumps, answered, events, ct, media.Token);
         }
-        catch
+        catch (Exception ex)
         {
-            // 途中で失敗した・止めるとき。両側を切る (答える前の着信は断る)
-            await HangUpAsync(caller, CancellationToken.None);
+            // 途中で失敗した・止めるとき。両側を切る (答える前の着信は 503 で断る)
+            if (!ct.IsCancellationRequested) log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", caller.CallId);
+            if (answered.Value) await HangUpAsync(caller, CancellationToken.None);
+            else await RejectAsync(caller, 503);
             foreach (var fork in forks.Keys) await HangUpAsync(fork, CancellationToken.None);
-            throw;
         }
         finally
         {
@@ -176,7 +179,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     }
 
     async Task RunAsync(ISipDialog caller, MediaLeg callerMedia, string callerAnswer, MediaLeg calleeMedia, Dictionary<ISipDialog, string> forks, HashSet<ISipDialog> open,
-        List<Task> pumps, Channel<(ISipDialog? From, SipDialogEvent Event)> events, CancellationToken ct, CancellationToken mediaCt)
+        List<Task> pumps, StrongBox<bool> answered, Channel<(ISipDialog? From, SipDialogEvent Event)> events, CancellationToken ct, CancellationToken mediaCt)
     {
         var ringing = new List<ISipDialog>(forks.Keys);
         ISipDialog? callee = null;
@@ -219,6 +222,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         // 後の re-INVITE の答えには、出た相手に見せた住所を書く
                         calleeMedia.Address = forks[from];
                         foreach (var other in ringing.Where(d => d != from)) await HangUpAsync(other, ct);
+                        answered.Value = true;
                         await caller.AcceptAsync(callerAnswer, ct);
                         pumps.Add(PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, events.Writer, mediaCt));
                         pumps.Add(PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, events.Writer, mediaCt));
@@ -336,6 +340,19 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    /// <summary>答える前の着信を断る。もう終わっていれば何もしない</summary>
+    async Task RejectAsync(ISipDialog dialog, int status)
+    {
+        try
+        {
+            await dialog.RejectAsync(status, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            log.LogInformation("{CallId} を断れませんでした: {Message}", dialog.CallId, ex.Message);
         }
     }
 
