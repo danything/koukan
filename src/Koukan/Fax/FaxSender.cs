@@ -126,8 +126,10 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         if (DialPlan.Route(number, phones.Extensions, outbound: true) is not ToHgw { Emergency: false })
             return (Outcomes.FaxSendFailed, null, "この番号には送れません");
         var outside = outsideLine ?? new OutsideLine(phones);
+        // 外線を使っている間はかけない (かけると相手の話し中と見分けられない)
+        if (outside.Busy) return (Outcomes.FaxSendFailed, null, "回線を使っています");
         using var busy = outside.Use();
-        await using var media = new MediaLeg(await rtp.OpenAsync(phones.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = phones.LineAddress.ToString() };
+        await using var media = await outside.MediaAsync(rtp, ct);
         var dialog = await ua.InviteAsync(outside.Invite(number, media.Offer()), ct);
         await using (dialog)
         {

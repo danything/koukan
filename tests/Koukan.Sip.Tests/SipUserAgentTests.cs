@@ -12,7 +12,7 @@ public sealed class SipUserAgentTests
     {
         public Harness(SipTimers? timers = null)
         {
-            Registrar = new SipRegistrar(Credentials, Bans, "koukan");
+            Registrar = new SipRegistrar(Credentials, Bans, "koukan", u => u is "110" or "184119");
             Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Slow);
         }
 

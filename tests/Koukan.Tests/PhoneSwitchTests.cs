@@ -477,8 +477,10 @@ public sealed class PhoneSwitchTests
         var phone = FromPhone("201", "0312345678");
         await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
         var (_, hgw) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        hgw.Raise(new SipProvisional(183, HgwOffer));
+        // sendonly の早期のメディア (案内) も、保留音に替えずにそのまま渡す
+        hgw.Raise(new SipProvisional(183, HgwOffer.Replace("a=sendrecv", "a=sendonly", StringComparison.Ordinal)));
         Assert.AreEqual("progress", (await phone.NextAsync(Ct)).Action);
+        for (var i = 0; i < 5; i++) Assert.AreEqual(rig.Opened(1).Level, await rig.Opened(0).Sent.Reader.ReadAsync(Ct));
         // 早期のメディアの後の 180 は返さない (呼び出し音に替えて案内を止める電話機がある)
         hgw.Raise(new SipProvisional(180, null));
         hgw.Raise(new SipEnded(SipEndReason.Rejected, 486));
@@ -583,14 +585,17 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
-    public async Task 緊急通報は外線を許していない内線からも出し時刻を残す()
+    [DataRow("110")]
+    [DataRow("184119")]
+    [DataRow("186110")]
+    public async Task 緊急通報は外線を許していない内線からも出し時刻を残す(string number)
     {
         await using var rig = new Rig();
         await rig.StartAsync(Ct);
-        var phone = FromPhone("202", "110");
+        var phone = FromPhone("202", number);
         await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
         var (invite, hgw) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        Assert.AreEqual("sip:110@192.168.1.1", invite.RequestUri);
+        Assert.AreEqual($"sip:{number}@192.168.1.1", invite.RequestUri);
         Assert.IsTrue(rig.Emergencies.Recent());
         hgw.Raise(new SipEnded(SipEndReason.Rejected, 404));
         Assert.AreEqual("reject 404", (await phone.NextAsync(Ct)).Action);

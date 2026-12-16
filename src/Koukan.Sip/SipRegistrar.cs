@@ -6,7 +6,7 @@ namespace Koukan.Sip;
 /// 内線の認証 (REGISTER と、内線からの INVITE など)。TLS で、自前の CA のクライアント証明書があり、
 /// その証明書の内線とダイジェスト認証の username とパスワードが合うものだけ通す。ダイジェストの失敗は締め出しに数える
 /// </summary>
-internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans, SipDigest digest)
+internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans, SipDigest digest, Func<string, bool> isEmergency)
 {
     /// <summary>通れば内線の番号。通らなければ応答 (401・407・403) を返して null</summary>
     public async ValueTask<string?> AuthenticateAsync(SipServerTransaction tx, CancellationToken ct)
@@ -20,7 +20,7 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
             return null;
         }
         // 緊急通報は内線の証明書だけで通す (パスワードを替えて締め出された端末からもかけられるように。端末設備等規則 32 条の 6)
-        if (request.Method == "INVITE" && IsEmergency(SipSyntax.ParseUri(request.RequestUri!)?.User)) return extension;
+        if (request.Method == "INVITE" && SipSyntax.ParseUri(request.RequestUri!)?.User is { } user && isEmergency(user)) return extension;
         if (bans.IsBanned(cert))
         {
             await tx.RespondAsync(SipBuild.Response(request, 403), ct);
@@ -46,10 +46,6 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
                 return null;
         }
     }
-
-    /// <summary>110・118・119 (184・186 付きも。DialPlan の緊急通報と同じ)</summary>
-    static bool IsEmergency(string? user) =>
-        user is "110" or "118" or "119" or "184110" or "184118" or "184119" or "186110" or "186118" or "186119";
 }
 
 /// <summary>内線の登録 (REGISTER を受ける側。RFC 3261 の 10 章)。登録は覚えるだけで、koukan を起動し直すと消える (内線がすぐ登録し直す)</summary>
@@ -75,11 +71,12 @@ public sealed class SipRegistrar : IRegistrar
     readonly Lock gate = new();
 
     /// <param name="realm">ダイジェスト認証の realm (内線の設定に書くもの)</param>
-    public SipRegistrar(ISipCredentials credentials, SipBans bans, string realm, TimeProvider? time = null)
+    /// <param name="isEmergency">緊急通報の番号か (koukan の番号の表。締め出し中でも証明書だけで通す)</param>
+    public SipRegistrar(ISipCredentials credentials, SipBans bans, string realm, Func<string, bool> isEmergency, TimeProvider? time = null)
     {
         this.time = time ?? TimeProvider.System;
         this.credentials = credentials;
-        authenticator = new SipAuthenticator(credentials, bans, new SipDigest(realm, this.time));
+        authenticator = new SipAuthenticator(credentials, bans, new SipDigest(realm, this.time), isEmergency);
     }
 
     internal SipAuthenticator Authenticator => authenticator;

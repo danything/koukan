@@ -142,12 +142,15 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         }
     }
 
-    /// <summary>相手が保留にしている (こちらから送らない: 相手の sendonly・inactive・c=0.0.0.0)</summary>
+    /// <summary>
+    /// 内線が保留にしている (こちらから送らない: 内線の sendonly・inactive・c=0.0.0.0)。保留音を流すのは内線の保留だけ。
+    /// 外線 (secure でない) の sendonly は早期のメディアや網のトーキ、相手の保留なので、音をそのまま渡す
+    /// </summary>
     public bool Held
     {
         get
         {
-            lock (gate) return current?.Direction is RtpDirection.RecvOnly or RtpDirection.Inactive;
+            lock (gate) return secure && current?.Direction is RtpDirection.RecvOnly or RtpDirection.Inactive;
         }
     }
 
