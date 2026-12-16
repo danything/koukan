@@ -94,6 +94,7 @@ public sealed class SipSessionTimerTests
         h.Line.Deliver(brief);
         update = await NextAsync(h, m => m.Method == "UPDATE");
         Assert.AreEqual("3600;refresher=uac", update.Headers.Get("Session-Expires"));
+        Assert.AreEqual("3600", update.Headers.Get("Min-SE"));
         var updated = SipBuild.Response(update, 200);
         updated.Headers.Add("Session-Expires", "1800;refresher=uac");
         h.Line.Deliver(updated);

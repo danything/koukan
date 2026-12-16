@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Threading.Channels;
 
@@ -49,6 +50,8 @@ internal sealed class SipDialog : ISipDialog
 
     /// <summary>セッションタイマ (更新を送るか、来なければ切る)。張り直すたびに前のものを止める</summary>
     CancellationTokenSource? sessionTimer;
+    /// <summary>422 で受けた Min-SE。更新の UPDATE に付ける (RFC 4028 の 7.4)</summary>
+    int minSE;
 
     SipDialog(SipUserAgent ua, ISipTransport transport, SipPeer peer, string callId, string localTag, string localHeader, string remoteHeader, string remoteTarget)
     {
@@ -668,15 +671,20 @@ internal sealed class SipDialog : ISipDialog
     /// <summary>前のタイマを止め、決めた秒の後に動かす</summary>
     void After(double seconds, Action action)
     {
-        CancellationTokenSource cts;
+        CancellationToken token;
         lock (gate)
         {
             if (state == State.Ended) return;
             sessionTimer?.Cancel();
             sessionTimer?.Dispose();
-            sessionTimer = cts = CancellationTokenSource.CreateLinkedTokenSource(layer.Stopping);
+            sessionTimer = CancellationTokenSource.CreateLinkedTokenSource(layer.Stopping);
+            token = sessionTimer.Token;
         }
-        _ = layer.AfterAsync(ua.SessionTimerUnit * Math.Max(0, seconds), cts.Token, action);
+        // 待ち終わりと張り直しが重なったら、古いほうは動かさない
+        _ = layer.AfterAsync(ua.SessionTimerUnit * Math.Max(0, seconds), token, () =>
+        {
+            if (!token.IsCancellationRequested) action();
+        });
     }
 
     /// <summary>2xx に付けたもので張り直す。Session-Expires の無い 2xx を返したら、タイマは無くなる (RFC 4028 の 9 章)</summary>
@@ -714,6 +722,7 @@ internal sealed class SipDialog : ISipDialog
         }
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
         SipSessionTimer.Offer(m, interval, withRefresher: true);
+        if (Volatile.Read(ref minSE) > 0) m.Headers.Add("Min-SE", Volatile.Read(ref minSE).ToString(CultureInfo.InvariantCulture));
         layer.Send(m, Peer, r =>
         {
             var code = r.Message.StatusCode;
@@ -724,7 +733,11 @@ internal sealed class SipDialog : ISipDialog
             }
             else if (code is 408 or 481) ExpireSession();
             // 短すぎると言われたら Min-SE で 1 回だけ送り直す (RFC 4028 の 7.4)
-            else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && min > interval) SendRefresh(min);
+            else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && min > interval)
+            {
+                Volatile.Write(ref minSE, Math.Max(min, Volatile.Read(ref minSE)));
+                SendRefresh(min);
+            }
             // ほかの断りでは、前の期限 (残りは半分) の少し前に切る
             else if (code >= 300) After(interval / 2.0 - Math.Min(32, interval / 3.0), ExpireSession);
         }, ExpireSession);
