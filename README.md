@@ -24,7 +24,7 @@
 | `RTP_PORTS` | `10000-10039` | RTP のポート (1 つの通話で内線の側と HGW の側の 2 つ。内線の側は HGW で開ける) |
 | `RING_SECONDS` | `20` | 留守電に回すまで |
 | `GREETING` | `sounds/vm-intro.ulaw` | 留守電の案内。8 kHz の μ-law の生のファイル (イメージに日本語の案内が入っている) |
-| `VOICEMAIL_MAX_SECONDS` | `180` | 留守電の長さの上限 |
+| `VOICEMAIL_MAX_SECONDS` | `180` | 留守電の長さの上限 (3600 まで) |
 | `SPOOL_DIR` | `spool` | 留守電 (`voicemail/`) と FAX (`fax/`、送るものは `fax/out/`) のフォルダ |
 
 `/healthz` はログインなしで `ok` を返します。

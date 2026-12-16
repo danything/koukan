@@ -67,6 +67,9 @@ public sealed record Config
             phones = new PhoneConfig(extensions, outbound, Address("SIP_ADDRESS")!, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip",
                 (lo, hi), hgw, Get("HGW_USER")!);
         }
+        // 留守電の長さは標本の数を int で数えるので 1 時間まで
+        var voicemailMax = Int("VOICEMAIL_MAX_SECONDS", 180);
+        if (voicemailMax > 3600) throw new InvalidOperationException($"VOICEMAIL_MAX_SECONDS は 3600 までです: {voicemailMax}");
         return new Config
         {
             Urls = $"http://{Get("HOST") ?? "0.0.0.0"}:{Get("PORT") ?? "8080"}",
@@ -78,7 +81,7 @@ public sealed record Config
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",
-                VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180)),
+                VoicemailMaxSeconds: voicemailMax),
         };
     }
 }

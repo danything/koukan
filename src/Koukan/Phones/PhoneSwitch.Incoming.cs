@@ -55,7 +55,7 @@ public sealed partial class PhoneSwitch
         // 表示名と番号は外 (HGW) から来るので、区切りになる文字と制御文字を落とす
         var name = new string((hgw.RemoteDisplayName ?? "").Where(c => !char.IsControl(c) && c is not ('"' or '<' or '>')).ToArray());
         var number = new string(hgw.RemoteUser.Where(c => char.IsAsciiDigit(c) || c is '+' or '*' or '#').ToArray());
-        callLog.Start(id, number, name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        Record(id, () => callLog.Start(id, number, name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         var call = new Incoming(id, emergencies.Recent());
         try
         {
@@ -175,7 +175,7 @@ public sealed partial class PhoneSwitch
         {
             phase = Phase.Fax;
             call.Fax = true;
-            callLog.SetOutcome(call.Id, Outcomes.FaxReceiving);
+            Record(call.Id, () => callLog.SetOutcome(call.Id, Outcomes.FaxReceiving));
             // 内線を切る。この後に来る内線の SipEnded では HGW を切らない
             if (callee is not null) await HangUpAsync(callee, ct);
             callee = null;
@@ -237,7 +237,7 @@ public sealed partial class PhoneSwitch
                         foreach (var d in forks.Keys.Where(d => d != from)) await HangUpAsync(d, ct);
                         forks.Clear();
                         forks[from] = (address, extension);
-                        callLog.Answer(call.Id, extension);
+                        Record(call.Id, () => callLog.Answer(call.Id, extension));
                         Respond(() => hgw.AcceptAsync(answer, ct).AsTask(), null, events.Writer, ct);
                         var token = media!.Token;
                         work.Add(Task.Run(async () =>
@@ -288,6 +288,19 @@ public sealed partial class PhoneSwitch
             media?.Dispose();
             await watch.CancelAsync();
             foreach (var d in forks.Keys) await d.DisposeAsync();
+        }
+    }
+
+    /// <summary>通話の途中で履歴に書く。DB に書けなくても通話は続ける</summary>
+    void Record(string id, Action write)
+    {
+        try
+        {
+            write();
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "着信 {Id} の履歴を書けませんでした", id);
         }
     }
 

@@ -85,17 +85,19 @@ public static class Voicemail
         }
         finally
         {
-            if (wav is not null) await CloseAsync(wav, written * 2);
+            // 無音で録り終えたら、その無音は落とす (黙っていた相手の 10 秒を留守電にしない)
+            if (wav is not null) await CloseAsync(wav, (silent >= silenceSamples ? written - silent : written) * 2);
         }
     }
 
-    /// <summary>頭に大きさを書いて閉じる。書けなくても投げない</summary>
+    /// <summary>声の分で切り詰め、頭に大きさを書いて閉じる。書けなくても投げない</summary>
     static async Task CloseAsync(FileStream wav, int bytes)
     {
         try
         {
             await using (wav)
             {
+                wav.SetLength(44 + bytes);
                 wav.Position = 0;
                 await wav.WriteAsync(VoicemailAudio.WavHeader(bytes), CancellationToken.None);
             }

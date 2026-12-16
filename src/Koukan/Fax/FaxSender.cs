@@ -174,7 +174,15 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
             await foreach (var e in dialog.Events.ReadAllAsync(CancellationToken.None))
             {
                 if (e is SipEnded) break;
-                if (e is SipReoffered) await dialog.RejectReofferAsync(488, CancellationToken.None);
+                // 断れなくても (取り消された・切れた) 送るのは続ける
+                if (e is SipReoffered)
+                    try
+                    {
+                        await dialog.RejectReofferAsync(488, CancellationToken.None);
+                    }
+                    catch (Exception)
+                    {
+                    }
             }
             await hangup.CancelAsync();
         }, CancellationToken.None);
@@ -188,10 +196,24 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
     {
         // 画面と知らせは短い日本語にするので、元の文はここに残す
         if (error is not null) log.LogInformation("FAX {Id} を送れませんでした: {Error}", id, error);
-        calls.FinishFax(id, outcome, pages, error, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        // TIFF は送るためだけのもの。見るのは PDF
-        File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
-        if (calls.Get(id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+        try
+        {
+            calls.FinishFax(id, outcome, pages, error, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (calls.Get(id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "FAX {Id} の履歴を書けませんでした", id);
+        }
+        // TIFF は送るためだけのもの (見るのは PDF)。履歴に書けなくても消す
+        try
+        {
+            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "FAX {Id} の TIFF を消せませんでした", id);
+        }
     }
 
     async Task NotifyAsync(Func<Call, Task> handler, Call row)
