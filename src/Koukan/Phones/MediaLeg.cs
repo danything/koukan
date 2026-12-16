@@ -77,7 +77,10 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     }
 
     /// <summary>今の設定。同じなら RTP には渡し直さない (re-INVITE でコーデックの状態と SRTP の数を崩さない)</summary>
-    Settings? current;
+    Settings? current, previous;
+
+    // Revert は 200 を送る Task から呼ぶ
+    readonly Lock gate = new();
 
     sealed record Settings(IPEndPoint Remote, int PayloadType, string Codec, int? Dtmf, SrtpKey? Send, SrtpKey? Receive)
     {
@@ -96,11 +99,28 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         // 保留の古い書き方 (c=0.0.0.0) は送り先を変えない
         var remote = ip.Equals(IPAddress.Any) && current is not null ? current.Remote : new IPEndPoint(ip, remotePort);
         var next = new Settings(remote, format.PayloadType, format.Name, dtmf?.PayloadType, sendKey, receiveKey);
-        if (current?.Same(next) == true) return true;
-        if (AudioCodecs.Create(format.Name) is not { } codec) return false;
+        lock (gate)
+        {
+            previous = current;
+            return current?.Same(next) == true || Apply(next);
+        }
+    }
+
+    /// <summary>直前の答え (re-INVITE) が取り消されたので、その前の設定に戻す</summary>
+    public void Revert()
+    {
+        lock (gate)
+        {
+            if (previous is { } before && current is { } now && !now.Same(before)) Apply(before);
+        }
+    }
+
+    bool Apply(Settings settings)
+    {
+        if (AudioCodecs.Create(settings.Codec) is not { } codec) return false;
         try
         {
-            rtp.Configure(new RtpParameters(remote, format.PayloadType, codec, dtmf?.PayloadType, sendKey, receiveKey));
+            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, codec, settings.Dtmf, settings.Send, settings.Receive));
         }
         catch
         {
@@ -108,7 +128,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
             codec.Dispose();
             throw;
         }
-        current = next;
+        current = settings;
         return true;
     }
 

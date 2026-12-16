@@ -25,6 +25,10 @@ else
                     {
                         <span>@Format.Who(c)</span>
                         <span class="small muted num">@Format.Time(c.StartedAt)・受信</span>
+                        @if (c.Transcript is { Length: > 0 } text)
+                        {
+                            <span class="transcript clamp small">@text</span>
+                        }
                     }
                     else
                     {

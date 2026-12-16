@@ -50,9 +50,23 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
     }
 
     public ValueTask RingAsync(CancellationToken ct) => Act("ring");
-    public ValueTask AcceptAsync(string sdp, CancellationToken ct) => Act("accept", sdp);
+    /// <summary>200 を送れない (ACK が来ない)</summary>
+    public bool AcceptFails { get; set; }
+
+    public ValueTask AcceptAsync(string sdp, CancellationToken ct)
+    {
+        Actions.Writer.TryWrite(("accept", sdp));
+        return AcceptFails ? ValueTask.FromException(new IOException("ACK が来ない")) : ValueTask.CompletedTask;
+    }
     public ValueTask RejectAsync(int statusCode, CancellationToken ct) => End($"reject {statusCode}");
-    public ValueTask AnswerReofferAsync(string sdp, CancellationToken ct) => Act("reanswer", sdp);
+    /// <summary>相手が re-INVITE を取り消した (答えるときに InvalidOperationException)</summary>
+    public bool ReofferCancelled { get; set; }
+
+    public ValueTask AnswerReofferAsync(string sdp, CancellationToken ct)
+    {
+        Actions.Writer.TryWrite(("reanswer", sdp));
+        return ReofferCancelled ? ValueTask.FromException(new InvalidOperationException("re-INVITE が無い")) : ValueTask.CompletedTask;
+    }
     public ValueTask HangUpAsync(CancellationToken ct) => End("hangup");
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
@@ -98,9 +112,13 @@ sealed class FakeRtp(IPEndPoint local, short level) : IRtpSession
 
     public void Send(ReadOnlySpan<short> frame) => Sent.Writer.TryWrite(frame[0]);
 
+    /// <summary>受けられなくなった (ソケットが閉じた)</summary>
+    public bool ReadFails { get; set; }
+
     public async ValueTask ReadAsync(Memory<short> frame, CancellationToken ct)
     {
         await Task.Delay(20, ct);
+        if (ReadFails) throw new IOException("受けられない");
         frame.Span.Fill(level);
     }
 

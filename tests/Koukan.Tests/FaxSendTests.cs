@@ -22,6 +22,8 @@ public sealed class FaxSendTests
         public CallLog Log => Host.App.Services.GetRequiredService<CallLog>();
         public string Spool => Host.Config.Calls.SpoolDir;
         public List<Call> Completed { get; } = [];
+        /// <summary>初めて Completed が呼ばれたら終わる。履歴の結果は TIFF を消して知らせる前に書かれるので、後片付けはこれで待つ</summary>
+        public TaskCompletionSource FirstCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async ValueTask DisposeAsync()
         {
@@ -40,6 +42,7 @@ public sealed class FaxSendTests
         host.App.Services.GetRequiredService<FaxSender>().Completed += call =>
         {
             lock (rig.Completed) rig.Completed.Add(call);
+            rig.FirstCompleted.TrySetResult();
             return Task.CompletedTask;
         };
         await ari.WaitConnectedAsync(Ct);
@@ -120,6 +123,7 @@ public sealed class FaxSendTests
         await rig.Ari.SendAsync(Destroyed(id, 16), Ct);
 
         var call = await WaitOutcomeAsync(rig, id, Outcomes.FaxSent, Ct);
+        await rig.FirstCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
         Assert.AreEqual(2, call.Pages);
         Assert.IsNull(call.Error);
         Assert.IsNotNull(call.EndedAt);

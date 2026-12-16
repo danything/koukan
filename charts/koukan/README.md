@@ -6,7 +6,7 @@ koukan と Asterisk を別の Deployment で動かす。形は [設計](../../do
 helm install koukan oci://ghcr.io/danything/charts/koukan -n koukan -f values.yaml
 ```
 
-chart は main で chart かイメージが変わるたびに出る (版は `0.1.<実行の番号>`。[chart.yml](../../.github/workflows/chart.yml))。koukan と Asterisk のイメージは、出したときの `latest` の digest で固定してあるので、上げるのは chart の版だけでよい。
+chart は main で chart かイメージが変わるたびに出る (版は `0.1.<実行の番号>`。[chart.yml](../../.github/workflows/chart.yml))。koukan・Asterisk・モデルのイメージは、出したときの `latest` の digest で固定してあるので、上げるのは chart の版だけでよい。
 
 ## 動かす前に
 
@@ -32,6 +32,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | `sip.externalAddress` | 外の内線に SDP で見せる住所 (HGW の静的 IP マスカレード) |
 | `httpRoute` | 画面を Gateway API で出す |
 | `persistence` | `data` (DB とログインの鍵) と `spool` (留守電・FAX)。どちらも Helm と Argo CD に消させない。`dataSourceRef` で VolSync から戻せる |
+| `transcription.enabled` | 留守電と FAX を文字にする。モデルのイメージ (`image.models`) を image volume で付けるので、Kubernetes 1.35 から (それより前は ImageVolume の feature gate) |
 | `fsGroup` | 両方の Pod の fsGroup (`fax/` を両方が書く) |
 | `deploymentAnnotations` | 証明書や Secret が変わったら入れ替える注釈 (Reloader など)。koukan は内線のクライアント証明書を起動のときにしか読まない (TLS の証明書は替われば読み直す) |
 

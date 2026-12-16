@@ -166,6 +166,24 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "音を渡せなくなった")]
+    [DataRow(true, DisplayName = "200 を送れなかった")]
+    public async Task 通話の途中で失敗したら両側を切る(bool acceptFails)
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7")];
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer) { AcceptFails = acceptFails };
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (invite, phone) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        phone.Raise(new SipAnswered(PhoneAnswer(invite.Sdp)));
+        Assert.AreEqual("accept", (await trunk.NextAsync(Ct)).Action);
+        if (!acceptFails) rig.Opened(IPAddress.Any).ReadFails = true;
+        Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
+        Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
     public async Task 登録が無ければ480()
     {
         await using var rig = new Rig();
@@ -268,6 +286,14 @@ public sealed class PhoneSwitchTests
         var (reanswer, sdp) = await phone.NextAsync(Ct);
         Assert.AreEqual("reanswer", reanswer);
         Assert.AreEqual(MediaDirection.RecvOnly, SessionDescription.Parse(sdp!).Media[0].Direction);
+
+        // 取り消された re-INVITE (住所の変わり) は、前の送り先に戻して続ける
+        phone.ReofferCancelled = true;
+        phone.Raise(new SipReoffered(PhoneOffer().Replace("m=audio 4000", "m=audio 4100", StringComparison.Ordinal)));
+        Assert.AreEqual("reanswer", (await phone.NextAsync(Ct)).Action);
+        var before = new IPEndPoint(IPAddress.Parse("198.51.100.7"), 4000);
+        for (var i = 0; i < 50 && !before.Equals(phoneRtp.Parameters!.Remote); i++) await Task.Delay(20, Ct);
+        Assert.AreEqual(before, phoneRtp.Parameters!.Remote);
 
         phone.Raise(new SipEnded(SipEndReason.RemoteHangUp));
         Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);

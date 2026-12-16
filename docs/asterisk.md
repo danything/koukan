@@ -79,6 +79,7 @@ Asterisk の 5060/UDP (HGW とトランク) と RTP (`config/rtp.conf` の 20000
 - [ ] 内線から 0 で始まる番号と 1 で始まる番号 (117 など) にかけられる。相手に家の番号が出る
 - [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`extensions.conf` の `OUTBOUND_EXTENSIONS` から外す) からは 0 で始まる番号が断られる。110・118・119 (184・186 付きも) は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
 - [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `recording/fax/` に tif が残り、枚数が合う。spandsp の TIFF は白が 0 (PhotometricInterpretation = WhiteIsZero) なので、koukan の PDF で白黒が逆になっていないかを目で見る
+- [ ] 本物の留守電・手書きの FAX・相手の機械が粗く (normal で) 送った FAX が、画面で読める文字になる (手元では合成の音と紙だけで確かめた)
 - [ ] 内線が出た後に FAX の音 (CNG) が来ても受けられる。内線は切れ、`recording/fax/` に tif が残る
 - [ ] koukan の画面から FAX を送れる。相手の FAX 機に全部のページが届き、履歴が「送った」と枚数になる。話し中の番号へは「話し中」になる (手元では偽の HGW (ReceiveFAX をする 2 台目の Asterisk) へ送れることまで確かめた)
 - [ ] (段階 3 でポートを開けてから) 外 (携帯の網) の Groundwire から SIPIS 経由で登録でき、着信のプッシュが届く。音が両方向に出る
