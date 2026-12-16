@@ -196,6 +196,14 @@ public sealed class SessionDescriptionTests
     }
 
     [TestMethod]
+    public void Opusと同じ時計のtelephone_eventが無ければ8000のものを付ける()
+    {
+        var offer = Groundwire.Replace("telephone-event/48000", "telephone-event/16000", StringComparison.Ordinal);
+        var answer = SessionDescription.Parse(offer).Answer(Supported, "198.51.100.1", 20000, Ours)!;
+        Assert.AreSequenceEqual(new[] { "111", "102" }, answer.Media[0].FormatTokens.ToArray());
+    }
+
+    [TestMethod]
     public void Asteriskへの答えはPCMU()
     {
         var answer = SessionDescription.Parse(Asterisk).Answer([Pcmu], "127.0.0.1", 30000, null)!;

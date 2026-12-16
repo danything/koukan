@@ -376,6 +376,23 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task Opusでも8000のtelephone_eventでDTMFを受ける()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var offer = PhoneOffer().Replace("telephone-event/48000", "telephone-event/8000", StringComparison.Ordinal);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", offer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        trunk.Raise(new SipAnswered(AsteriskOffer));
+        Assert.AreEqual("accept", (await phone.NextAsync(Ct)).Action);
+        var p = rig.Opened(IPAddress.Any).Parameters!;
+        Assert.AreEqual("opus", p.Codec.Info.Name);
+        Assert.AreEqual(101, p.DtmfPayloadType);
+        Assert.AreEqual(8000, p.DtmfClockRate);
+    }
+
+    [TestMethod]
     public async Task 内線のSRTPでない呼びは488()
     {
         await using var rig = new Rig();

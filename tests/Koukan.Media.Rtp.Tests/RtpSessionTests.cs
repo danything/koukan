@@ -131,6 +131,19 @@ public sealed class RtpSessionTests
     }
 
     [TestMethod]
+    public async Task DTMFの時計が音と違っても長さを合わせる()
+    {
+        await using var a = await Open();
+        await using var b = await Open();
+        a.Configure(Parameters(b.LocalEndPoint) with { DtmfClockRate = 16000 });
+        b.Configure(Parameters(a.LocalEndPoint) with { DtmfClockRate = 16000 });
+        await a.SendDtmfAsync('7', TestContext.CancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(new DtmfEvent('7', TimeSpan.FromMilliseconds(100)), await b.Dtmf.ReadAsync(timeout.Token));
+    }
+
+    [TestMethod]
     public async Task 保留から戻った最初のパケットにmarkerを立てる()
     {
         await using var a = await Open();

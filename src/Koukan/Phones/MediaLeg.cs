@@ -83,10 +83,10 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     // Revert は 200 を送る Task から呼ぶ
     readonly Lock gate = new();
 
-    sealed record Settings(IPEndPoint Remote, int PayloadType, string Codec, int? Dtmf, SrtpKey? Send, SrtpKey? Receive, RtpDirection Direction)
+    sealed record Settings(IPEndPoint Remote, int PayloadType, string Codec, int? Dtmf, int? DtmfClock, SrtpKey? Send, SrtpKey? Receive, RtpDirection Direction)
     {
         public bool Same(Settings o) => Remote.Equals(o.Remote) && PayloadType == o.PayloadType && Codec.Equals(o.Codec, StringComparison.OrdinalIgnoreCase)
-            && Dtmf == o.Dtmf && Direction == o.Direction && SameKey(Send, o.Send) && SameKey(Receive, o.Receive);
+            && Dtmf == o.Dtmf && DtmfClock == o.DtmfClock && Direction == o.Direction && SameKey(Send, o.Send) && SameKey(Receive, o.Receive);
 
         static bool SameKey(SrtpKey? a, SrtpKey? b) =>
             a is null ? b is null : b is not null && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
@@ -97,7 +97,8 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     {
         if (!IPAddress.TryParse(remoteAddress, out var ip)) return false;
         if (formats.FirstOrDefault(f => !IsTelephoneEvent(f)) is not { } format) return false;
-        var dtmf = formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == format.ClockRate);
+        // 同じ時計のものが無ければ 8000 (Sdp の答えと同じ)
+        var dtmf = formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == format.ClockRate) ?? formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == 8000);
         // 保留の古い書き方 (c=0.0.0.0) は送り先を変えず、送らない
         var held = ip.Equals(IPAddress.Any);
         var remote = held && current is not null ? current.Remote : new IPEndPoint(ip, remotePort);
@@ -108,7 +109,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
             MediaDirection.Inactive => RtpDirection.Inactive,
             _ => held ? RtpDirection.RecvOnly : RtpDirection.SendRecv,
         };
-        var next = new Settings(remote, format.PayloadType, format.Name, dtmf?.PayloadType, sendKey, receiveKey, rtpDirection);
+        var next = new Settings(remote, format.PayloadType, format.Name, dtmf?.PayloadType, dtmf?.ClockRate, sendKey, receiveKey, rtpDirection);
         lock (gate)
         {
             previous = current;
@@ -134,7 +135,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         if ((reuse ? codec : AudioCodecs.Create(settings.Codec)) is not { } next) return false;
         try
         {
-            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, next, settings.Dtmf, settings.Send, settings.Receive, settings.Direction));
+            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, next, settings.Dtmf, settings.Send, settings.Receive, settings.Direction, settings.DtmfClock));
         }
         catch
         {
