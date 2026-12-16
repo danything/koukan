@@ -29,7 +29,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | `publicUrl`・`oidc.issuer`・`oidc.clientId` | 必須 ([README](../../README.md#環境変数)) |
 | `extraEnv` | koukan に足す環境変数 (`EXTENSIONS`・`RING_SECONDS` など) |
 | `tls.certificate` | SIP の TLS の証明書を cert-manager で取る。`dnsNames` は外から内線が引く名前 |
-| `sip.externalAddress` | 外の内線に SDP で見せる住所 (HGW の静的 IP マスカレード) |
+| `sip.externalAddress` | 外の内線に SDP で見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
 | `httpRoute` | 画面を Gateway API で出す |
 | `persistence` | `data` (DB とログインの鍵) と `spool` (留守電・FAX)。どちらも Helm と Argo CD に消させない。`dataSourceRef` で VolSync から戻せる |
 | `transcription.enabled` | 留守電と FAX を文字にする。モデルのイメージ (`image.models`) を image volume で付けるので、Kubernetes 1.35 から (それより前は ImageVolume の feature gate) |

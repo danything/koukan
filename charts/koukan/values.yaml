@@ -97,5 +97,5 @@ resources:
       memory: 256Mi
 
 sip:
-  # 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。空なら LAN の住所だけ
+  # 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ。空なら LAN の住所だけ
   externalAddress: ""
