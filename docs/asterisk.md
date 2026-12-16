@@ -1,6 +1,6 @@
 # Asterisk
 
-SIP・RTP・FAX を受け持つ。外線の着信は koukan (ARI の Stasis) に渡し、koukan が居なければ断る (603)。内線からの発信・緊急通報・FAX を受ける・送るは dialplan。
+HGW との SIP・RTP と FAX を受け持つ。外線の着信は koukan (ARI の Stasis) に渡し、koukan が居なければ断る (603)。内線 (TLS・SRTP・登録) は koukan が持ち、Asterisk とは localhost の SIP トランクでつなぐ。内線からの発信・緊急通報・FAX を受ける・送るは dialplan。
 
 ## 置き場所
 
@@ -15,11 +15,10 @@ SIP・RTP・FAX を受け持つ。外線の着信は koukan (ARI の Stasis) に
 
 | ファイル | 中身 |
 |---|---|
-| `pjsip.conf` | HGW の住所と内線番号とパスワード、外から見た住所、LAN の範囲、内線 201〜204 のパスワード |
+| `pjsip.conf` | HGW の住所と内線番号とパスワード |
 | `ari.conf` | koukan が使う ARI のパスワード |
-| `tls/tls.crt`・`tls/tls.key` | SIP の TLS の証明書 (クラスタでは cert-manager) |
 
-`pjsip.conf`・`ari.conf` は無いとその設定ごと読まない (パスワードが空の内線を作らないため)。
+`pjsip.conf`・`ari.conf` は無いとその設定ごと読まない (パスワードが空の登録を作らないため)。
 
 ## 留守電と FAX のファイル
 
@@ -31,6 +30,7 @@ SIP・RTP・FAX を受け持つ。外線の着信は koukan (ARI の Stasis) に
 
 ## koukan とつなぐ
 
+- 内線へは localhost の SIP トランク (`pjsip.conf` の `koukan`。UDP・μ-law・認証なし、`127.0.0.1:5070` からだけ受ける)。ARI は内線を `PJSIP/<内線>@koukan` で呼び、内線からの発信は `from-koukan` に来る。外線を許す内線は `extensions.conf` の `OUTBOUND_EXTENSIONS`。トランクは送り元 (127.0.0.1:5070) だけで koukan と見なし、From の内線を信じる。ノードの中のほかのプロセスは信じる前提
 - HGW からの着信は `Stasis(koukan,incoming,emergency=0|1)` に入る (緊急通報の後 30 分 (`EMERGENCY_SECONDS`) は 1。koukan は留守電に回さず鳴らし続ける)。FAX を聞き分けると、Stasis の中 (内線と話している間・留守電の間) でも `fax` へ移って同じ名前で受ける
 - koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じボリューム)。`ARI_URL` は `http://127.0.0.1:8088`、`ARI_USER` は `koukan`、`ARI_PASSWORD` は秘密の `ari.conf` と同じ値 (Asterisk の設定は環境変数を読めないので、同じ値をファイルと環境変数の両方に置く)
 - FAX を送るとき、koukan は ARI で `Local/<番号>@from-ext` を `app=koukan` で呼ぶ。channel の変数 `KOUKAN_OUTBOUND=yes` は Local の両側に写るので、`from-ext` を通る `;2` の側も内線と同じ決まり (010・0570・0990 は 184・186 付きも断る) で外へ出る。相手が出て Stasis に入った `;1` の側を koukan が `sendfax` へ continue し、`SendFAX` が `recording/fax/out/<KOUKAN_FAX>.tif` を送る
@@ -44,9 +44,6 @@ wslc は compose を持たないので、同じことをコマンドで書く。
 ```sh
 wslc build -t koukan-asterisk:dev .
 cp -r config/secrets.example secrets       # 値は例のままでも起動はする
-mkdir -p secrets/tls
-MSYS_NO_PATHCONV=1 wslc run --rm -v "$(pwd -W)/secrets/tls:/out" debian:trixie-slim sh -c \
-  'apt-get update -qq && apt-get install -y -qq openssl >/dev/null && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=localhost -keyout /out/tls.key -out /out/tls.crt && chmod 644 /out/tls.key'
 wslc network create --subnet 10.231.7.0/24 koukan-asterisk
 MSYS_NO_PATHCONV=1 wslc run -d --name koukan-asterisk --network koukan-asterisk --ip 10.231.7.10 --cap-drop ALL \
   -v "$(pwd -W)/config:/etc/asterisk:ro" -v "$(pwd -W)/secrets:/run/secrets/koukan:ro" koukan-asterisk:dev
@@ -58,14 +55,14 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 
 ## HGW で開けるポート
 
-外 (SIPIS とスマホ) から PBX へ。HGW の静的 IP マスカレードで PBX の住所に向ける。登録に失敗し続ける相手の締め出しは段階 3 で作るので、それまで開けない ([設計](architecture.md#外からの接続))。
+外 (SIPIS とスマホ) から koukan へ。HGW の静的 IP マスカレードでノードの住所に向ける ([設計](architecture.md#外からの接続))。
 
 | ポート | 使い道 |
 |---|---|
-| 5061/TCP | SIP の TLS |
-| 10000〜10039/UDP | RTP (SRTP)。`config/rtp.conf` の範囲 |
+| 5061/TCP | SIP の TLS (koukan) |
+| 10000〜10039/UDP | 内線の RTP (SRTP)。koukan の `RTP_PORTS` |
 
-5060/UDP (HGW との SIP) は LAN の中だけで、外へは開けない。ARI (8088) は localhost だけで待つ。
+Asterisk の 5060/UDP (HGW とトランク) と RTP (`config/rtp.conf` の 20000〜20039) は LAN の中だけで、外へは開けない。ARI (8088) は localhost だけで待つ。
 
 ## 開通してから確かめること
 
@@ -79,11 +76,11 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 - [ ] 留守電は `#` か 10 秒の無音で録り終えて切れる
 - [ ] 緊急通報の後は留守電にならず鳴り続ける (本当にはかけず、`database put koukan emergency <今の UNIX 時刻>` で試し、`database del koukan emergency` で戻す)
 - [ ] 内線から 0 で始まる番号と 1 で始まる番号 (117 など) にかけられる。相手に家の番号が出る
-- [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`KOUKAN_OUTBOUND` を消す) からは 0 で始まる番号が断られる。110・118・119 (184・186 付きも) は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
+- [ ] 010・0570・0990 は 184・186 を付けても断られる。外線を許していない内線 (`extensions.conf` の `OUTBOUND_EXTENSIONS` から外す) からは 0 で始まる番号が断られる。110・118・119 (184・186 付きも) は許していなくても HGW へ出る (dialplan で見るだけ。本当にはかけない)
 - [ ] FAX を受けられる。留守電の案内の途中で CNG を聞いて `recording/fax/` に tif が残り、枚数が合う。spandsp の TIFF は白が 0 (PhotometricInterpretation = WhiteIsZero) なので、koukan の PDF で白黒が逆になっていないかを目で見る
 - [ ] 本物の留守電・手書きの FAX・相手の機械が粗く (normal で) 送った FAX が、画面で読める文字になる (手元では合成の音と紙だけで確かめた)
 - [ ] 内線が出た後に FAX の音 (CNG) が来ても受けられる。内線は切れ、`recording/fax/` に tif が残る
 - [ ] koukan の画面から FAX を送れる。相手の FAX 機に全部のページが届き、履歴が「送った」と枚数になる。話し中の番号へは「話し中」になる (手元では偽の HGW (ReceiveFAX をする 2 台目の Asterisk) へ送れることまで確かめた)
 - [ ] (段階 3 でポートを開けてから) 外 (携帯の網) の Groundwire から SIPIS 経由で登録でき、着信のプッシュが届く。音が両方向に出る
 - [ ] SRTP の無い呼び (Groundwire の設定で SRTP を切る) は断られる
-- [ ] 間違ったパスワードの登録が Asterisk のログ (security) に出る
+- [ ] 間違ったパスワードの登録が koukan のログに出て、続けると締め出される

@@ -22,11 +22,13 @@
 ## 構成
 
 ```
-HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
-                          │  ▲                        (プッシュは Acrobits の SIPIS)
-                     ARI  │  │
+HGW ──SIP/UDP・G.711──▶ Asterisk
+                          │  ▲
+       ARI・SIP トランク   │  │  (127.0.0.1、μ-law)
                           ▼  │
-                    koukan (.NET)
+                    koukan (.NET) ◀──SIP/TLS・SRTP── Groundwire (iOS・Android)
+                     │                                (プッシュは Acrobits の SIPIS)
+                     ├ 内線の登録と通話 (Opus と μ-law の変換)
                      ├ 着信の流れを決める。留守電の案内と録音 (外部メディアの WebSocket)
                      ├ 留守電・FAX を受けて PWA に通知 (Web Push)
                      └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
@@ -37,9 +39,9 @@ HGW ──SIP/UDP・G.711──▶ Asterisk ◀──SIP/TLS・SRTP── Ground
 
 ### 着信の流れ
 
-SIP・RTP・FAX は Asterisk が扱い、koukan は ARI で指図する。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
+HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図する。内線は koukan が持ち、Asterisk からは SIP トランクの先に見える ([段階 3 の Asterisk とのつなぎ](#段階-34-の作り))。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
 
-1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (originate。出たら `dial,<着信の id>` を付けて Stasis に入る)
+1. HGW からの着信は dialplan の `Stasis(koukan,incoming)` で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (`PJSIP/<内線>@koukan` を originate。koukan は内線の登録先を全部呼ぶ。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
 3. `RING_SECONDS` (既定 20 秒。FAX の送り手が諦める前に留守電に出る) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て留守電にする ([下](#留守電))
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `fax_detect`。内線と話している間も留守電の間も効く)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する。koukan は内線を切る
@@ -143,7 +145,6 @@ RTP と音の扱い:
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と Asterisk が持たない |
 | G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
 
-- Asterisk の Opus の変換は、オープンソース版 (traud/asterisk-opus) を使う (Digium の配布物は EULA で、公開するイメージに入れて配れない)。traud の版は 2021 年から止まっているが、変換のモジュール (`codec_opus_open_source.c`) は Asterisk 24 でそのまま組めて動く。opus.h と res_format_attr_opus は Asterisk 本体のほうが新しいので写さない
 - Opus 1.5 の DRED は両端が対応しないと効かない。段階 3 で koukan が音声を持つときに考える
 
 ## 置き換えの段階
@@ -175,7 +176,7 @@ RTP と音の扱い:
 - テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `build`)
 - Dockerfile・`Koukan.slnx`・csproj・check.yml は Codecs を持つ者が直す。ほかの部品の者は、要るものを PR に書いて頼む
 
-段階 3 の Asterisk とのつなぎ: koukan は内線の SIP (TLS の 5061・SRTP) と登録を持ち、Asterisk は HGW・FAX・ARI の着信の流れを持ったままにする。間は localhost の SIP トランク (UDP・G.711 μ-law・認証なし、127.0.0.1 からだけ受ける。2 つの Pod は同じノードの `hostNetwork`) にする。着信は ARI が内線を `PJSIP/<内線>@koukan` で呼び、koukan が登録先へ INVITE を出して音を変換する。内線からの発信は、koukan が Asterisk の `from-koukan` へ INVITE を出す。From の内線で外線の許可を決め、`from-ext` の決まり (010 などを断る) を通す。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。Asterisk は 5061 を手放し、RTP のポートの範囲は koukan と重ねない (この 2 つとつなぎ替えは、App に内線を組むときに入れる)。
+段階 3 の Asterisk とのつなぎ: koukan は内線の SIP (TLS の 5061・SRTP) と登録を持ち、Asterisk は HGW・FAX・ARI の着信の流れを持ったままにする。間は localhost の SIP トランク (UDP・G.711 μ-law・認証なし、127.0.0.1 からだけ受ける。2 つの Pod は同じノードの `hostNetwork`) にする。着信は ARI が内線を `PJSIP/<内線>@koukan` で呼び、koukan が登録先へ INVITE を出して音を変換する。内線からの発信は、koukan が Asterisk の `from-koukan` へ INVITE を出す (外線を許す内線 (`OUTBOUND_EXTENSIONS`) かを見てから `from-ext` へ。010 などを断る決まりはそのまま)。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。Asterisk は 5061 を手放し、RTP のポートの範囲は koukan と重ねない。
 
 ### 段階 5: ひかり電話に直接つなぐ
 
@@ -209,8 +210,8 @@ RTP と音の扱い:
 
 `asterisk/Dockerfile` で Asterisk をソースから組み、`ghcr.io/danything/koukan-asterisk` に置く。設定は `asterisk/config/` で、家ごとの値とパスワードは Git の外 (`/run/secrets/koukan/`) から `#include` で読む。使い方は [asterisk.md](asterisk.md)。
 
-- 入れるモジュールは要るものだけ (pjsip・SRTP・Opus・G.722・FAX・ARI と外部メディアの WebSocket)。留守電 (app_voicemail) と音のファイルは入れない (留守電は koukan)。chan_sip は無い
-- spandsp と libsrtp もソースから組む。Debian の libsrtp2 は NSS を使い、NSS が実行時に読む部品を distroless に写しきれないので、OpenSSL で組む
+- 入れるモジュールは要るものだけ (pjsip・μ-law・FAX・ARI と外部メディアの WebSocket)。留守電 (app_voicemail) と音のファイルは入れない (留守電は koukan)。chan_sip は無い
+- spandsp もソースから組む (Debian のものは古い)
 - `/licenses` にライセンスの表示と、GPL・LGPL のもの (Asterisk・pjproject・spandsp・Debian の jbigkit と libxcrypt) のソースを入れる
 - 実行の土台は `gcr.io/distroless/cc-debian13` (nonroot)。組む側の Debian 13 と glibc が同じなので、ldd で拾った共有ライブラリをそのまま写せる。Ubuntu の chiseled は .NET 用の版 (runtime-deps) はあるが、C の汎用の土台は自分で切り出すことになる
 

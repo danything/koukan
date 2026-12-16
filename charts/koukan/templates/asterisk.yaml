@@ -1,6 +1,6 @@
 {{- $sel := dict "root" . "component" "asterisk" }}
 # Asterisk。SIP と RTP を NAT させないので hostNetwork (docs/architecture.md)。
-# ノードで待つのは 5060/UDP (HGW)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP)。ARI は 127.0.0.1 だけ
+# ノードで待つのは 5060/UDP (HGW と koukan のトランク)・20000〜20039/UDP (RTP)。どちらも LAN の中だけ。ARI は 127.0.0.1 だけ
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,9 +41,6 @@ spec:
             - name: sip
               containerPort: 5060
               protocol: UDP
-            - name: sip-tls
-              containerPort: 5061
-              protocol: TCP
           # シェルは無いが asterisk 自身で制御のソケットに聞ける
           livenessProbe:
             exec:
@@ -76,12 +73,6 @@ spec:
             sources:
               - secret:
                   name: {{ .Values.secrets.asterisk }}
-              - secret:
-                  name: {{ .Values.tls.secretName }}
-                  optional: true
-                  items:
-                    - { key: tls.crt, path: tls/tls.crt }
-                    - { key: tls.key, path: tls/tls.key }
         - name: spool
           persistentVolumeClaim:
             claimName: {{ .Release.Name }}-spool

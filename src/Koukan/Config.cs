@@ -28,7 +28,7 @@ public sealed record Config
     /// <summary>ARI の接続先。無ければ着信の流れを動かさない (画面だけ)</summary>
     public AriConfig? Ari { get; init; }
 
-    /// <summary>内線 (SIP の TLS と Asterisk とのトランク)。ARI と SIP_ADDRESS があるときだけ</summary>
+    /// <summary>内線 (SIP の TLS と Asterisk とのトランク)。ARI を使うときだけ</summary>
     public PhoneConfig? Phones { get; init; }
 
     public required CallFlowConfig Calls { get; init; }
@@ -46,8 +46,8 @@ public sealed record Config
             ? int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : throw new InvalidOperationException($"{name} が正の整数ではありません: {v}")
             : fallback;
         var required = new List<string> { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" };
-        // ARI は 3 つ揃えるか、どれも入れない
-        if (Get("ARI_URL") is not null) required.AddRange(["ARI_USER", "ARI_PASSWORD"]);
+        // ARI は揃えるか、どれも入れない (ARI を使えば内線も受ける)
+        if (Get("ARI_URL") is not null) required.AddRange(["ARI_USER", "ARI_PASSWORD", "SIP_ADDRESS"]);
         var missing = required.Where(n => Get(n) is null).ToList();
         if (missing.Count > 0)
             throw new InvalidOperationException($"環境変数が足りません: {string.Join(", ", missing)}");
@@ -61,18 +61,15 @@ public sealed record Config
             if (!Uri.TryCreate(ariUrl.TrimEnd('/') + "/", UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
                 throw new InvalidOperationException($"ARI_URL が http(s) の URL ではありません: {ariUrl}");
             ari = new AriConfig(url, Get("ARI_USER")!, Get("ARI_PASSWORD")!, Get("ARI_APP") ?? "koukan");
-            if (Address("SIP_ADDRESS") is { } sip)
-            {
-                // 内線を受けるときは、番号をファイル名と SIP の宛先に使うので数字だけ
-                if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
-                    throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
-                // 1 つの通話で 2 つ (内線の側と Asterisk の側) 使う
-                var rtpPorts = (Get("RTP_PORTS") ?? "10000-10039").Split('-');
-                if (rtpPorts is not [var min, var max] || !int.TryParse(min, CultureInfo.InvariantCulture, out var lo) || !int.TryParse(max, CultureInfo.InvariantCulture, out var hi)
-                    || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 2)
-                    throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
-                phones = new PhoneConfig(extensions, sip, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip", (lo, hi));
-            }
+            // 内線の番号はファイル名と SIP の宛先に使うので数字だけ
+            if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
+                throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
+            // 1 つの通話で 2 つ (内線の側と Asterisk の側) 使う
+            var rtpPorts = (Get("RTP_PORTS") ?? "10000-10039").Split('-');
+            if (rtpPorts is not [var min, var max] || !int.TryParse(min, CultureInfo.InvariantCulture, out var lo) || !int.TryParse(max, CultureInfo.InvariantCulture, out var hi)
+                || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 2)
+                throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
+            phones = new PhoneConfig(extensions, Address("SIP_ADDRESS")!, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip", (lo, hi));
         }
         return new Config
         {
@@ -83,7 +80,8 @@ public sealed record Config
             Ari = ari,
             Phones = phones,
             Calls = new CallFlowConfig(
-                Extensions: [.. extensions.Select(e => $"PJSIP/{e}")],
+                // Asterisk は内線を koukan へのトランクの先として呼ぶ
+                Extensions: [.. extensions.Select(e => $"PJSIP/{e}@koukan")],
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",

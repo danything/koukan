@@ -1,4 +1,4 @@
-# 手元で試すための compose。wslc は compose を持たないので、wslc で動かす手順は docs/asterisk.md にある。
+# 手元で Asterisk だけを試すための compose (koukan へのトランクは 127.0.0.1 なので、ここではつながらない)。wslc は compose を持たないので、wslc で動かす手順は docs/asterisk.md にある。
 # 秘密と家ごとの値は secrets/ に置く (config/secrets.example/ を写して埋める。Git には入らない)
 services:
   asterisk:
@@ -9,8 +9,7 @@ services:
         ipv4_address: 10.231.7.10
     ports:
       - "127.0.0.1:5060:5060/udp"
-      - "5061:5061/tcp"
-      - "10000-10039:10000-10039/udp"
+      - "20000-20039:20000-20039/udp"
     volumes:
       - ./config:/etc/asterisk:ro
       - ./secrets:/run/secrets/koukan:ro

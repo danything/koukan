@@ -14,23 +14,11 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.s
  && apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf automake libtool pkg-config curl ca-certificates bzip2 patch \
       libssl-dev libedit-dev libjansson-dev libxml2-dev libsqlite3-dev uuid-dev \
-      libopus-dev libtiff-dev \
+      libtiff-dev \
  && mkdir /debian-source && cd /debian-source \
  && for p in libjbig0 libcrypt1; do apt-get source --download-only "$(dpkg-query -W -f='${source:Package}=${source:Version}' "$p")"; done
 
 WORKDIR /src
-
-# libsrtp (SRTP)。Debian の libsrtp2 は NSS を使い、NSS が実行時に dlopen する部品を
-# distroless に写しきれない。OpenSSL で組む
-ARG LIBSRTP_VERSION=2.8.3
-ARG LIBSRTP_SHA256=dd658603493bfca0c66acee174c9655083a267f56f69d92a9d931300eb21b059
-RUN curl -fsSL -o libsrtp.tar.gz "https://github.com/cisco/libsrtp/archive/refs/tags/v${LIBSRTP_VERSION}.tar.gz" \
- && echo "${LIBSRTP_SHA256}  libsrtp.tar.gz" | sha256sum -c - \
- && tar xzf libsrtp.tar.gz \
- && cd "libsrtp-${LIBSRTP_VERSION}" \
- && ./configure --prefix=/usr --enable-openssl \
- && make -j"$(nproc)" shared_library \
- && make install
 
 # spandsp (FAX の信号処理、LGPL-2.1)。Debian の libspandsp は古いので、freeswitch の版を組む
 ARG SPANDSP_VERSION=3.1.2
@@ -50,29 +38,20 @@ RUN curl -fsSL -o asterisk.tar.gz "https://downloads.asterisk.org/pub/telephony/
  && echo "${ASTERISK_SHA256}  asterisk.tar.gz" | sha256sum -c - \
  && tar xzf asterisk.tar.gz
 
-# Opus の変換はオープンソース版 (traud/asterisk-opus)。変換のモジュールだけを足す
-# (opus.h と res_format_attr_opus は Asterisk 本体のほうが新しいので写さない)
-ARG OPUS_COMMIT=a959f072d3f364be983dd27e6e250b038aaef747
-ARG OPUS_SHA256=52404693d102a577e27f6df03cb8d7c2425973372aceb193d8aff13453ec6076
-RUN curl -fsSL -o asterisk-opus.tar.gz "https://github.com/traud/asterisk-opus/archive/${OPUS_COMMIT}.tar.gz" \
- && echo "${OPUS_SHA256}  asterisk-opus.tar.gz" | sha256sum -c - \
- && tar xzf asterisk-opus.tar.gz \
- && cp "asterisk-opus-${OPUS_COMMIT}/codecs/codec_opus_open_source.c" "asterisk-opus-${OPUS_COMMIT}/codecs/ex_opus.h" \
-      "asterisk-${ASTERISK_VERSION}/codecs/"
-
 # 入れるモジュール。ここに無いものは組まない (chan_sip は 21 で消えている)。
 # OPTIONAL_API はコンパイルの設定。無いと、組まない任意のモジュール (res_statsd など) が必須になる。
 # res_stasis_playback・recording・snoop は使わないが、res_ari_channels と res_ari_bridges が要る。
+# res_pjsip_authenticator_digest (受ける側の認証) も使わないが、無いと要求のたびに警告が出る。
 ARG MODULES="\
  OPTIONAL_API \
  chan_pjsip chan_bridge_media chan_websocket res_websocket_client \
  res_pjproject res_pjsip res_pjsip_session res_pjsip_pubsub res_pjsip_sdp_rtp \
  res_pjsip_authenticator_digest res_pjsip_outbound_authenticator_digest res_pjsip_outbound_registration \
- res_pjsip_registrar res_pjsip_endpoint_identifier_ip res_pjsip_endpoint_identifier_user \
+ res_pjsip_endpoint_identifier_ip \
  res_pjsip_caller_id res_pjsip_diversion res_pjsip_rfc3326 res_pjsip_dtmf_info res_pjsip_empty_info \
- res_pjsip_nat res_pjsip_acl res_pjsip_logger res_pjsip_refer res_pjsip_path res_pjsip_header_funcs \
+ res_pjsip_nat res_pjsip_acl res_pjsip_logger res_pjsip_header_funcs \
  res_sorcery_config res_sorcery_memory res_sorcery_astdb \
- res_rtp_asterisk res_srtp res_timing_timerfd res_security_log res_format_attr_opus \
+ res_rtp_asterisk res_timing_timerfd res_security_log \
  res_http_websocket res_ari res_ari_model res_ari_applications res_ari_asterisk res_ari_bridges \
  res_ari_channels res_ari_device_states res_ari_endpoints res_ari_events \
  res_stasis res_stasis_answer res_stasis_device_state res_stasis_playback \
@@ -82,7 +61,7 @@ ARG MODULES="\
  func_callerid func_channel func_logic func_strings func_global func_db \
  func_pjsip_endpoint func_pjsip_contact func_pjsip_aor \
  pbx_config \
- codec_ulaw codec_g722 codec_resample codec_opus_open_source \
+ codec_ulaw \
  bridge_simple bridge_native_rtp bridge_softmix bridge_holding \
  bridge_builtin_features bridge_builtin_interval_features"
 
@@ -104,12 +83,10 @@ RUN sh /src/collect.sh /rootfs
 # ライセンス (/licenses)。GPL・LGPL のものはソースも入れる: 上で sha256 を確かめた tar と、Asterisk が md5 を確かめた pjproject、
 # 最初の段で取った Debian のソース。ほかは表示だけ
 RUN l=/rootfs/licenses \
- && mkdir -p "$l/asterisk" "$l/asterisk-opus" "$l/pjproject" "$l/spandsp" "$l/libsrtp" \
+ && mkdir -p "$l/asterisk" "$l/pjproject" "$l/spandsp" \
  && cp ../asterisk.tar.gz LICENSE COPYING "$l/asterisk/" \
- && cp ../asterisk-opus.tar.gz ../asterisk-opus-${OPUS_COMMIT}/LICENSE "$l/asterisk-opus/" \
  && cp /tmp/pjproject-*.tar.bz2 third-party/pjproject/source/COPYING "$l/pjproject/" \
  && cp ../spandsp.tar.gz ../spandsp-${SPANDSP_VERSION}/COPYING "$l/spandsp/" \
- && cp ../libsrtp-${LIBSRTP_VERSION}/LICENSE "$l/libsrtp/" \
  && cp -r /debian-source "$l/"
 
 FROM ${RUNTIME_IMAGE}
@@ -120,7 +97,7 @@ COPY --from=build /rootfs/etc /etc
 # 設定のひな形 (家ごとの値と秘密は /run/secrets/koukan/ から #include で読む)
 COPY config/*.conf /etc/asterisk/
 USER 65532:65532
-# SIP (HGW は UDP 5060、内線は TLS 5061)。RTP は rtp.conf の範囲。ARI は localhost だけ
-EXPOSE 5060/udp 5061/tcp
+# SIP (HGW と koukan のトランク、UDP 5060)。RTP は rtp.conf の範囲。ARI は localhost だけ
+EXPOSE 5060/udp
 ENTRYPOINT ["/usr/sbin/asterisk"]
 CMD ["-f"]

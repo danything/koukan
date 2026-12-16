@@ -28,8 +28,10 @@ oidc:
 secrets:
   koukan: koukan
   asterisk: koukan-asterisk
+  # 内線のパスワード (password-201 など)・クライアント証明書 (cert-201.crt など) と、それを出す CA (client-ca.crt)
+  sip: koukan-sip
 
-# SIP の TLS (5061) の証明書の Secret (kubernetes.io/tls)。無いうちは 5061 を開かずに動く
+# 内線の SIP の TLS (koukan の 5061) の証明書の Secret (kubernetes.io/tls)。無いと koukan は起動しない
 tls:
   secretName: koukan-sip-tls
   # cert-manager の Certificate を作る
@@ -93,3 +95,7 @@ resources:
       memory: 64Mi
     limits:
       memory: 256Mi
+
+sip:
+  # 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ。空なら LAN の住所だけ
+  externalAddress: ""

@@ -5,6 +5,7 @@ using Koukan.Calls;
 using Koukan.Data;
 using Koukan.Fax;
 using Koukan.Media;
+using Koukan.Phones;
 using Koukan.Push;
 using Koukan.Services;
 using Koukan.Transcription;
@@ -48,6 +49,8 @@ public static class App
             builder.Services.AddSingleton(_ => FaxRenderer.Self());
             builder.Services.AddSingleton<FaxSender>();
             builder.Services.AddHostedService<AriEvents>();
+            // Config は ARI と一緒に作る (テストは ARI だけを渡す)
+            if (config.Phones is { } phones) builder.Services.AddPhones(phones);
             // モデルは chart が image volume で /models に付ける (docs/architecture.md の「文字起こし」)
             builder.Services.AddSingleton(sp => new Transcriber(sp.GetRequiredService<CallLog>(), config.Calls.SpoolDir, "/models", TranscribeProcess.Self(), sp.GetRequiredService<ILogger<Transcriber>>()));
             builder.Services.AddHostedService(sp => sp.GetRequiredService<Transcriber>());

@@ -1,5 +1,6 @@
 {{- $sel := dict "root" . "component" "koukan" }}
-# koukan (.NET)。ARI は Asterisk の Pod の 127.0.0.1:8088 なので、同じノードの hostNetwork で動かす (docs/architecture.md)
+# koukan (.NET)。ARI は Asterisk の Pod の 127.0.0.1:8088 なので、同じノードの hostNetwork で動かす (docs/architecture.md)。
+# ノードで待つのは port (画面)・5061/TCP (内線の TLS)・10000〜10039/UDP (内線の RTP)・127.0.0.1:5070/UDP (Asterisk とのトランク)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,6 +48,9 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.port }}
+            - name: sip-tls
+              containerPort: 5061
+              protocol: TCP
           env:
             - name: PORT
               value: {{ .Values.port | quote }}
@@ -74,6 +78,17 @@ spec:
                   key: ari-password
             - name: SPOOL_DIR
               value: /var/spool/asterisk/recording
+            # 内線の SIP。LAN の内線に見せる住所はノードの住所 (hostNetwork)
+            - name: SIP_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            {{- with .Values.sip.externalAddress }}
+            - name: SIP_EXTERNAL_ADDRESS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: SIP_SECRETS_DIR
+              value: /run/secrets/koukan-sip
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -93,6 +108,9 @@ spec:
               mountPath: /var/spool/asterisk
             - name: tmp
               mountPath: /tmp
+            - name: sip
+              mountPath: /run/secrets/koukan-sip
+              readOnly: true
             {{- if .Values.transcription.enabled }}
             - name: models
               mountPath: /models
@@ -107,6 +125,18 @@ spec:
             claimName: {{ .Release.Name }}-spool
         - name: tmp
           emptyDir: {}
+        # 内線のパスワードとクライアント証明書の CA、SIP の TLS の証明書
+        - name: sip
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ .Values.secrets.sip }}
+              - secret:
+                  name: {{ .Values.tls.secretName }}
+                  items:
+                    - { key: tls.crt, path: tls.crt }
+                    - { key: tls.key, path: tls.key }
         {{- if .Values.transcription.enabled }}
         # 文字にするモデルのイメージ (読むだけ)
         - name: models
