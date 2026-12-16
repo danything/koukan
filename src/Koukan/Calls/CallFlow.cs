@@ -134,14 +134,9 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                         await LeftStasisAsync(call, ch, ct);
                         continue;
                     }
-                    // 切れている間に無くなった内線と、出た内線 (StasisStart を取り逃がした)
+                    // 切れている間に無くなった内線 (切れている間に出た内線は、つながらないので出た人が切ると、ここか ChannelDestroyed で片付く)
                     foreach (var leg in call.Legs.Keys.ToList())
-                    {
-                        if (!call.Legs.ContainsKey(leg)) continue;
-                        var channel = await ari.ChannelAsync(leg, ct);
-                        if (channel is null) await LegGoneAsync(call, leg, ct);
-                        else if (channel.State == "Up" && call.AnsweredLeg is null) await LegAnsweredAsync(leg, call.Id, ct);
-                    }
+                        if (!await ari.ExistsAsync(leg, ct)) await LegGoneAsync(call, leg, ct);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -283,9 +278,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
 
     async Task LegAnsweredAsync(string leg, string incomingId, CancellationToken ct)
     {
-        // つなぎ直しで先につないだ内線の StasisStart が後から届く
-        if (incoming.TryGetValue(incomingId, out var call) && call.AnsweredLeg == leg) return;
-        if (call is null || call.AnsweredLeg is not null || call.Voicemail || call.LeftStasis)
+        if (!incoming.TryGetValue(incomingId, out var call) || call.AnsweredLeg is not null || call.Voicemail || call.LeftStasis)
         {
             // 遅れて出た内線 (ほかが出た・留守電に回った・相手が切った)
             legs.Remove(leg);
@@ -341,15 +334,11 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
 
     async Task LegGoneAsync(Incoming call, string leg, CancellationToken ct)
     {
+        // 内線が切った。外線も切る (失敗したら内線を残し、確かめ直しでやり直す)
+        if (!call.Finished && call.AnsweredLeg == leg) await ari.HangupAsync(call.Id, ct);
         call.Legs.Remove(leg);
         legs.Remove(leg);
-        if (call.Finished) return;
-        if (call.AnsweredLeg == leg)
-        {
-            // 内線が切った。外線も切る
-            await ari.HangupAsync(call.Id, ct);
-            return;
-        }
+        if (call.Finished || call.AnsweredLeg == leg) return;
         // 全部の内線が断った (話し中・登録なし) なら、時間切れを待たない
         if (call.Legs.Count == 0 && call.AnsweredLeg is null && !call.Voicemail && !call.LeftStasis) await NoAnswerAsync(call, ct);
     }

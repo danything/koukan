@@ -413,19 +413,6 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
-    public async Task つなぎ直したら切れている間に出た内線とつなぐ()
-    {
-        await using var rig = await StartAsync();
-        await rig.Ari.SendAsync(Incoming(), Ct);
-        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
-        rig.Ari.States["leg-201"] = "Up";
-        await rig.Ari.DropAsync(Ct);
-        await rig.Ari.WaitConnectedAsync(Ct);
-        await rig.Ari.WaitForAsync("POST /bridges/b1/addChannel?channel=in1%2Cleg-201", Ct);
-        Assert.Contains("DELETE /channels/leg-202", rig.Ari.Requests);
-    }
-
-    [TestMethod]
     public async Task つなぎ直したら切れている間に断った内線を片付ける()
     {
         await using var rig = await StartAsync();
