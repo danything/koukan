@@ -24,7 +24,7 @@ public static class Voicemail
     const int SilenceLevel = 256;
 
     /// <param name="greeting">案内 (8 kHz の μ-law の生のファイル)</param>
-    /// <param name="fax">届いた音を渡し、CNG を聞いたら <see cref="VoicemailEnd.Fax"/> で返す</param>
+    /// <param name="fax">届いた音を渡し、CNG を聞いたら録った WAV を消して <see cref="VoicemailEnd.Fax"/> で返す</param>
     /// <param name="ct">相手が切ったら止める。WAV は閉じてから返る</param>
     public static async Task<VoicemailEnd> RunAsync(IRtpSession rtp, byte[] greeting, string wavPath, int maxSeconds, TimeSpan silence, IFaxToneDetector fax, CancellationToken ct)
     {
@@ -40,12 +40,17 @@ public static class Voicemail
         FileStream? wav = null;
         var written = 0;
         var silent = 0;
+        var faxed = false;
         try
         {
             for (var played = 0; ; played += AudioFrame.Samples)
             {
                 await rtp.ReadAsync(received, ct);
-                if (fax.Process(received)) return VoicemailEnd.Fax;
+                if (fax.Process(received))
+                {
+                    faxed = true;
+                    return VoicemailEnd.Fax;
+                }
                 if (played < play.Count)
                 {
                     // 案内と「ピー」(端は無音で埋める)。終わるまでは録らない
@@ -90,6 +95,8 @@ public static class Voicemail
                     wav.Position = 0;
                     await wav.WriteAsync(VoicemailAudio.WavHeader(written * 2), CancellationToken.None);
                 }
+            // FAX だった。CNG の音だけの WAV を留守電として残さない
+            if (faxed && wav is not null) File.Delete(wavPath);
         }
     }
 }

@@ -39,10 +39,11 @@ public static partial class DialPlan
     public static bool IsEmergency(string number) => EmergencyNumber().IsMatch(number);
 
     /// <param name="outbound">かけた内線に外線を許しているか (FAX を送るときは true)</param>
+    /// <summary>緊急通報を内線より先に見る (内線の番号の設定で緊急通報を吸わない)</summary>
     public static DialRoute Route(string number, IReadOnlyCollection<string> extensions, bool outbound)
     {
-        if (extensions.Contains(number)) return new ToExtension(number);
         if (IsEmergency(number)) return new ToHgw(number, Emergency: true);
+        if (extensions.Contains(number)) return new ToExtension(number);
         if (Blocked().IsMatch(number)) return new Refused(403);
         if (!Outside().IsMatch(number)) return new Refused(404);
         return outbound ? new ToHgw(number, Emergency: false) : new Refused(403);

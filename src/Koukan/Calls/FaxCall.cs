@@ -26,7 +26,8 @@ public static class FaxCall
                     rtp.Send(send);
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            // 相手が切った・受けられなくなった (RTP が閉じた)。どちらもその時点の結果を返す
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException || (ex is OperationCanceledException && ct.IsCancellationRequested))
             {
             }
         }
