@@ -79,9 +79,9 @@ RUN case "$TARGETARCH" in \
  && tar xjf /tmp/sherpa.tar.bz2 -C /tmp \
  && cp /tmp/sherpa-onnx-*/lib/libsherpa-onnx-c-api.so /tmp/sherpa-onnx-*/lib/libonnxruntime.so /out/sherpa/ \
  && strip --strip-unneeded /out/sherpa/*.so
-ADD --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VERSION}/LICENSE /out/sherpa/licenses/sherpa-onnx/
-ADD --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE /out/sherpa/licenses/onnxruntime/
-ADD --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2 https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt /out/sherpa/licenses/onnxruntime/
+ADD --chmod=644 --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VERSION}/LICENSE /out/sherpa/licenses/sherpa-onnx/
+ADD --chmod=644 --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE /out/sherpa/licenses/onnxruntime/
+ADD --chmod=644 --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2 https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt /out/sherpa/licenses/onnxruntime/
 
 # libopus と spandsp を使うテスト (Koukan.Codecs・Koukan.Fax・Koukan.Tests)。CI の check.yml が組む
 FROM native AS test
@@ -121,15 +121,15 @@ RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /r
 # 配信用のイメージにはシェルが無いので、DB の置き場もここで作っておく
 RUN mkdir -p /out/data
 # 実行ファイルに入る .NET の実行環境と NuGet のパッケージ、隣の libe_sqlite3.so の表示 (licenses/dotnet/<パッケージ>/)。
-# nuspec と同梱のライセンスを写し、ライセンスの文を同梱しないもの (MIT・Apache-2.0 の式だけ) は文を取る
+# nuspec と同梱のライセンスを写し、文を同梱しないもの (RazorSlices・IdentityModel・SQLitePCLRaw) は文を取る
 RUN cd /root/.nuget/packages && for d in */*/; do \
       p="/out/licenses/dotnet/${d%%/*}" && mkdir -p "$p" && cp "$d"*.nuspec "$p/" \
-      && find "$d" -maxdepth 1 -type f \( -iname 'license*' -o -iname '*notice*' \) -exec cp {} "$p/" \; ; \
+      && find "$d" -maxdepth 1 -type f \( -iname 'license*' -o -iname '*notice*' \) -exec cp {} "$p/" \; || exit 1; \
     done
-ADD --checksum=sha256:df1ead8112405db9f2abd4714c3cb90e4615246da5bb345431ed25c198647492 https://raw.githubusercontent.com/DamianEdwards/RazorSlices/v0.12.2/LICENSE /out/licenses/dotnet/razorslices/
-ADD --checksum=sha256:cba03f5387b05405e56b688376421acae396136af4b5116738dc6e5160f87ddd https://raw.githubusercontent.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/8.19.2/LICENSE.txt /out/licenses/dotnet/microsoft.identitymodel/
-ADD --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/v3.0.5/LICENSE.TXT /out/licenses/dotnet/sqlitepclraw/
-ADD --checksum=sha256:5a1ab2f670f86dd2f8d42e40a8459cc278ca6d5225a7e2a5fa3ea0184396a6d9 https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/v3.0.5/NOTICE.TXT /out/licenses/dotnet/sqlitepclraw/
+ADD --chmod=644 --checksum=sha256:df1ead8112405db9f2abd4714c3cb90e4615246da5bb345431ed25c198647492 https://raw.githubusercontent.com/DamianEdwards/RazorSlices/v0.12.2/LICENSE /out/licenses/dotnet/razorslices/
+ADD --chmod=644 --checksum=sha256:cba03f5387b05405e56b688376421acae396136af4b5116738dc6e5160f87ddd https://raw.githubusercontent.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/8.19.2/LICENSE.txt /out/licenses/dotnet/microsoft.identitymodel/
+ADD --chmod=644 --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/v3.0.5/LICENSE.TXT /out/licenses/dotnet/sqlitepclraw/
+ADD --chmod=644 --checksum=sha256:5a1ab2f670f86dd2f8d42e40a8459cc278ca6d5225a7e2a5fa3ea0184396a6d9 https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/v3.0.5/NOTICE.TXT /out/licenses/dotnet/sqlitepclraw/
 
 # FAX を送るときに PDF を絵にする PDFium (bblanchon/pdfium-binaries)。版を上げるときは、版と 2 つの sha256 をまとめて直す
 ARG PDFIUM_RELEASE=chromium/8206
@@ -167,7 +167,7 @@ ENV DB_PATH=/usr/src/app/data/koukan.db
 COPY --from=build --chown=1000:1000 /out/data ./data
 # アプリは WORKDIR に直に置く (wwwroot と静的ファイルの目録を、起動したところから読む)
 COPY --from=build /out/app ./
-# .NET・NuGet のパッケージ・PDFium のライセンス
+# build の段で集めたライセンス
 COPY --from=build /out/licenses ./licenses
 # libopus・spandsp・libtiff と、その依存 (multiarch の場所)。ライセンスと spandsp のソース
 COPY --from=native /out/rootfs/ /
