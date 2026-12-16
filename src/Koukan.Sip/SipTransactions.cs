@@ -339,12 +339,12 @@ internal sealed class SipServerTransaction
         _ = layer.SendQuietlyAsync(trying, Peer);
     }
 
-    /// <summary>ACK も受けて、再送を吸うだけ (いっぱいのときに先に空ける)</summary>
+    /// <summary>再送を吸うだけ (いっぱいのときに空ける)。INVITE の Accepted は空けない (再送が新しい着信になる)</summary>
     internal bool IsDone
     {
         get
         {
-            lock (gate) return state >= State.Confirmed;
+            lock (gate) return state >= State.Confirmed || (!IsInvite && state == State.Completed);
         }
     }
 
