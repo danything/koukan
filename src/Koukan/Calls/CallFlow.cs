@@ -111,10 +111,11 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
     }
 
-    /// <summary>WebSocket が切れている間に変わった着信と内線を確かめ直す (つなぎ直したとき)。ARI の失敗は着信ごとに飲む</summary>
-    public async Task ResyncAsync(CancellationToken ct)
+    /// <summary>WebSocket が切れている間に変わった着信と内線を確かめ直す (つなぎ直したとき)。ARI の失敗は着信ごとに飲み、1 つでもあれば false</summary>
+    public async Task<bool> ResyncAsync(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
+        var ok = true;
         try
         {
             foreach (var call in incoming.Values.ToList())
@@ -145,6 +146,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     log.LogWarning("着信 {Id} を確かめ直せませんでした: {Message}", call.Id, ex.Message);
+                    ok = false;
                 }
             }
         }
@@ -152,6 +154,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         {
             gate.Release();
         }
+        return ok;
     }
 
     /// <summary>着信が Stasis を出た (切れたか、FAX で dialplan の fax へ移った)。FAX は受け終わって channel が無くなるのを待つ</summary>

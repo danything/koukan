@@ -14,6 +14,8 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
 {
     static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
+    static readonly TimeSpan ResyncRetry = TimeSpan.FromSeconds(5);
+
     bool swept;
 
     public Uri EventsUri
@@ -54,17 +56,18 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
                 swept = true;
                 log.LogInformation("ARI につながりました");
                 backoff = TimeSpan.FromSeconds(1);
-                // 切れている間に終わった着信を片付ける。ARI の失敗ではつなぎ直さない
-                await flow.ResyncAsync(stoppingToken);
-                try
+                using (var connection = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
                 {
-                    await faxes.ResyncAsync(stoppingToken);
+                    _ = ResyncAsync(connection.Token);
+                    try
+                    {
+                        await ReadAsync(ws, stoppingToken);
+                    }
+                    finally
+                    {
+                        await connection.CancelAsync();
+                    }
                 }
-                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-                {
-                    log.LogWarning("送る FAX を確かめ直せませんでした: {Message}", ex.Message);
-                }
-                await ReadAsync(ws, stoppingToken);
                 log.LogWarning("ARI の WebSocket が閉じました");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -84,6 +87,35 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
                 return;
             }
             backoff = TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaxBackoff.Ticks));
+        }
+    }
+
+    /// <summary>
+    /// 切れている間に変わった着信と送る FAX を確かめ直す。ARI が失敗したら、つなぎ直さずに (その間は着信を受けられない) 間を置いてやり直す。
+    /// イベントと並べて動く (着信の流れは gate で 1 つずつ)
+    /// </summary>
+    async Task ResyncAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                var ok = await flow.ResyncAsync(ct);
+                try
+                {
+                    await faxes.ResyncAsync(ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    log.LogWarning("送る FAX を確かめ直せませんでした: {Message}", ex.Message);
+                    ok = false;
+                }
+                if (ok) return;
+                await Task.Delay(ResyncRetry, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 

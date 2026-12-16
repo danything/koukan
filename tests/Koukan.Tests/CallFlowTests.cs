@@ -383,6 +383,22 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
+    public async Task つなぎ直したときの確かめ直しが失敗したらやり直す()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming().Replace("""["incoming"]""", """["incoming","emergency=1"]""", StringComparison.Ordinal), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        rig.Ari.Gone["leg-201"] = true;
+        rig.Ari.Gone["leg-202"] = true;
+        rig.Ari.Failing["GET /channels/in1"] = true;
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        await rig.Ari.WaitForAsync("GET /channels/in1", Ct);
+        rig.Ari.Failing.TryRemove("GET /channels/in1", out _);
+        await WaitRequestCountAsync(rig, "POST /channels?endpoint=PJSIP%2F201", 2);
+    }
+
+    [TestMethod]
     public async Task つなぎ直したら切れている間にFAXへ移った着信の内線を切る()
     {
         await using var rig = await StartAsync();
