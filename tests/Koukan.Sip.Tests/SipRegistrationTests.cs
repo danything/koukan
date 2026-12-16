@@ -60,6 +60,15 @@ public sealed class SipRegistrationTests
         }
     }
 
+    static async Task<SipMessage> NextFinalAsync(FakeTransport t)
+    {
+        while (true)
+        {
+            var m = await t.NextAsync();
+            if (!m.IsRequest && m.StatusCode >= 200) return m;
+        }
+    }
+
     [TestMethod]
     public async Task 問いに答えて登録し期限の半分で登録し直し止めると消す()
     {
@@ -343,9 +352,21 @@ public sealed class SipRegistrationTests
         Assert.AreEqual("7200", longer.Headers.Get("Expires"));
         var ok = Ok(longer, 7200);
         ok.Headers.Add("Service-Route", "<sip:orig@192.0.2.1;lr>");
+        // 網が別の番号だけを返したら、番号が違うと分かる
+        ok.Headers.Add("P-Associated-URI", "<sip:0399999999@example.ne.jp>, <tel:+81399999998>");
         udp.Deliver(ok);
         await Until(() => registration.Registered);
         Assert.AreSequenceEqual(new[] { "<sip:orig@192.0.2.1;lr>" }, registration.ServiceRoute.ToArray());
+        Assert.IsFalse(registration.OwnsNumber);
+
+        // 着信は登録の Contact (sip:番号@127.0.0.1:5070) へのものだけ受ける
+        foreach (var (uri, callId) in new[] { ("sip:0300000000@127.0.0.1:5071", "c1"), ("sip:0311111111@127.0.0.1:5070", "c2"), ("sip:0300000000@192.0.2.9", "c3") })
+        {
+            udp.Deliver(SipUserAgentTests.Invite(branch: "z9hG4bK" + callId, callId: callId, uri: uri));
+            Assert.AreEqual(404, (await NextFinalAsync(udp)).StatusCode, uri);
+        }
+        udp.Deliver(SipUserAgentTests.Invite(callId: "c4", uri: "sip:0300000000@127.0.0.1:5070"));
+        Assert.AreEqual("c4", (await ua.Incoming.ReadAsync(TestContext.CancellationToken)).CallId);
 
         await ua.InviteAsync(new SipInvite("sip:0311112222@example.ne.jp", account.Peer, account.User, null, "v=0\r\n", account, registration.ServiceRoute), default);
         var invite = await NextRequestAsync(udp);
