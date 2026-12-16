@@ -289,7 +289,7 @@ internal sealed class SipDialog : ISipDialog
             ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         await SendOkAsync(tx, ok, wait);
-        if (timer is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+        ApplySessionTimer(timer);
         // 再送と時間切れは呼ぶ側の ct で止めない。終わったら (BYE・切った) 待たない
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
@@ -446,7 +446,7 @@ internal sealed class SipDialog : ISipDialog
             ok.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
             var timer = ua.SessionTimers && confirmed ? SipSessionTimer.Answer(r, ok) : null;
             await tx.RespondAsync(ok, ct);
-            if (timer is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+            ApplySessionTimer(timer);
             return;
         }
         int? refuse = null;
@@ -490,11 +490,11 @@ internal sealed class SipDialog : ISipDialog
         {
             // UPDATE には ACK が来ない
             await tx.RespondAsync(ok, ct);
-            if (timer is { } u) StartSessionTimer(u.Interval, u.LocalRefresh);
+            ApplySessionTimer(timer);
             return;
         }
         await SendOkAsync(tx, ok, wait);
-        if (timer is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+        ApplySessionTimer(timer);
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
 
@@ -661,6 +661,13 @@ internal sealed class SipDialog : ISipDialog
     /// <summary>張り直す。こちらが refresher なら半分で UPDATE を送り、相手なら期限の少し前 (32 秒か 3 分の 1 の短いほう) までに来なければ切る</summary>
     void StartSessionTimer(int interval, bool localRefresh)
     {
+        if (localRefresh) After(interval / 2.0, () => SendRefresh(interval));
+        else After(interval - Math.Min(32, interval / 3.0), ExpireSession);
+    }
+
+    /// <summary>前のタイマを止め、決めた秒の後に動かす</summary>
+    void After(double seconds, Action action)
+    {
         CancellationTokenSource cts;
         lock (gate)
         {
@@ -669,9 +676,15 @@ internal sealed class SipDialog : ISipDialog
             sessionTimer?.Dispose();
             sessionTimer = cts = CancellationTokenSource.CreateLinkedTokenSource(layer.Stopping);
         }
-        var unit = ua.SessionTimerUnit;
-        if (localRefresh) _ = layer.AfterAsync(unit * (interval / 2.0), cts.Token, () => SendRefresh(interval));
-        else _ = layer.AfterAsync(unit * (interval - Math.Min(32, interval / 3.0)), cts.Token, ExpireSession);
+        _ = layer.AfterAsync(ua.SessionTimerUnit * Math.Max(0, seconds), cts.Token, action);
+    }
+
+    /// <summary>2xx に付けたもので張り直す。Session-Expires の無い 2xx を返したら、タイマは無くなる (RFC 4028 の 9 章)</summary>
+    void ApplySessionTimer((int Interval, bool LocalRefresh)? timer)
+    {
+        if (!ua.SessionTimers) return;
+        if (timer is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
+        else StopSessionTimer();
     }
 
     void StopSessionTimer()
@@ -710,6 +723,10 @@ internal sealed class SipDialog : ISipDialog
                 else StopSessionTimer();
             }
             else if (code is 408 or 481) ExpireSession();
+            // 短すぎると言われたら Min-SE で 1 回だけ送り直す (RFC 4028 の 7.4)
+            else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && min > interval) SendRefresh(min);
+            // ほかの断りでは、前の期限 (残りは半分) の少し前に切る
+            else if (code >= 300) After(interval / 2.0 - Math.Min(32, interval / 3.0), ExpireSession);
         }, ExpireSession);
     }
 

@@ -88,6 +88,12 @@ public sealed class SipSessionTimerTests
         Assert.AreEqual("1800;refresher=uac", update.Headers.Get("Session-Expires"));
         Assert.AreEqual("timer", update.Headers.Get("Supported"));
         Assert.IsTrue(update.Body.IsEmpty);
+        // 短すぎると言われたら Min-SE で送り直す
+        var brief = SipBuild.Response(update, 422);
+        brief.Headers.Add("Min-SE", "3600");
+        h.Line.Deliver(brief);
+        update = await NextAsync(h, m => m.Method == "UPDATE");
+        Assert.AreEqual("3600;refresher=uac", update.Headers.Get("Session-Expires"));
         var updated = SipBuild.Response(update, 200);
         updated.Headers.Add("Session-Expires", "1800;refresher=uac");
         h.Line.Deliver(updated);
