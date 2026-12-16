@@ -245,9 +245,9 @@ public sealed class SipTransactionTests
     }
 
     [TestMethod]
-    public async Task やめた_INVITE_に遅れた断りはACKだけ返し二百は知らない応答として渡す()
+    public async Task やめた_INVITE_に遅れた断りはACKだけ返し二百は上へ渡す()
     {
-        var (layer, t, user) = Start(timers: Slow);
+        var (layer, t, _) = Start(timers: Slow);
         await using var owned = layer;
         var responses = Channel.CreateUnbounded<SipMessage>();
         var failed = false;
@@ -260,7 +260,7 @@ public sealed class SipTransactionTests
         t.Deliver(SipBuild.Response(invite, 487, "p1"));
         Assert.AreEqual("ACK", (await t.NextAsync()).Method);
         t.Deliver(SipBuild.Response(invite, 200, "p2"));
-        Assert.AreEqual("p2", SipSyntax.ParseNameAddr((await Read(user.Strays)).Message.Headers.Get("To")!)!.Tag);
+        Assert.AreEqual("p2", SipSyntax.ParseNameAddr((await Read(responses)).Headers.Get("To")!)!.Tag);
         Assert.IsFalse(responses.Reader.TryRead(out _));
         Assert.IsFalse(failed);
     }

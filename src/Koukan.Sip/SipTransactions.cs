@@ -137,7 +137,8 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         {
             SipClientTransaction? tx;
             lock (gate) clients.TryGetValue(ClientKey(via.Branch, cseqMethod), out tx);
-            if (tx is null || !tx.OnResponse(m)) user!.OnStrayResponse(r);
+            if (tx is not null) tx.OnResponse(m);
+            else user!.OnStrayResponse(r);
         }
     }
 
@@ -542,17 +543,17 @@ internal sealed class SipClientTransaction
         if (!gaveUp) onFailed();
     }
 
-    /// <summary>応答を受ける。Abandon の後の 2xx は false (UA が ACK と BYE を出せるよう、知らない応答として渡す)</summary>
-    internal bool OnResponse(SipMessage response)
+    internal void OnResponse(SipMessage response)
     {
         var code = response.StatusCode;
         bool gaveUp;
         lock (gate) gaveUp = abandoned;
         if (gaveUp)
         {
-            // INVITE の 3xx〜6xx には ACK だけ返す
+            // INVITE の 3xx〜6xx には ACK だけ返す。2xx は UA が ACK と BYE を出せるよう上へ
             if (IsInvite && code >= 300) _ = layer.SendQuietlyAsync(AckFor(response), Peer);
-            return code is < 200 or >= 300;
+            else if (code is >= 200 and < 300) onResponse(response);
+            return;
         }
         var t = layer.Timers;
         var pass = false;
@@ -597,7 +598,6 @@ internal sealed class SipClientTransaction
         }
         if (sendAck is not null) _ = layer.SendQuietlyAsync(sendAck, Peer);
         if (pass) onResponse(response);
-        return true;
     }
 
     /// <summary>3xx〜6xx への ACK (RFC 3261 の 17.1.1.3。branch は INVITE と同じ)</summary>
