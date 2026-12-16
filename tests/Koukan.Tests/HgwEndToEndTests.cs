@@ -107,9 +107,9 @@ public sealed class HgwEndToEndTests
         await File.WriteAllTextAsync(Path.Combine(secrets, "cert-201.crt"), phone.ExportCertificatePem(), Ct);
         await File.WriteAllTextAsync(Path.Combine(secrets, "password-201"), PhonePassword, Ct);
         await File.WriteAllTextAsync(Path.Combine(secrets, "hgw-password"), HgwPassword, Ct);
-        // 案内は短く (20 ms)
+        // 案内は 1.5 秒 (時計を速めて 0.3 秒)。HGW の側が答えを受けるまでに、ピーが流れ終わらないように
         var greeting = Path.Combine(dir, "greeting.ulaw");
-        await File.WriteAllBytesAsync(greeting, Enumerable.Repeat(Ulaw.Encode(0), 160).ToArray(), Ct);
+        await File.WriteAllBytesAsync(greeting, Enumerable.Repeat(Ulaw.Encode(0), 12_000).ToArray(), Ct);
         // FAX に描く子の代わりに、用意した TIFF を写す
         var tiff = Path.Combine(dir, "send.tif");
         TestTiff.Write(tiff, pages: 1);
@@ -202,7 +202,7 @@ public sealed class HgwEndToEndTests
         await phone.AckAsync(outgoing, answer, Ct);
         await BothWaysAsync(hgwSide.Rtp, callerMedia.Rtp);
         await phone.ByeAsync(outgoing, answer, Ct);
-        await rig.Hgw.NextRequestAsync("BYE", Ct);
+        await rig.Hgw.SendAsync(SipBuild.Response(await rig.Hgw.NextRequestAsync("BYE", Ct), 200), Ct);
     }
 
     [TestMethod]
@@ -220,10 +220,10 @@ public sealed class HgwEndToEndTests
             var ok = await rig.Hgw.FinalAsync(call, Ct);
             Assert.IsTrue(media.ApplyAnswer(Encoding.UTF8.GetString(ok.Body.Span)));
             await rig.Hgw.AckAsync(call, ok, Ct);
-            // ピー (1 kHz) を聞いてから、留守電として残る 1 秒より長く録れるまで話す (時計を速めているので、詰まると録れる長さが揺れる)
-            Assert.IsGreaterThan(1000, await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1), 0));
+            // 案内 (1.5 秒) とピー (1 kHz) を聞いてから、留守電として残る 1 秒より長く録れるまで話す (時計を速めているので、詰まると録れる長さが揺れる)
+            Assert.IsGreaterThan(1000, await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(3), 0));
             var wav = Path.Combine(rig.Spool, "voicemail");
-            for (var i = 0; i < 30 && !Directory.EnumerateFiles(wav).Any(p => new FileInfo(p).Length > 16_044 + 8000); i++)
+            for (var i = 0; i < 30 && !(Directory.Exists(wav) && Directory.EnumerateFiles(wav).Any(p => new FileInfo(p).Length > 16_044 + 8000)); i++)
                 await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1), 8000);
             await rig.Hgw.ByeAsync(call, ok, Ct);
         }
@@ -289,13 +289,13 @@ public sealed class HgwEndToEndTests
         }
         var outbound = await rig.OutcomeAsync(id, c => c.Outcome != Outcomes.FaxSending, Ct);
         Assert.AreEqual(Outcomes.FaxSent, outbound.Outcome, outbound.Error);
-        await rig.Hgw.NextRequestAsync("BYE", Ct);
+        await rig.Hgw.SendAsync(SipBuild.Response(await rig.Hgw.NextRequestAsync("BYE", Ct), 200), Ct);
     }
 
     /// <summary>
-    /// HGW の側の FAX の RTP (μ-law)。時計を持たず、koukan から 1 つ届いたら 1 枚を返す。
-    /// 切れた (<see cref="HangUp"/>) 後と、1 秒届かないときは、待たずに無音を返す (相手が切った後に手順を終えるため)。
-    /// koukan から <see cref="LeadAfter"/> 枚届いたら (koukan はもう受けた音を流している)、<see cref="Lead"/> 枚を先に送る。koukan の揺らぎの溜めが 3 枚から増え、遅れて届いても欠けない
+    /// HGW の側の FAX の RTP (μ-law)。時計を持たず、koukan から 1 つ届いたら 1 枚を返す (時計のずれた相手との FAX は確かめない)。
+    /// 切れた (<see cref="HangUp"/>) 後と、1 秒届かないときは、無音を返す。
+    /// koukan から <see cref="LeadAfter"/> 枚届いたら、<see cref="Lead"/> 枚を先に送る。koukan の揺らぎの溜めが厚くなり、遅れても欠けない
     /// </summary>
     sealed class LockstepRtp : IRtpSession
     {

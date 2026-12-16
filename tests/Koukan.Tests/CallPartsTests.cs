@@ -191,8 +191,8 @@ public sealed class CallPartsTests
         using var temp = new Temp();
         using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var rtp = Rtp(1000);
-        // 案内を長く (5 秒) して、確かに案内の間に切る
-        var run = Voicemail.RunAsync(rtp, new byte[40_000], temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
+        // 案内を長く (50 秒。時計を速めて 5 秒) して、確かに案内の間に切る
+        var run = Voicemail.RunAsync(rtp, new byte[400_000], temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
         await rtp.Sent.Reader.ReadAsync(Ct);
         await hangup.CancelAsync();
         Assert.AreEqual(VoicemailEnd.Done, await run);

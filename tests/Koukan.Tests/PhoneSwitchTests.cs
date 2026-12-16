@@ -39,8 +39,7 @@ public sealed class PhoneSwitchTests
         readonly Temp temp = new();
         public FakeUserAgent Ua { get; } = new();
         public FakeRegistrar Registrar { get; } = new();
-        /// <summary>20 ms の 1 枚を 2 ms で流す (留守電の長さと無音は枚数で数える)</summary>
-        public FakeRtpFactory Rtp { get; } = new(Fast);
+        public FakeRtpFactory Rtp { get; }
         public FakeFaxFactory Faxes { get; } = new();
         public CallLog Log { get; }
         public EmergencyLog Emergencies { get; }
@@ -48,9 +47,10 @@ public sealed class PhoneSwitchTests
         public PhoneSwitch Switch { get; }
         public List<Call> Completed { get; } = [];
 
-        /// <param name="time">鳴らす時間と呼び直すまでの時計。待つテストだけ速める</param>
+        /// <param name="time">鳴らす時間・呼び直すまで・偽の RTP の時計。待つテストだけ速める</param>
         public Rig(TimeProvider? time = null)
         {
+            Rtp = new(time);
             var db = new Db(temp.Path("koukan.db"));
             Log = new CallLog(db);
             Emergencies = new EmergencyLog(db, TimeProvider.System);
@@ -288,7 +288,7 @@ public sealed class PhoneSwitchTests
     [TestMethod]
     public async Task 全部の登録先が断るか鳴らす時間が過ぎたら留守電に出る()
     {
-        await using var rig = new Rig(Fast);
+        await using var rig = new Rig();
         rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
         await rig.StartAsync(Ct);
         var hgw = FromHgw();
@@ -300,7 +300,7 @@ public sealed class PhoneSwitchTests
         Assert.AreEqual("ring", (await hgw.NextAsync(Ct)).Action);
         Assert.AreEqual("accept", (await hgw.NextAsync(Ct)).Action);
 
-        // 鳴らす時間 (2 秒。時計を速めて 0.2 秒) が過ぎたら、鳴っている内線を切って留守電に
+        // 鳴らす時間 (2 秒) が過ぎたら、鳴っている内線を切って留守電に
         var again = FromHgw();
         await rig.Ua.IncomingChannel.Writer.WriteAsync(again, Ct);
         var (_, ringing) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
