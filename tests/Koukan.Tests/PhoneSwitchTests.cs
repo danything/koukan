@@ -194,15 +194,18 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
-    public async Task Asteriskが呼び出しを止めたら内線へのINVITEも止める()
+    public async Task Asteriskが呼び出しを止めたら内線も止め行き違いに出たら切る()
     {
         await using var rig = new Rig();
         rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7")];
         await rig.StartAsync(Ct);
         var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
         await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
-        var (_, phone) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        var (invite, phone) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        phone.AnswerOnCancel = PhoneAnswer(invite.Sdp);
         trunk.Raise(new SipEnded(SipEndReason.RemoteHangUp));
+        Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
+        // 行き違いに出ていたら、もう一度切る (BYE)
         Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
     }
 

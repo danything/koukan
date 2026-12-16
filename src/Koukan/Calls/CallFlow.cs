@@ -5,7 +5,7 @@ using Koukan.Data;
 namespace Koukan.Calls;
 
 /// <summary>着信の流れの設定。</summary>
-/// <param name="Extensions">鳴らす内線の宛先 (PJSIP/201@koukan など。koukan へのトランク)</param>
+/// <param name="Extensions">鳴らす内線の宛先 (PJSIP/201 など)</param>
 /// <param name="SpoolDir">Asterisk の録音のフォルダ (留守電の voicemail/ と FAX の fax/ がある。Asterisk と同じ PVC)</param>
 /// <param name="Greeting">留守電の案内。8 kHz の μ-law の生のファイル (Asterisk の .ulaw)</param>
 public sealed record CallFlowConfig(
@@ -159,7 +159,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             try
             {
                 var leg = await ari.OriginateAsync(endpoint, $"dial,{call.Id}", call.CallerId, timeout, ct);
-                // PJSIP/201@koukan → 201
+                // PJSIP/201・PJSIP/201@koukan → 201
                 call.Legs[leg.Id] = endpoint[(endpoint.IndexOf('/') + 1)..].Split('@')[0];
                 legs[leg.Id] = call;
             }
