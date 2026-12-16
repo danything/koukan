@@ -94,11 +94,10 @@ public sealed class CallPartsTests
 
     const int GreetingFrames = (320 + 4000 + 159) / 160;
 
-    async Task<List<short>> SentAsync(FakeRtp rtp)
+    static List<short> Sent(FakeRtp rtp)
     {
         var sent = new List<short>();
         while (rtp.Sent.Reader.TryRead(out var s)) sent.Add(s);
-        await Task.CompletedTask;
         return sent;
     }
 
@@ -110,12 +109,12 @@ public sealed class CallPartsTests
         var wav = temp.Path("voicemail/v.wav");
         var end = await Voicemail.RunAsync(rtp, Greeting, wav, 180, TimeSpan.FromMilliseconds(200), new FakeTone(), Ct);
         Assert.AreEqual(VoicemailEnd.Done, end);
-        var sent = await SentAsync(rtp);
+        var sent = Sent(rtp);
         // 案内 (0x80 は大きい負の値) を送り、録る間は無音
         Assert.AreEqual(Ulaw.Decode(0x80), sent[0]);
         Assert.IsTrue(sent.Skip(GreetingFrames).All(s => s == 0));
         // 無音 (100 は 256 未満) 200 ms = 10 枚で終える
-        Assert.AreEqual(GreetingFrames + 10, sent.Count);
+        Assert.HasCount(GreetingFrames + 10, sent);
         Assert.AreEqual(44 + 10 * 320, new FileInfo(wav).Length);
         var bytes = await File.ReadAllBytesAsync(wav, Ct);
         Assert.AreEqual(10 * 320, BitConverter.ToInt32(bytes, 40));
@@ -188,7 +187,7 @@ public sealed class CallPartsTests
         var fax = new FakeFax(5);
         Assert.AreEqual(new FaxResult(true, 2, 0, null), await FaxCall.RunAsync(rtp, fax, Ct));
         Assert.IsTrue(fax.Disposed);
-        Assert.AreSequenceEqual(Enumerable.Repeat((short)8, 5).ToList(), await SentAsync(rtp));
+        Assert.AreSequenceEqual(Enumerable.Repeat((short)8, 5).ToList(), Sent(rtp));
 
         using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var run = FaxCall.RunAsync(Rtp(7), new FakeFax(int.MaxValue), hangup.Token);
