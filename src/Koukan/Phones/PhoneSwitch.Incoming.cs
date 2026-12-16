@@ -51,15 +51,31 @@ public sealed partial class PhoneSwitch
             await RejectAsync(hgw, 403);
             return;
         }
+        if (config.Ngn)
+        {
+            // 網は登録した番号へだけ送ってくる。違えば断る (UNI 別表 1 の付表 ii-6 の 1)
+            if (hgw.LocalUser != config.HgwUser)
+            {
+                await RejectAsync(hgw, 404);
+                return;
+            }
+            // キャッチホンは作らないので、外線で話している間は話し中 (緊急通報の後は呼び返しかもしれないので鳴らす)
+            if (Line.Busy && !emergencies.Recent())
+            {
+                await RejectAsync(hgw, 486);
+                return;
+            }
+        }
         var id = Guid.NewGuid().ToString("N");
         // 表示名と番号は外 (HGW) から来るので、区切りになる文字と制御文字を落とす
         var name = new string((hgw.RemoteDisplayName ?? "").Where(c => !char.IsControl(c) && c is not ('"' or '<' or '>')).ToArray());
         var number = new string(hgw.RemoteUser.Where(c => char.IsAsciiDigit(c) || c is '+' or '*' or '#').ToArray());
         Record(id, () => callLog.Start(id, number, name, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         var call = new Incoming(id, emergencies.Recent());
+        using var busy = Line.Use();
         try
         {
-            await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = config.LocalAddress.ToString() };
+            await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(config.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = config.LineAddress.ToString() };
             await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true);
             // SDP の無い INVITE (遅い申し出) は受けない
             if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)

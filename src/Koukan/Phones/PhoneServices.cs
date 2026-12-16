@@ -21,7 +21,7 @@ public static class PhoneServices
         services.AddSingleton(sp => new SipRegistrar(sp.GetRequiredService<ISipCredentials>(), sp.GetRequiredService<SipBans>(), "koukan"));
         services.AddSingleton<IRegistrar>(sp => sp.GetRequiredService<SipRegistrar>());
         // 待ち受けは UA の後に閉じる (DI は作った順の逆に閉じる)。HGW の SIP は LAN の住所で待ち、HGW からだけ受ける
-        services.AddSingleton(_ => new UdpSipTransport(new IPEndPoint(config.LocalAddress, PhoneConfig.SipPort), config.HgwAddress));
+        services.AddSingleton(_ => new UdpSipTransport(new IPEndPoint(config.LineAddress, PhoneConfig.SipPort), config.HgwAddress, config.Dscp));
         services.AddSingleton(sp =>
         {
             var certificate = sp.GetRequiredService<ServerCertificate>();
@@ -32,14 +32,20 @@ public static class PhoneServices
         });
         services.AddSingleton(sp =>
         {
-            var ua = new SipUserAgent([sp.GetRequiredService<UdpSipTransport>(), sp.GetRequiredService<TlsSipTransport>()], sp.GetRequiredService<SipRegistrar>());
+            // 網へは rport を付けず、セッションタイマを使う (docs/architecture.md の段階 5)
+            var ua = new SipUserAgent([sp.GetRequiredService<UdpSipTransport>(), sp.GetRequiredService<TlsSipTransport>()], sp.GetRequiredService<SipRegistrar>())
+            {
+                Rport = !config.Ngn,
+                SessionTimers = config.Ngn,
+            };
             var log = sp.GetRequiredService<ILogger<SipUserAgent>>();
             ua.Error += ex => log.LogWarning(ex, "SIP の処理に失敗しました");
             sp.GetRequiredService<SipBans>().Banned += who => log.LogWarning("{Who} を締め出しました (認証の失敗が続いた)", who);
             return ua;
         });
         services.AddSingleton<ISipUserAgent>(sp => sp.GetRequiredService<SipUserAgent>());
-        services.AddSingleton<IRtpSessionFactory>(_ => new RtpSessionFactory(config.RtpPorts.Min, config.RtpPorts.Max));
+        services.AddSingleton<IRtpSessionFactory>(_ => new RtpSessionFactory(config.RtpPorts.Min, config.RtpPorts.Max, config.Dscp));
+        services.AddSingleton<OutsideLine>();
         services.AddSingleton<IFaxSessionFactory, FaxSessionFactory>();
         services.AddSingleton(sp => new EmergencyLog(sp.GetRequiredService<Data.Db>(), TimeProvider.System));
         services.AddSingleton<PhoneSwitch>();
@@ -49,17 +55,63 @@ public static class PhoneServices
 }
 
 /// <summary>HGW へ登録し続ける (<see cref="SipRegistration"/>)。登録できた・できなかったをログに出す</summary>
-public sealed class HgwRegistration(SipUserAgent ua, PhoneConfig config, ILogger<HgwRegistration> log) : BackgroundService
+public sealed class HgwRegistration(SipUserAgent ua, PhoneConfig config, OutsideLine line, ILogger<HgwRegistration> log) : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken ct)
     {
         var registration = ua.Register(config.Hgw);
+        line.Registration = registration;
+        var where = config.Ngn ? "網" : "HGW";
         registration.Changed += (ok, reason) =>
         {
-            if (ok) log.LogInformation("HGW に登録しました ({Reason})", LogText.Safe(reason));
-            else log.LogWarning("HGW に登録できません: {Reason}", LogText.Safe(reason));
+            if (ok) log.LogInformation("{Where}に登録しました ({Reason})", where, LogText.Safe(reason));
+            else log.LogWarning("{Where}に登録できません: {Reason}", where, LogText.Safe(reason));
         };
         return registration.RunAsync(ct);
+    }
+}
+
+/// <summary>外線 (HGW か網)。かける INVITE を作り、話している通話を数える (内線から・FAX の送信・着信)</summary>
+public sealed class OutsideLine(PhoneConfig config)
+{
+    int calls;
+
+    internal SipRegistration? Registration { get; set; }
+
+    /// <summary>外線で話しているか。網に直接つなぐときは、この間の着信を 486 で断る (資料 7.3.1)</summary>
+    public bool Busy => Volatile.Read(ref calls) > 0;
+
+    /// <summary>通話を数える。Dispose で戻す</summary>
+    public IDisposable Use()
+    {
+        Interlocked.Increment(ref calls);
+        return new Release(this);
+    }
+
+    /// <summary>
+    /// 外線への INVITE。網へは 184・186 を外して Privacy で示し (資料 7.1.4、どちらも無ければ契約に任せる)、
+    /// 登録の Service-Route を Route に入れる (RFC 3608)
+    /// </summary>
+    public SipInvite Invite(string number, string sdp)
+    {
+        var account = config.Hgw;
+        string? privacy = null;
+        if (config.Ngn && number.Length > 3 && number[..3] is "184" or "186")
+        {
+            privacy = number[..3] == "184" ? "id" : "none";
+            number = number[3..];
+        }
+        return new SipInvite($"sip:{number}@{account.Host}", account.Peer, account.User, null, sdp, account, Registration?.ServiceRoute, privacy);
+    }
+
+    sealed class Release(OutsideLine line) : IDisposable
+    {
+        int done;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref done, 1) == 0) Interlocked.Decrement(ref line.calls);
+        }
     }
 }
 

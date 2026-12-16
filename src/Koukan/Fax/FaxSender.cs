@@ -20,7 +20,7 @@ namespace Koukan.Fax;
 /// </list>
 /// </summary>
 public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, IFaxSessionFactory faxes, PhoneConfig phones, CallLog calls, CallFlowConfig config,
-    FaxRenderer renderer, IHostApplicationLifetime lifetime, ILogger<FaxSender> log)
+    FaxRenderer renderer, IHostApplicationLifetime lifetime, ILogger<FaxSender> log, OutsideLine? outsideLine = null)
 {
     public const int MaxBytes = 20 << 20;
     /// <summary>相手を鳴らす秒数 (端末設備等規則 32 条の 3 の 2 分より短く)</summary>
@@ -125,9 +125,10 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         // 内線と同じ決まりを、外線を許した内線として通す (0570 などは断る)
         if (DialPlan.Route(number, phones.Extensions, outbound: true) is not ToHgw { Emergency: false })
             return (Outcomes.FaxSendFailed, null, "この番号には送れません");
-        var hgw = phones.Hgw;
-        await using var media = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = phones.LocalAddress.ToString() };
-        var dialog = await ua.InviteAsync(new SipInvite($"sip:{number}@{hgw.Host}", hgw.Peer, hgw.User, null, media.Offer(), hgw), ct);
+        var outside = outsideLine ?? new OutsideLine(phones);
+        using var busy = outside.Use();
+        await using var media = new MediaLeg(await rtp.OpenAsync(phones.LineBind, ct), [UlawCodec.Codec], secure: false) { Address = phones.LineAddress.ToString() };
+        var dialog = await ua.InviteAsync(outside.Invite(number, media.Offer()), ct);
         await using (dialog)
         {
             using var ring = CancellationTokenSource.CreateLinkedTokenSource(ct);

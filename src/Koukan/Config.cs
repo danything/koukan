@@ -43,16 +43,26 @@ public sealed record Config
             : fallback;
         string[] List(string name, string fallback) => (Get(name) ?? fallback).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var required = new List<string> { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" };
-        // HGW は揃えるか、どれも入れない (HGW を使えば内線も受ける)
-        if (Get("HGW_ADDRESS") is not null) required.AddRange(["HGW_USER", "SIP_ADDRESS"]);
+        // 外線は HGW の内線 (LINE=hgw、既定) か、ひかり電話の網に直接 (LINE=ngn、段階 5)。HGW は揃えるか、どれも入れない (外線があれば内線も受ける)
+        var ngn = (Get("LINE") ?? "hgw") switch
+        {
+            "hgw" => false,
+            "ngn" => true,
+            var other => throw new InvalidOperationException($"LINE が hgw か ngn ではありません: {other}"),
+        };
+        if (ngn) required.AddRange(["NGN_ADDRESS", "NGN_PROXY", "NGN_NUMBER", "NGN_DOMAIN", "SIP_ADDRESS"]);
+        else if (Get("HGW_ADDRESS") is not null) required.AddRange(["HGW_USER", "SIP_ADDRESS"]);
         var missing = required.Where(n => Get(n) is null).ToList();
         if (missing.Count > 0)
             throw new InvalidOperationException($"環境変数が足りません: {string.Join(", ", missing)}");
         if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https") || publicUrl.AbsolutePath != "/")
             throw new InvalidOperationException($"PUBLIC_URL が http(s) の origin (パスなし) ではありません: {Get("PUBLIC_URL")}");
         PhoneConfig? phones = null;
-        if (Address("HGW_ADDRESS") is { } hgw)
+        if (Address(ngn ? "NGN_PROXY" : "HGW_ADDRESS") is { } hgw)
         {
+            // 番号は URI に書くので数字だけ
+            if (ngn && !Get("NGN_NUMBER")!.All(char.IsAsciiDigit))
+                throw new InvalidOperationException($"NGN_NUMBER が数字ではありません: {Get("NGN_NUMBER")}");
             // 内線の番号はファイル名と SIP の宛先に使うので数字だけ。0 と 1 から始まる番号 (外線・緊急通報) と重ねない
             var extensions = List("EXTENSIONS", "201,202,203,204");
             // 無ければ全部の内線。空なら外線を許す内線は無い
@@ -65,7 +75,7 @@ public sealed record Config
                 || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 2)
                 throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
             phones = new PhoneConfig(extensions, outbound, Address("SIP_ADDRESS")!, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip",
-                (lo, hi), hgw, Get("HGW_USER")!);
+                (lo, hi), hgw, ngn ? Get("NGN_NUMBER")! : Get("HGW_USER")!, ngn ? Get("NGN_DOMAIN") : null, ngn ? Address("NGN_ADDRESS") : null);
         }
         // 留守電の長さは標本の数を int で数えるので 1 時間まで
         var voicemailMax = Int("VOICEMAIL_MAX_SECONDS", 180);

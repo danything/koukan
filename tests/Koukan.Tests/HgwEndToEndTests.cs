@@ -23,7 +23,7 @@ namespace Koukan.Tests;
 /// </summary>
 [TestClass]
 [OSCondition(OperatingSystems.Linux)]
-public sealed class HgwEndToEndTests
+public sealed partial class HgwEndToEndTests
 {
     public TestContext TestContext { get; set; } = null!;
 
@@ -739,6 +739,36 @@ public sealed class HgwEndToEndTests
             m.Body = Encoding.UTF8.GetBytes(sdp);
             await SendAsync(m, ct);
             return m;
+        }
+
+        /// <summary>外線への INVITE (緊急通報でなければ 407 が来る)。407 に ACK を返し、パスワードで答えて送り直したものを返す</summary>
+        public async Task<SipMessage> InviteAuthorizedAsync(string number, string sdp, CancellationToken ct)
+        {
+            var callId = SipBuild.NewCallId();
+            SipMessage Build()
+            {
+                var m = Request("INVITE", $"sip:{number}@koukan.test", callId, $"<sip:{number}@koukan.test>");
+                m.Headers.Add("Contact", ContactHeader);
+                m.Headers.Add("Content-Type", "application/sdp");
+                m.Body = Encoding.UTF8.GetBytes(sdp);
+                return m;
+            }
+            var first = Build();
+            await SendAsync(first, ct);
+            var challenge = await ResponseAsync(first, ct);
+            Assert.AreEqual(407, challenge.StatusCode);
+            var ack = new SipMessage { Method = "ACK", RequestUri = first.RequestUri };
+            ack.Headers.Add("Via", first.Headers.Get("Via")!);
+            ack.Headers.Add("Max-Forwards", "70");
+            ack.Headers.Add("From", first.Headers.Get("From")!);
+            ack.Headers.Add("To", challenge.Headers.Get("To")!);
+            ack.Headers.Add("Call-ID", callId);
+            ack.Headers.Add("CSeq", $"{SipBuild.CSeq(first).Number} ACK");
+            await SendAsync(ack, ct);
+            var again = Build();
+            again.Headers.Add("Proxy-Authorization", SipDigestClient.Answer(challenge.Headers.Get("Proxy-Authenticate")!, "INVITE", again.RequestUri!, "201", PhonePassword)!);
+            await SendAsync(again, ct);
+            return again;
         }
 
         public Task<SipMessage> FinalAsync(SipMessage invite, CancellationToken ct) => ResponseAsync(invite, ct);
