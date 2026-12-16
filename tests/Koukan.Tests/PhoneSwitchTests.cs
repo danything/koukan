@@ -20,6 +20,8 @@ public sealed class PhoneSwitchTests
 
     static readonly SipPeer Hgw = new(SipTransportKind.Udp, new IPEndPoint(IPAddress.Parse("192.168.1.1"), 5060));
 
+    static readonly FastTime Fast = new(10);
+
     /// <summary>HGW の申し出 (μ-law と telephone-event)</summary>
     const string HgwOffer = "v=0\r\no=- 1 1 IN IP4 192.168.1.1\r\ns=-\r\nc=IN IP4 192.168.1.1\r\nt=0 0\r\n" +
         "m=audio 20000 RTP/AVP 0 101\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-16\r\na=ptime:20\r\na=sendrecv\r\n";
@@ -37,7 +39,7 @@ public sealed class PhoneSwitchTests
         readonly Temp temp = new();
         public FakeUserAgent Ua { get; } = new();
         public FakeRegistrar Registrar { get; } = new();
-        public FakeRtpFactory Rtp { get; } = new();
+        public FakeRtpFactory Rtp { get; }
         public FakeFaxFactory Faxes { get; } = new();
         public CallLog Log { get; }
         public EmergencyLog Emergencies { get; }
@@ -45,8 +47,10 @@ public sealed class PhoneSwitchTests
         public PhoneSwitch Switch { get; }
         public List<Call> Completed { get; } = [];
 
-        public Rig()
+        /// <param name="time">鳴らす時間・呼び直すまで・偽の RTP の時計。待つテストだけ速める</param>
+        public Rig(TimeProvider? time = null)
         {
+            Rtp = new(time);
             var db = new Db(temp.Path("koukan.db"));
             Log = new CallLog(db);
             Emergencies = new EmergencyLog(db, TimeProvider.System);
@@ -57,7 +61,7 @@ public sealed class PhoneSwitchTests
             var config = new PhoneConfig(["201", "202"], ["201"], IPAddress.Parse("192.168.1.5"), IPAddress.Parse("203.0.113.10"), "secrets", (10000, 10039),
                 Hgw.EndPoint.Address, "3");
             var calling = new CallFlowConfig(TimeSpan.FromSeconds(2), Spool, temp.Path("greeting.ulaw"), 180);
-            Switch = new PhoneSwitch(Ua, Registrar, Rtp, config, Log, Emergencies, Faxes, calling, NullLogger<PhoneSwitch>.Instance);
+            Switch = new PhoneSwitch(Ua, Registrar, Rtp, config, Log, Emergencies, Faxes, calling, NullLogger<PhoneSwitch>.Instance, time);
             Switch.Completed += call =>
             {
                 lock (Completed) Completed.Add(call);
@@ -342,7 +346,7 @@ public sealed class PhoneSwitchTests
     [TestMethod]
     public async Task 緊急通報の後は留守電にせず内線を呼び直す()
     {
-        await using var rig = new Rig();
+        await using var rig = new Rig(Fast);
         rig.Emergencies.Mark();
         await rig.StartAsync(Ct);
         var hgw = FromHgw();

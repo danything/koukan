@@ -98,8 +98,8 @@ sealed class FakeRegistrar : IRegistrar
     public IReadOnlyList<SipContact> Lookup(string extension) => Contacts.GetValueOrDefault(extension, []);
 }
 
-/// <summary>偽の RTP。受ける音は <see cref="Level"/> を並べた 1 枚を 20 ms ごとに返し、送った音は <see cref="Sent"/> に残す</summary>
-sealed class FakeRtp(IPEndPoint local, short level) : IRtpSession
+/// <summary>偽の RTP。受ける音は <see cref="Level"/> を並べた 1 枚を 20 ms ごと (<paramref name="time"/> の時計で) に返し、送った音は <see cref="Sent"/> に残す</summary>
+sealed class FakeRtp(IPEndPoint local, short level, TimeProvider? time = null) : IRtpSession
 {
     public IPEndPoint LocalEndPoint => local;
     public short Level => level;
@@ -118,7 +118,7 @@ sealed class FakeRtp(IPEndPoint local, short level) : IRtpSession
 
     public async ValueTask ReadAsync(Memory<short> frame, CancellationToken ct)
     {
-        await Task.Delay(20, ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(20), time ?? TimeProvider.System, ct);
         if (ReadFails) throw new IOException("受けられない");
         frame.Span.Fill(level);
     }
@@ -140,7 +140,7 @@ sealed class FakeRtp(IPEndPoint local, short level) : IRtpSession
 }
 
 /// <summary>偽の RTP を返す。受ける音の大きさはポートごとに違う (2・4・6…)</summary>
-sealed class FakeRtpFactory : IRtpSessionFactory
+sealed class FakeRtpFactory(TimeProvider? time = null) : IRtpSessionFactory
 {
     public ConcurrentQueue<FakeRtp> Opened { get; } = new();
 
@@ -153,7 +153,7 @@ sealed class FakeRtpFactory : IRtpSessionFactory
     {
         if (Exhausted) throw new InvalidOperationException("RTP のポートが空いていません");
         var port = Interlocked.Add(ref next, 2);
-        var rtp = new FakeRtp(new IPEndPoint(localAddress, port), (short)(port - 10000));
+        var rtp = new FakeRtp(new IPEndPoint(localAddress, port), (short)(port - 10000), time);
         Opened.Enqueue(rtp);
         return ValueTask.FromResult<IRtpSession>(rtp);
     }

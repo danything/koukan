@@ -103,7 +103,10 @@ public sealed class CallPartsTests
         }
     }
 
-    static FakeRtp Rtp(short level) => new(new IPEndPoint(IPAddress.Loopback, 10000), level);
+    /// <summary>20 ms の 1 枚を 2 ms で流す (留守電の長さと無音は枚数で数える)</summary>
+    static readonly FastTime Fast = new(10);
+
+    static FakeRtp Rtp(short level) => new(new IPEndPoint(IPAddress.Loopback, 10000), level, Fast);
 
     /// <summary>案内 (40 ms) と「ピー」(0.5 秒) は 27 枚</summary>
     static readonly byte[] Greeting = Enumerable.Repeat((byte)0x80, 320).ToArray();
@@ -188,8 +191,8 @@ public sealed class CallPartsTests
         using var temp = new Temp();
         using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var rtp = Rtp(1000);
-        // 案内を長く (5 秒) して、確かに案内の間に切る
-        var run = Voicemail.RunAsync(rtp, new byte[40_000], temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
+        // 案内を長く (50 秒。時計を速めて 5 秒) して、確かに案内の間に切る
+        var run = Voicemail.RunAsync(rtp, new byte[400_000], temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
         await rtp.Sent.Reader.ReadAsync(Ct);
         await hangup.CancelAsync();
         Assert.AreEqual(VoicemailEnd.Done, await run);

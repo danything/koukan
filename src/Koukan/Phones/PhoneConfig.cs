@@ -19,8 +19,8 @@ namespace Koukan.Phones;
 public sealed record PhoneConfig(IReadOnlyList<string> Extensions, IReadOnlyList<string> OutboundExtensions, IPAddress LocalAddress, IPAddress? ExternalAddress,
     string SecretsDir, (int Min, int Max) RtpPorts, IPAddress HgwAddress, string HgwUser)
 {
-    /// <summary>内線の SIP の TLS</summary>
-    public const int TlsPort = 5061;
+    /// <summary>内線の SIP の TLS のポート (テストで替える)</summary>
+    public int TlsPort { get; init; } = 5061;
 
     /// <summary>HGW との SIP (UDP)</summary>
     public const int SipPort = 5060;

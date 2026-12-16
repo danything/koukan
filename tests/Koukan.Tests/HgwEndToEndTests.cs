@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading.Channels;
 using Koukan.Calls;
 using Koukan.Codecs;
 using Koukan.Data;
@@ -18,26 +19,35 @@ namespace Koukan.Tests;
 
 /// <summary>
 /// 通し: 本物の koukan (SIP・RTP・spandsp) を、偽の HGW (UDP、ダイジェスト認証を求める) と偽の内線 (TLS とクライアント証明書・SRTP) で挟む。
-/// HGW は 127.0.0.2、内線の RTP は 127.0.0.3、koukan は 127.0.0.1 (5060/UDP・5061/TCP は決まったポートなので並べて動かさない)
+/// 住所はテストごとに分け (<see cref="Net"/>)、並べて動かす
 /// </summary>
 [TestClass]
 [OSCondition(OperatingSystems.Linux)]
-[DoNotParallelize]
 public sealed class HgwEndToEndTests
 {
     public TestContext TestContext { get; set; } = null!;
 
     CancellationToken Ct => TestContext.CancellationToken;
 
-    static readonly IPAddress KoukanAddress = IPAddress.Loopback;
-    static readonly IPAddress HgwAddress = IPAddress.Parse("127.0.0.2");
-    static readonly IPAddress PhoneAddress = IPAddress.Parse("127.0.0.3");
     const string HgwPassword = "test-hgw-password";
     const string PhonePassword = "test-phone-password";
+
+    /// <summary>RTP の 20 ms の時計を 5 倍に速める (留守電と FAX の音は枚数で数えるので、手順は実時間と同じ)</summary>
+    static readonly FastTime Clock = new(5);
+
+    /// <summary>テストごとの住所。koukan は 127.0.n.1 (SIP は 5060/UDP)、HGW は 127.0.n.2 (5060/UDP)、内線は 127.0.n.3。内線の TLS は 15060 + n</summary>
+    sealed record Net(int N)
+    {
+        public IPAddress Koukan { get; } = IPAddress.Parse($"127.0.{N}.1");
+        public IPAddress Hgw { get; } = IPAddress.Parse($"127.0.{N}.2");
+        public IPAddress Phone { get; } = IPAddress.Parse($"127.0.{N}.3");
+        public int TlsPort => 15060 + N;
+    }
 
     /// <summary>koukan を立て、偽の HGW と内線を用意する</summary>
     sealed class Rig : IAsyncDisposable
     {
+        public required Net Net { get; init; }
         public required AppHost Host { get; init; }
         public required FakeHgw Hgw { get; init; }
         public required string Dir { get; init; }
@@ -53,7 +63,24 @@ public sealed class HgwEndToEndTests
             Directory.Delete(Dir, recursive: true);
         }
 
-        public Task<TestPhone> PhoneAsync(CancellationToken ct) => TestPhone.ConnectAsync(Phone201, Ca, ct);
+        public Task<TestPhone> PhoneAsync(CancellationToken ct) => TestPhone.ConnectAsync(Phone201, Ca, Net, ct);
+
+        /// <summary>登録を済ませた内線</summary>
+        public async Task<TestPhone> RegisteredPhoneAsync(CancellationToken ct)
+        {
+            await Hgw.RegisteredAsync(ct);
+            var phone = await PhoneAsync(ct);
+            await phone.RegisterAsync(ct);
+            return phone;
+        }
+
+        /// <summary>HGW の側の RTP (μ-law)</summary>
+        public async Task<MediaLeg> HgwMediaAsync(CancellationToken ct) =>
+            new(await Hgw.Rtp.OpenAsync(Net.Hgw, ct), [UlawCodec.Codec], secure: false) { Address = Net.Hgw.ToString() };
+
+        /// <summary>内線の側の RTP (SRTP)</summary>
+        public async Task<MediaLeg> PhoneMediaAsync(CancellationToken ct) =>
+            new(await Hgw.Rtp.OpenAsync(Net.Phone, ct), AudioCodecs.Preferred, secure: true) { Address = Net.Phone.ToString() };
 
         public async Task<Call> OutcomeAsync(string? id, Func<Call, bool> done, CancellationToken ct)
         {
@@ -67,7 +94,7 @@ public sealed class HgwEndToEndTests
         }
     }
 
-    async Task<Rig> StartAsync()
+    async Task<Rig> StartAsync(Net net)
     {
         var dir = Directory.CreateTempSubdirectory("koukan-e2e-").FullName;
         var secrets = Directory.CreateDirectory(Path.Combine(dir, "sip")).FullName;
@@ -80,22 +107,33 @@ public sealed class HgwEndToEndTests
         await File.WriteAllTextAsync(Path.Combine(secrets, "cert-201.crt"), phone.ExportCertificatePem(), Ct);
         await File.WriteAllTextAsync(Path.Combine(secrets, "password-201"), PhonePassword, Ct);
         await File.WriteAllTextAsync(Path.Combine(secrets, "hgw-password"), HgwPassword, Ct);
-        // 案内は短く (20 ms)
+        // 案内は 1.5 秒 (時計を速めて 0.3 秒)。HGW の側が答えを受けるまでに、ピーが流れ終わらないように
         var greeting = Path.Combine(dir, "greeting.ulaw");
-        await File.WriteAllBytesAsync(greeting, Enumerable.Repeat(Ulaw.Encode(0), 160).ToArray(), Ct);
+        await File.WriteAllBytesAsync(greeting, Enumerable.Repeat(Ulaw.Encode(0), 12_000).ToArray(), Ct);
         // FAX に描く子の代わりに、用意した TIFF を写す
         var tiff = Path.Combine(dir, "send.tif");
         TestTiff.Write(tiff, pages: 1);
 
-        var hgw = new FakeHgw();
+        var hgw = new FakeHgw(net);
         var host = await AppHost.StartAsync(Ct,
             c => c with
             {
-                Phones = new PhoneConfig(["201"], ["201"], KoukanAddress, null, secrets, (10000, 10039), HgwAddress, "3"),
+                Phones = new PhoneConfig(["201"], ["201"], net.Koukan, null, secrets, (10000, 10039), net.Hgw, "3") { TlsPort = net.TlsPort },
                 Calls = c.Calls with { RingTimeout = TimeSpan.FromSeconds(3), Greeting = greeting },
             },
-            b => b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", $"""cp "{tiff}" "$2"; echo "page 1" """, "sh"], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance)));
-        return new Rig { Host = host, Hgw = hgw, Dir = dir, Ca = ca, Phone201 = phone };
+            b =>
+            {
+                // RTP は koukan の住所で開く (本番は全部の住所で待つが、ここで送り元を 127.0.0.1 にすると HGW が受けない)
+                b.Services.AddSingleton<IRtpSessionFactory>(new BoundRtp(new RtpSessionFactory(10000, 10039, time: Clock), net.Koukan));
+                b.Services.AddSingleton(new FaxRenderer("/bin/sh", ["-c", $"""cp "{tiff}" "$2"; echo "page 1" """, "sh"], TimeSpan.FromSeconds(5), NullLogger<FaxRenderer>.Instance));
+            });
+        return new Rig { Net = net, Host = host, Hgw = hgw, Dir = dir, Ca = ca, Phone201 = phone };
+    }
+
+    /// <summary>RTP を決めた住所で開く</summary>
+    sealed class BoundRtp(IRtpSessionFactory inner, IPAddress address) : IRtpSessionFactory
+    {
+        public ValueTask<IRtpSession> OpenAsync(IPAddress localAddress, CancellationToken ct) => inner.OpenAsync(address, ct);
     }
 
     static X509Certificate2 Ca()
@@ -127,19 +165,16 @@ public sealed class HgwEndToEndTests
     [Timeout(120_000, CooperativeCancellation = true)]
     public async Task HGWに登録し着信と緊急通報を内線とつなぎ音が両方へ渡る()
     {
-        await using var rig = await StartAsync();
         // 登録 (401 に答える)
-        await rig.Hgw.RegisteredAsync(Ct);
-
-        await using var phone = await rig.PhoneAsync(Ct);
-        await phone.RegisterAsync(Ct);
+        await using var rig = await StartAsync(new Net(1));
+        await using var phone = await rig.RegisteredPhoneAsync(Ct);
 
         // HGW から着信。内線が出て、音が両方へ渡る
-        await using var hgwMedia = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(HgwAddress, Ct), [UlawCodec.Codec], secure: false) { Address = HgwAddress.ToString() };
+        await using var hgwMedia = await rig.HgwMediaAsync(Ct);
         var incoming = await rig.Hgw.InviteAsync("0312345678", hgwMedia.Offer(), Ct);
         var invite = await phone.NextRequestAsync("INVITE", Ct);
         Assert.AreEqual("0312345678", SipSyntax.ParseUri(SipSyntax.ParseNameAddr(invite.Headers.Get("From")!)!.Uri)!.User);
-        await using var phoneMedia = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(PhoneAddress, Ct), AudioCodecs.Preferred, secure: true) { Address = PhoneAddress.ToString() };
+        await using var phoneMedia = await rig.PhoneMediaAsync(Ct);
         await phone.AnswerAsync(invite, phoneMedia.Answer(Encoding.UTF8.GetString(invite.Body.Span))!, Ct);
         var ok = await rig.Hgw.FinalAsync(incoming, Ct);
         Assert.AreEqual(200, ok.StatusCode);
@@ -153,13 +188,13 @@ public sealed class HgwEndToEndTests
         Assert.AreEqual("201", answered.AnsweredBy);
 
         // 内線から 110。HGW へ 407 に答えて出し、時刻を残す
-        await using var callerMedia = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(PhoneAddress, Ct), AudioCodecs.Preferred, secure: true) { Address = PhoneAddress.ToString() };
+        await using var callerMedia = await rig.PhoneMediaAsync(Ct);
         var outgoing = await phone.InviteAsync("110", callerMedia.Offer(), Ct);
         var (hgwInvite, account) = await rig.Hgw.NextAuthorizedInviteAsync(Ct);
-        Assert.AreEqual("sip:110@127.0.0.2", hgwInvite.RequestUri);
+        Assert.AreEqual($"sip:110@{rig.Net.Hgw}", hgwInvite.RequestUri);
         Assert.AreEqual("3", account);
         Assert.IsTrue(rig.Host.App.Services.GetRequiredService<EmergencyLog>().Recent());
-        await using var hgwSide = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(HgwAddress, Ct), [UlawCodec.Codec], secure: false) { Address = HgwAddress.ToString() };
+        await using var hgwSide = await rig.HgwMediaAsync(Ct);
         await rig.Hgw.AnswerAsync(hgwInvite, hgwSide.Answer(Encoding.UTF8.GetString(hgwInvite.Body.Span))!, Ct);
         var answer = await phone.FinalAsync(outgoing, Ct);
         Assert.AreEqual(200, answer.StatusCode);
@@ -167,69 +202,184 @@ public sealed class HgwEndToEndTests
         await phone.AckAsync(outgoing, answer, Ct);
         await BothWaysAsync(hgwSide.Rtp, callerMedia.Rtp);
         await phone.ByeAsync(outgoing, answer, Ct);
-        await rig.Hgw.NextRequestAsync("BYE", Ct);
+        await rig.Hgw.SendAsync(SipBuild.Response(await rig.Hgw.NextRequestAsync("BYE", Ct), 200), Ct);
     }
 
     [TestMethod]
-    [Timeout(180_000, CooperativeCancellation = true)]
-    public async Task 内線が断ったら留守電に録りCNGを聞いたらFAXを受けFAXを送る()
+    [Timeout(120_000, CooperativeCancellation = true)]
+    public async Task 内線が断ったら留守電に録る()
     {
-        await using var rig = await StartAsync();
-        await rig.Hgw.RegisteredAsync(Ct);
-        await using var phone = await rig.PhoneAsync(Ct);
-        await phone.RegisterAsync(Ct);
+        await using var rig = await StartAsync(new Net(2));
+        await using var phone = await rig.RegisteredPhoneAsync(Ct);
 
-        // 留守電: 内線は話し中。出て案内とピーの後に録る
-        await using (var media = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(HgwAddress, Ct), [UlawCodec.Codec], secure: false) { Address = HgwAddress.ToString() })
+        // 内線は話し中。出て案内とピーの後に録る
+        await using (var media = await rig.HgwMediaAsync(Ct))
         {
             var call = await rig.Hgw.InviteAsync("0312345678", media.Offer(), Ct);
             await phone.RejectAsync(await phone.NextRequestAsync("INVITE", Ct), 486, Ct);
             var ok = await rig.Hgw.FinalAsync(call, Ct);
             Assert.IsTrue(media.ApplyAnswer(Encoding.UTF8.GetString(ok.Body.Span)));
             await rig.Hgw.AckAsync(call, ok, Ct);
-            // ピー (1 kHz) を聞いてから 3 秒話す (留守電として残る 1 秒より十分長く)
-            Assert.IsGreaterThan(1000, await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1), 0));
-            await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(3), 8000);
+            // 案内 (1.5 秒) とピー (1 kHz) を聞いてから、留守電として残る 1 秒より長く録れるまで話す (時計を速めているので、詰まると録れる長さが揺れる)
+            Assert.IsGreaterThan(1000, await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(3), 0));
+            var wav = Path.Combine(rig.Spool, "voicemail");
+            for (var i = 0; i < 30 && !(Directory.Exists(wav) && Directory.EnumerateFiles(wav).Any(p => new FileInfo(p).Length > 16_044 + 8000)); i++)
+                await ExchangeAsync(media.Rtp, TimeSpan.FromSeconds(1), 8000);
             await rig.Hgw.ByeAsync(call, ok, Ct);
         }
-        var voicemail = await rig.OutcomeAsync(null, c => c.Outcome != Outcomes.Ringing && c.EndedAt is not null, Ct);
+        // 切れた時刻を書いてから結果を書く (間は missed に見える)。結果のファイルがつくまで待つ
+        var voicemail = await rig.OutcomeAsync(null, c => c.EndedAt is not null && c.File is not null, Ct);
         Assert.AreEqual(Outcomes.Voicemail, voicemail.Outcome);
         Assert.IsGreaterThan(16_044, new FileInfo(Path.Combine(rig.Spool, voicemail.File!)).Length);
+    }
 
-        // FAX を受ける: 留守電に出たところで送り手 (spandsp) が CNG を出す
+    [TestMethod]
+    [Timeout(120_000, CooperativeCancellation = true)]
+    public async Task 留守電に出たところでCNGを聞いたらFAXを受ける()
+    {
+        await using var rig = await StartAsync(new Net(3));
+        await using var phone = await rig.RegisteredPhoneAsync(Ct);
+
+        // 内線は話し中。留守電に出たところで送り手 (spandsp) が CNG を出す
         var tiff = Path.Combine(rig.Dir, "in.tif");
         TestTiff.Write(tiff, pages: 2);
-        await using (var media = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(HgwAddress, Ct), [UlawCodec.Codec], secure: false) { Address = HgwAddress.ToString() })
+        var hgwRtp = new LockstepRtp(rig.Net.Hgw);
+        rig.Hgw.Bye += hgwRtp.HangUp;
+        await using (var media = new MediaLeg(hgwRtp, [UlawCodec.Codec], secure: false) { Address = rig.Net.Hgw.ToString() })
         {
             var call = await rig.Hgw.InviteAsync("0312345679", media.Offer(), Ct);
             await phone.RejectAsync(await phone.NextRequestAsync("INVITE", Ct), 486, Ct);
             var ok = await rig.Hgw.FinalAsync(call, Ct);
             Assert.IsTrue(media.ApplyAnswer(Encoding.UTF8.GetString(ok.Body.Span)));
             await rig.Hgw.AckAsync(call, ok, Ct);
-            var sent = await FaxCall.RunAsync(media.Rtp, new FaxSessionFactory().Create(new FaxOptions(tiff, Sending: true)), Ct).WaitAsync(TimeSpan.FromSeconds(120), Ct);
+            var sent = await FaxCall.RunAsync(hgwRtp, new FaxSessionFactory().Create(new FaxOptions(tiff, Sending: true)), Ct);
             Assert.IsTrue(sent.Success, T30.Describe(sent.Code));
-            await rig.Hgw.NextRequestAsync("BYE", Ct);
+            // koukan が切る。BYE に答える (答えないと koukan は止まるときに応答を待つ)
+            await rig.Hgw.SendAsync(SipBuild.Response(await rig.Hgw.NextRequestAsync("BYE", Ct), 200), Ct);
         }
-        var fax = await rig.OutcomeAsync(null, c => c.Number == "0312345679" && c.EndedAt is not null, Ct);
+        // 切れた時刻を書いてから結果を書く (間は fax-receiving のまま)
+        var fax = await rig.OutcomeAsync(null, c => c.EndedAt is not null && c.Outcome != Outcomes.FaxReceiving, Ct);
         Assert.AreEqual(Outcomes.Fax, fax.Outcome);
         Assert.AreEqual(2, TestTiff.CountPages(Path.Combine(rig.Spool, fax.File!)));
+    }
 
-        // FAX を送る: HGW へ 407 に答えて INVITE し、出た相手 (spandsp) へ送る
+    [TestMethod]
+    [Timeout(120_000, CooperativeCancellation = true)]
+    public async Task FAXをHGWへ認証つきで送る()
+    {
+        await using var rig = await StartAsync(new Net(4));
+        await rig.Hgw.RegisteredAsync(Ct);
+
+        // HGW へ 407 に答えて INVITE し、出た相手 (spandsp) へ送る
         var id = await rig.Host.App.Services.GetRequiredService<FaxSender>().AcceptAsync("0451234567", "%PDF-1.4\n"u8.ToArray(), Ct);
         var (invite, account) = await rig.Hgw.NextAuthorizedInviteAsync(Ct);
-        Assert.AreEqual("sip:0451234567@127.0.0.2", invite.RequestUri);
+        Assert.AreEqual($"sip:0451234567@{rig.Net.Hgw}", invite.RequestUri);
         Assert.AreEqual("3", account);
-        await using (var media = new MediaLeg(await rig.Hgw.Rtp.OpenAsync(HgwAddress, Ct), [UlawCodec.Codec], secure: false) { Address = HgwAddress.ToString() })
+        var hgwRtp = new LockstepRtp(rig.Net.Hgw);
+        rig.Hgw.Bye += hgwRtp.HangUp;
+        await using (var media = new MediaLeg(hgwRtp, [UlawCodec.Codec], secure: false) { Address = rig.Net.Hgw.ToString() })
         {
-            await rig.Hgw.AnswerAsync(invite, media.Answer(Encoding.UTF8.GetString(invite.Body.Span))!, Ct);
+            var sdp = media.Answer(Encoding.UTF8.GetString(invite.Body.Span))!;
             var received = Path.Combine(rig.Dir, "out.tif");
-            var result = await FaxCall.RunAsync(media.Rtp, new FaxSessionFactory().Create(new FaxOptions(received, Sending: false)), Ct).WaitAsync(TimeSpan.FromSeconds(120), Ct);
+            var fax = FaxCall.RunAsync(hgwRtp, new FaxSessionFactory().Create(new FaxOptions(received, Sending: false)), Ct);
+            await rig.Hgw.AnswerAsync(invite, sdp, Ct);
+            var result = await fax;
             Assert.IsTrue(result.Success, T30.Describe(result.Code));
             Assert.AreEqual(1, TestTiff.CountPages(received));
         }
         var outbound = await rig.OutcomeAsync(id, c => c.Outcome != Outcomes.FaxSending, Ct);
         Assert.AreEqual(Outcomes.FaxSent, outbound.Outcome, outbound.Error);
-        await rig.Hgw.NextRequestAsync("BYE", Ct);
+        await rig.Hgw.SendAsync(SipBuild.Response(await rig.Hgw.NextRequestAsync("BYE", Ct), 200), Ct);
+    }
+
+    /// <summary>
+    /// HGW の側の FAX の RTP (μ-law)。時計を持たず、koukan から 1 つ届いたら 1 枚を返す (時計のずれた相手との FAX は確かめない)。
+    /// 切れた (<see cref="HangUp"/>) 後と、1 秒届かないときは、無音を返す。
+    /// koukan から <see cref="LeadAfter"/> 枚届いたら、<see cref="Lead"/> 枚を先に送る。koukan の揺らぎの溜めが厚くなり、遅れても欠けない
+    /// </summary>
+    sealed class LockstepRtp : IRtpSession
+    {
+        const int LeadAfter = 10;
+        const int Lead = 5;
+        readonly Socket socket = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        readonly byte[] buffer = new byte[1500];
+        readonly CancellationTokenSource hangup = new();
+        RtpParameters? parameters;
+        ushort seq;
+        int received;
+        int lead;
+        uint timestamp;
+
+        public LockstepRtp(IPAddress address)
+        {
+            socket.Bind(new IPEndPoint(address, 0));
+            LocalEndPoint = (IPEndPoint)socket.LocalEndPoint!;
+        }
+
+        public IPEndPoint LocalEndPoint { get; }
+
+        public ChannelReader<DtmfEvent> Dtmf { get; } = Channel.CreateUnbounded<DtmfEvent>().Reader;
+
+        public void Configure(RtpParameters parameters)
+        {
+            if (this.parameters is { } old && !ReferenceEquals(old.Codec, parameters.Codec)) old.Codec.Dispose();
+            this.parameters = parameters;
+        }
+
+        public async ValueTask ReadAsync(Memory<short> frame, CancellationToken ct)
+        {
+            if (lead > 0 || hangup.IsCancellationRequested)
+            {
+                if (lead > 0) lead--;
+                frame.Span.Clear();
+                return;
+            }
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, hangup.Token);
+            wait.CancelAfter(TimeSpan.FromSeconds(1));
+            try
+            {
+                while (true)
+                {
+                    var n = await socket.ReceiveAsync(buffer, SocketFlags.None, wait.Token);
+                    // 頭は 12 バイトと CSRC。音のペイロード型だけ読む
+                    var head = 12 + 4 * (buffer[0] & 0x0F);
+                    if (n <= head || parameters is not { } p || (buffer[1] & 0x7F) != p.PayloadType) continue;
+                    p.Codec.Decode(buffer.AsSpan(head, n - head), frame.Span);
+                    if (++received == LeadAfter) lead = Lead;
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                frame.Span.Clear();
+            }
+        }
+
+        public void Send(ReadOnlySpan<short> frame)
+        {
+            if (parameters is not { } p) return;
+            Span<byte> packet = stackalloc byte[12 + AudioFrame.MaxPayloadBytes];
+            packet[0] = 0x80;
+            packet[1] = (byte)p.PayloadType;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(packet[2..], seq++);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(packet[4..], timestamp);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(packet[8..], 0x48475721);
+            timestamp += (uint)p.Codec.Info.TimestampStep;
+            var length = 12 + p.Codec.Encode(frame, packet[12..]);
+            socket.SendTo(packet[..length], SocketFlags.None, p.Remote);
+        }
+
+        /// <summary>BYE を受けた (この後は koukan から届かない)</summary>
+        public void HangUp() => hangup.Cancel();
+
+        public ValueTask SendDtmfAsync(char digit, CancellationToken ct) => throw new NotSupportedException();
+
+        public ValueTask DisposeAsync()
+        {
+            socket.Dispose();
+            parameters?.Codec.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>両側で 1 秒ほど音を出し合い、どちらにも届いたこと</summary>
@@ -259,22 +409,32 @@ public sealed class HgwEndToEndTests
     }
 
     /// <summary>
-    /// 偽の HGW。127.0.0.2:5060/UDP で、REGISTER と INVITE に 401・407 を返し、答えを確かめる。
+    /// 偽の HGW。127.0.n.2:5060/UDP で、REGISTER と INVITE に 401・407 を返し、答えを確かめる。
     /// 着信を作り (INVITE を koukan へ)、koukan からの INVITE に出る
     /// </summary>
     sealed class FakeHgw : IAsyncDisposable
     {
-        readonly UdpSipTransport transport = new(new IPEndPoint(HgwAddress, 5060));
+        readonly Net net;
+        readonly UdpSipTransport transport;
         readonly SipDigest digest = new("hgw", TimeProvider.System);
         readonly List<SipMessage> inbox = [];
         readonly CancellationTokenSource stop = new();
         readonly Task loop;
-        static readonly SipPeer Koukan = new(SipTransportKind.Udp, new IPEndPoint(KoukanAddress, 5060));
+        readonly SipPeer koukan;
         int registered;
 
-        public RtpSessionFactory Rtp { get; } = new(20000, 20039);
+        public RtpSessionFactory Rtp { get; } = new(20000, 20039, time: Clock);
 
-        public FakeHgw() => loop = Task.Run(LoopAsync);
+        /// <summary>BYE が届いた</summary>
+        public event Action? Bye;
+
+        public FakeHgw(Net net)
+        {
+            this.net = net;
+            transport = new(new IPEndPoint(net.Hgw, 5060));
+            koukan = new(SipTransportKind.Udp, new IPEndPoint(net.Koukan, 5060));
+            loop = Task.Run(LoopAsync);
+        }
 
         async Task LoopAsync()
         {
@@ -293,9 +453,10 @@ public sealed class HgwEndToEndTests
                             if (m.Headers.Get("Expires") != "0") Interlocked.Increment(ref registered);
                         }
                         else res.Headers.Add("WWW-Authenticate", digest.Challenge(stale: false));
-                        await transport.SendAsync(res, Koukan, stop.Token);
+                        await transport.SendAsync(res, koukan, stop.Token);
                         continue;
                     }
+                    if (m.Method == "BYE") Bye?.Invoke();
                     lock (inbox) inbox.Add(m);
                 }
             }
@@ -331,7 +492,7 @@ public sealed class HgwEndToEndTests
 
         public Task<SipMessage> NextRequestAsync(string method, CancellationToken ct) => TakeAsync(m => m.Method == method, ct);
 
-        public Task SendAsync(SipMessage m, CancellationToken ct) => transport.SendAsync(m, Koukan, ct).AsTask();
+        public Task SendAsync(SipMessage m, CancellationToken ct) => transport.SendAsync(m, koukan, ct).AsTask();
 
         /// <summary>koukan からの INVITE。初めは 407 を返し、答えてきた INVITE と、そのユーザーを返す</summary>
         public async Task<(SipMessage Invite, string User)> NextAuthorizedInviteAsync(CancellationToken ct)
@@ -352,7 +513,7 @@ public sealed class HgwEndToEndTests
         public async Task AnswerAsync(SipMessage invite, string sdp, CancellationToken ct)
         {
             var ok = SipBuild.Response(invite, 200, "hgw-answer");
-            ok.Headers.Add("Contact", "<sip:hgw@127.0.0.2:5060>");
+            ok.Headers.Add("Contact", $"<sip:hgw@{net.Hgw}:5060>");
             ok.Headers.Add("Content-Type", "application/sdp");
             ok.Body = Encoding.UTF8.GetBytes(sdp);
             await SendAsync(ok, ct);
@@ -368,13 +529,13 @@ public sealed class HgwEndToEndTests
         /// <summary>koukan へ着信を作る。番号は P-Asserted-Identity で渡す</summary>
         public async Task<SipMessage> InviteAsync(string number, string sdp, CancellationToken ct)
         {
-            var m = new SipMessage { Method = "INVITE", RequestUri = "sip:3@127.0.0.1:5060" };
-            m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.0.2:5060;branch={SipBuild.NewBranch()}");
+            var m = new SipMessage { Method = "INVITE", RequestUri = $"sip:3@{net.Koukan}:5060" };
+            m.Headers.Add("Via", $"SIP/2.0/UDP {net.Hgw}:5060;branch={SipBuild.NewBranch()}");
             m.Headers.Add("Max-Forwards", "70");
-            m.Headers.Add("From", $"<sip:{number}@127.0.0.2>;tag={SipBuild.NewTag()}");
-            m.Headers.Add("To", "<sip:3@127.0.0.1>");
+            m.Headers.Add("From", $"<sip:{number}@{net.Hgw}>;tag={SipBuild.NewTag()}");
+            m.Headers.Add("To", $"<sip:3@{net.Koukan}>");
             m.Headers.Add("P-Asserted-Identity", $"<tel:{number}>");
-            m.Headers.Add("Contact", "<sip:hgw@127.0.0.2:5060>");
+            m.Headers.Add("Contact", $"<sip:hgw@{net.Hgw}:5060>");
             m.Headers.Add("Call-ID", SipBuild.NewCallId());
             m.Headers.Add("CSeq", "1 INVITE");
             m.Headers.Add("Content-Type", "application/sdp");
@@ -396,10 +557,10 @@ public sealed class HgwEndToEndTests
             await TakeAsync(m => !m.IsRequest && m.Headers.Get("Call-ID") == bye.Headers.Get("Call-ID") && SipBuild.CSeq(m).Method == "BYE", ct);
         }
 
-        static SipMessage InDialog(SipMessage invite, SipMessage ok, string method, uint cseq)
+        SipMessage InDialog(SipMessage invite, SipMessage ok, string method, uint cseq)
         {
             var m = new SipMessage { Method = method, RequestUri = SipSyntax.ParseNameAddr(ok.Headers.Get("Contact")!)!.Uri };
-            m.Headers.Add("Via", $"SIP/2.0/UDP 127.0.0.2:5060;branch={SipBuild.NewBranch()}");
+            m.Headers.Add("Via", $"SIP/2.0/UDP {net.Hgw}:5060;branch={SipBuild.NewBranch()}");
             m.Headers.Add("Max-Forwards", "70");
             m.Headers.Add("From", invite.Headers.Get("From")!);
             m.Headers.Add("To", ok.Headers.Get("To")!);
@@ -437,14 +598,14 @@ public sealed class HgwEndToEndTests
 
         IPEndPoint Local => (IPEndPoint)tcp.Client.LocalEndPoint!;
 
-        string Via => $"SIP/2.0/TLS 127.0.0.1:{Local.Port};branch={SipBuild.NewBranch()}";
+        string Via => $"SIP/2.0/TLS {Local.Address}:{Local.Port};branch={SipBuild.NewBranch()}";
 
-        string ContactHeader => $"<sip:201@127.0.0.1:{Local.Port};transport=tls>";
+        string ContactHeader => $"<sip:201@{Local.Address}:{Local.Port};transport=tls>";
 
-        public static async Task<TestPhone> ConnectAsync(X509Certificate2 cert, X509Certificate2 ca, CancellationToken ct)
+        public static async Task<TestPhone> ConnectAsync(X509Certificate2 cert, X509Certificate2 ca, Net net, CancellationToken ct)
         {
             var tcp = new TcpClient();
-            await tcp.ConnectAsync(new IPEndPoint(KoukanAddress, PhoneConfig.TlsPort), ct);
+            await tcp.ConnectAsync(new IPEndPoint(net.Koukan, net.TlsPort), ct);
             var ssl = new SslStream(tcp.GetStream());
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {

@@ -14,10 +14,13 @@ public sealed class RtpSessionFactory : IRtpSessionFactory
     int _cursor = -1;
 
     readonly int _dscp;
+    readonly TimeProvider _time;
 
     /// <param name="dscp">IP の頭に付ける DSCP (ひかり電話の網へは最優先クラスの 46)。0 なら付けない</param>
-    public RtpSessionFactory(int minPort, int maxPort, int dscp = 0)
+    /// <param name="time">20 ms の時計。テストで速める (既定は TimeProvider.System)</param>
+    public RtpSessionFactory(int minPort, int maxPort, int dscp = 0, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         ArgumentOutOfRangeException.ThrowIfLessThan(minPort, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxPort, IPEndPoint.MaxPort);
         _first = minPort + (minPort & 1);
@@ -38,7 +41,7 @@ public sealed class RtpSessionFactory : IRtpSessionFactory
             {
                 socket.Bind(new IPEndPoint(localAddress, port));
                 if (_dscp != 0 && localAddress.AddressFamily == AddressFamily.InterNetwork) socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.TypeOfService, _dscp << 2);
-                return ValueTask.FromResult<IRtpSession>(new RtpSession(socket));
+                return ValueTask.FromResult<IRtpSession>(new RtpSession(socket, _time));
             }
             catch (SocketException e)
             {
