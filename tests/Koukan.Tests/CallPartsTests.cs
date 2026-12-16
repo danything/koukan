@@ -38,6 +38,8 @@ public sealed class CallPartsTests
     [DataRow("10", true, "404")]
     [DataRow("011", true, "404")]
     [DataRow("*21", true, "404")]
+    [DataRow("0312345678\n", true, "404")]
+    [DataRow("110\n", false, "404")]
     public void 発信の決まり(string number, bool outbound, string expected)
     {
         Assert.AreEqual(expected, Route(number, Extensions, outbound));

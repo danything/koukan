@@ -26,14 +26,15 @@ public sealed record Refused(int StatusCode) : DialRoute;
 /// </summary>
 public static partial class DialPlan
 {
-    [GeneratedRegex("^(18[46])?11[089]$")]
+    // $ は終わりの改行の前でも当たるので \z で終わりを見る
+    [GeneratedRegex(@"^(18[46])?11[089]\z")]
     private static partial Regex EmergencyNumber();
 
     [GeneratedRegex("^(18[46])?(00|010|0570|0990)")]
     private static partial Regex Blocked();
 
     /// <summary>0 の次が 1〜9 で 4 桁以上か、1 から始まる 3 桁以上 (Asterisk の _0[1-9]X. と _1X.)</summary>
-    [GeneratedRegex("^(0[1-9][0-9]{2,}|1[0-9]{2,})$")]
+    [GeneratedRegex(@"^(0[1-9][0-9]{2,}|1[0-9]{2,})\z")]
     private static partial Regex Outside();
 
     public static bool IsEmergency(string number) => EmergencyNumber().IsMatch(number);
