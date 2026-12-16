@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Koukan.Media.Rtp;
 using Koukan.Sip;
@@ -17,25 +18,29 @@ public static class PhoneServices
         services.AddSingleton(sp => new ServerCertificate(config, sp.GetRequiredService<ILogger<ServerCertificate>>()));
         services.AddSingleton(sp => new SipRegistrar(sp.GetRequiredService<ISipCredentials>(), sp.GetRequiredService<SipBans>(), "koukan"));
         services.AddSingleton<IRegistrar>(sp => sp.GetRequiredService<SipRegistrar>());
+        // 待ち受けは UA の後に閉じる (DI は作った順の逆に閉じる)
+        services.AddSingleton(_ => new UdpSipTransport(config.Trunk));
         services.AddSingleton(sp =>
         {
             var certificate = sp.GetRequiredService<ServerCertificate>();
-            var tls = new TlsSipTransport(new IPEndPoint(IPAddress.Any, PhoneConfig.TlsPort), certificate.Host, certificate.Get,
+            return new TlsSipTransport(new IPEndPoint(IPAddress.Any, PhoneConfig.TlsPort), certificate.Host, certificate.Get,
                 [config.ClientCa()], sp.GetRequiredService<SipBans>());
-            var ua = new SipUserAgent([new UdpSipTransport(config.Trunk), tls], sp.GetRequiredService<SipRegistrar>());
+        });
+        services.AddSingleton<ISipUserAgent>(sp =>
+        {
+            var ua = new SipUserAgent([sp.GetRequiredService<UdpSipTransport>(), sp.GetRequiredService<TlsSipTransport>()], sp.GetRequiredService<SipRegistrar>());
             var log = sp.GetRequiredService<ILogger<SipUserAgent>>();
             ua.Error += ex => log.LogWarning(ex, "SIP の処理に失敗しました");
             sp.GetRequiredService<SipBans>().Banned += who => log.LogWarning("{Who} を締め出しました (認証の失敗が続いた)", who);
             return ua;
         });
-        services.AddSingleton<ISipUserAgent>(sp => sp.GetRequiredService<SipUserAgent>());
         services.AddSingleton<IRtpSessionFactory>(_ => new RtpSessionFactory(config.RtpPorts.Min, config.RtpPorts.Max));
         services.AddHostedService<PhoneSwitch>();
     }
 }
 
 /// <summary>
-/// TLS のサーバーの証明書。cert-manager が <c>tls.crt</c> を替えたら読み直す。
+/// TLS のサーバーの証明書。cert-manager が <c>tls.crt</c> を替えたら読み直す (Secret の volume はリンクを差し替えるので、時刻ではなく中身で見る)。
 /// 読めないときはログに出して前のものを使う (TlsSipTransport の約束で投げない)
 /// </summary>
 public sealed class ServerCertificate
@@ -44,14 +49,14 @@ public sealed class ServerCertificate
     readonly ILogger<ServerCertificate> log;
     readonly Lock gate = new();
     SslStreamCertificateContext current;
-    DateTime written;
+    byte[] written;
 
     public ServerCertificate(PhoneConfig config, ILogger<ServerCertificate> log)
     {
         this.config = config;
         this.log = log;
         // 起動のときに読めなければ、起動しない
-        written = File.GetLastWriteTimeUtc(Path.Combine(config.SecretsDir, "tls.crt"));
+        written = Hash();
         current = config.ServerCertificate();
         Host = current.TargetCertificate.GetNameInfo(X509NameType.DnsName, forIssuer: false) is { Length: > 0 } name ? name : config.LocalAddress.ToString();
     }
@@ -59,14 +64,16 @@ public sealed class ServerCertificate
     /// <summary>Via と Contact に書く名前 (証明書の名前)</summary>
     public string Host { get; }
 
+    byte[] Hash() => SHA256.HashData(File.ReadAllBytes(Path.Combine(config.SecretsDir, "tls.crt")));
+
     public SslStreamCertificateContext Get()
     {
         lock (gate)
         {
             try
             {
-                var now = File.GetLastWriteTimeUtc(Path.Combine(config.SecretsDir, "tls.crt"));
-                if (now != written)
+                var now = Hash();
+                if (!now.AsSpan().SequenceEqual(written))
                 {
                     // 読めなくても、次に替わるまでは読み直さない (つながりごとに警告を出さない)
                     written = now;
