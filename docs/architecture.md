@@ -176,11 +176,11 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 
 | 項目 | koukan | 根拠 |
 |---|---|---|
-| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP をしない (網は DHCPINFORM を受けず、住所を付けるにはホストの権限が要る)。SIP サーバ (option 120)、番号とドメインは `NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` で渡す (ホストの DHCP が受けた値を写す)。ONU の側の経路は既定経路にせず、網の宛先への経路は option 121 で受ける | [資料] 3.3.1、[UNI] 本編の表 B-1・B-2 |
+| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP をしない (網は DHCPINFORM を受けず、住所を付けるにはホストの権限が要る)。SIP サーバ (option 120)、番号とドメインは `NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` で渡す (ホストの DHCP が受けた値を写す)。ONU の側の経路は既定経路にせず、網の宛先への経路は option 121 で受ける | [資料] 3.3.1、[UNI] 本編の表 B-1・B-2、公開の実装 (番号とドメイン) |
 | SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
 | 優先度 | SIP と、音声 (sendrecv で張った m=audio) の RTP に DSCP 46 (最優先クラス) を付ける | [資料] 7.5.2〜7.5.4、[UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
 | 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は網が指す値に合わせ、423 には Min-Expires で送り直す。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
-| 認証 | 資料に無い (網は問わない前提)。問われたら段階 4 と同じく答える | 公開の実装 |
+| 認証 | 資料に無い (網は問わない前提) | 公開の実装 |
 | 着信 | Request-URI が登録の Contact と違えば断る。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
 | 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`。184 は外して `Privacy: id`、186 は外して `Privacy: none` (RFC 3323・3325 の値)、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-2 の 1、ii-6 の 6、[資料] 7.1.4 |
 | 100rel・UPDATE | Supported に 100rel を書き、Allow に PRACK と UPDATE を足す。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3・4・10、ii-10、[UNI] 別表 1 の 6.2 |
