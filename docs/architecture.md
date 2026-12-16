@@ -5,7 +5,7 @@
 ## 目的
 
 - ひかり電話の着信を、スマホの内線 (Groundwire) で受けて、かける
-- 留守電と FAX は koukan の画面 (PWA) で聞いて読む。届いたら Web Push で知らせる
+- 留守電と FAX は koukan の画面 (PWA) で聞いて読む。届いたら Web Push で知らせる。どちらも文字にして、画面と知らせに出す ([文字起こし](#文字起こし))
 - 設定は全部 Git に置く (gitops)。画面は見るためだけにし、ログインは OIDC
 - 1 回線・内線 3〜4 台の規模。業務用の機能 (キュー・会議・課金) は作らない
 
@@ -79,6 +79,34 @@ RTP と音の扱い:
 4. ARI で `Local/<番号>@from-ext` へ発信し、内線と同じ決まり (010 などを断る) を通して、つながったら `SendFAX` する ([asterisk.md](asterisk.md#koukan-とつなぐ))。結果 (送れた・話し中・失敗、ページ数) は履歴に残し、Web Push で知らせる
 5. 宛先は 0 で始まる 10 桁か 11 桁の番号だけ受け付ける (緊急通報・内線には送らない)
 6. 回線は 1 つなので、1 通ずつ送る。ファイルの失敗 (PDF でない・ページが多い・時間切れ) はその場で画面に返し、履歴には残さない。送った PDF は `fax/out/<id>.pdf` に残して画面から開け (消す決まりは容量が気になったら作る)、TIFF は送り終えたら消す。送っている途中で koukan が止まったものは、次の起動で失敗にする
+
+### 文字起こし
+
+留守電は音声認識、受けた FAX は OCR で文字にする。中身は私的なので外のサービスには送らず、ノードの CPU だけで動かす (Arc A310 は denpa のエンコードが使う)。
+
+1. 留守電か FAX で着信が終わったら順番待ちに入れ、1 件ずつ文字にする。PDFium と同じく koukan 自身を子のプロセスとして起こし、落ちても時間 (5 分) を超えても koukan は落ちない。結果は履歴の `transcript` に書き、画面に出す。文字にできなかったものは空のままにする。終わる前に koukan が止まったものは、次の起動で入れ直す
+2. 留守電: WAV を sherpa-onnx の silero VAD で声の区間 (前後を 0.4 秒延ばす) に分け、ReazonSpeech の k2 (zipformer) で区間ごとに読み、1 区間を 1 行にする
+3. FAX: TIFF を libtiff で開き、normal (98 dpi) は縦に 2 倍にしてから、PP-OCRv6 small の検出と認識を ONNX Runtime で動かす。前後の処理 (縮め・枠を拾う・CTC の復号・縦長の枠を回す・上から順に並べる) は自前で、400 行ほど
+4. Web Push は文字起こしを 30 秒まで待ち、間に合えば 1 行目 (60 字まで) を本文に付けて送る。間に合わなければ文字なしで送り、2 度目は送らない
+
+モデルは koukan のイメージに入れず、取ってくるコードも持たない。`ghcr.io/danything/koukan-models` (`models/Dockerfile`、このリポジトリの CI で組む。中身はモデルとライセンスのファイルだけで 200 MB ほど。版と sha256 は Dockerfile で固定) を、chart が Pod に image volume (読むだけ) で `/models` に付ける。image volume は Kubernetes 1.36 で stable で、クラスタ (Kubernetes 1.37、Talos 1.15 の containerd 2.3) で使える。`/models` が無ければ文字起こしはしない。
+
+合成の音と紙で測った (VOICEVOX の声を 300〜3400 Hz・μ-law にしたもの。手書き風のフォントで書いた紙と縦書きの枠のある紙もある。Ryzen 5 5600X、4 スレッド。CER は句読点と空白を除き、数字の書き方の違いを揃えた値):
+
+| | 留守電 63 秒 (雑音あり) | 留守電 146 秒 (男声) | かかった時間 (146 秒) | メモリ |
+|---|---|---|---|---|
+| ReazonSpeech k2 int8 + VAD (決めたもの) | 6% | 7% | 7 秒 (1 スレッドで 5 秒) | 0.4 GB |
+| whisper.cpp large-v3-turbo q5_0 + VAD | 18% | 38% | 96 秒 | 0.85 GB |
+
+| | 活字 fine | 活字 normal | 縦書きの枠 | 手書き風 fine | 1 ページ | メモリ |
+|---|---|---|---|---|---|---|
+| PP-OCRv6 small (決めたもの) | 0.3% | 3% | 6% | 1〜9% | 1.5 秒 | 0.7 GB (Python ごと) |
+| Tesseract 5.5 jpn (best) | 2% | 13% | 読めない | 3〜18% | 2 秒 | 0.2 GB |
+
+- whisper は 30 秒の窓ごと抜けたり、同じ文を繰り返したりした (VAD を付けても残る)。k2 は区間を超えて抜けない。ただし k2 は高い作り声 (ずんだもん) の 17 秒で 36% と、whisper (8%) より悪い。電話番号は「四十六 二百二十八」のように桁をまとめて書き、頭の 0 が落ちる
+- Z440 (Broadwell 22 コア) は 1 コアが 5600X の半分ほどとみて、3 分の留守電は 15 秒ほど、FAX は 1 ページ 3〜4 秒ほど。30 秒の待ちに収まる
+- メモリは子のプロセスが 1 つずつで 1 GB に収まるので、chart の koukan の memory limit を 1.5Gi に上げる
+- 本物の手書きと、相手の機械が粗く送った FAX は試していない
 
 ## 外からの接続
 
@@ -218,10 +246,12 @@ RTP と音の扱い:
 | G.711・DTMF (段階 3) | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
 | 揺らぎの吸収 (段階 3) | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
 | FAX の信号処理 (段階 4。T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。今の Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
+| 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼ぶ (認識と VAD の 15 個ほど)。配布物の linux-x64 の shared-no-tts-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10 MB) を koukan のイメージに入れる。モデルは ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0、170 MB) と silero VAD (MIT、0.6 MB) | whisper.cpp 1.9.6 (MIT、★56.1k。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上の表)・kotoba-whisper v2 (Apache-2.0。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (FunASR のモデルの許諾。「参考と学習のため」とし、相手を貶めると許諾が消え、改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。自前は ONNX Runtime の上に特徴量と復号を書くことになり、sherpa-onnx の C API と同じものを持つだけ |
+| FAX の文字起こし (OCR) | PP-OCRv6 small (PaddleOCR 3.7 から、Apache-2.0、★94.5k。検出と認識の ONNX で 31 MB。日本語を含む) を、上の ONNX Runtime の C API (関数表を `delegate* unmanaged` で呼ぶ。12 個ほど) と自前の前後の処理で動かす | Tesseract 5.5.5 (Apache-2.0、★77.9k。表は上。縦書きの枠を読めない)・RapidOCR 3.10.1 (Apache-2.0、★8.8k。測ったのはこれ。Python と OpenCV)・RapidOcrNet (Apache-2.0、★109。SkiaSharp を引き込む)・Microsoft.ML.OnnxRuntime (MIT。`GetDelegateForFunctionPointer` を使い Native AOT で警告が出る)・NDLOCR-Lite (CC-BY-4.0、★1.5k、2.0.0 は 2026 年 11 月。Python で、試せていない)・YomiToku (非商用)・EasyOCR (Apache-2.0、★30.2k、2024 年 9 月から出ていない)・Azure と Google の OCR (FAX の中身が外に出る)。認識のモデルを自前で作るのは無理 |
 
 T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
-spandsp・libopus と、spandsp が要る libtiff は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。
+spandsp・libopus と、spandsp が要る libtiff は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。sherpa-onnx は組まずに配布物を版と sha256 で固定して取り、中の ONNX Runtime とあわせて著作権の表示を `licenses/` に入れる。
 
 ## 使わないもの
 
@@ -235,4 +265,4 @@ spandsp・libopus と、spandsp が要る libtiff は koukan の Dockerfile の 
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
 - chart は koukan と Asterisk の `fsGroup` をそろえ (`fax/` を両方が書く)、koukan を `Recreate` で 1 つだけ動かす (ARI のアプリと回線は 1 つ。新しいほうが古いほうの送っている途中の FAX を失敗にする)
-- PDFium・libopus・libtiff・spandsp の版 (Dockerfile の ARG の版と sha256) は Renovate が上げないので、手で上げる
+- PDFium・libopus・libtiff・spandsp・sherpa-onnx の版と、`models/Dockerfile` のモデルの版 (ARG の版と sha256) は Renovate が上げないので、手で上げる
