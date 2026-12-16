@@ -255,10 +255,14 @@ internal sealed class RtpSession : IRtpSession
             {
                 return;
             }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.ConnectionReset or SocketError.MessageSize)
+            {
+                // Windows では、前に送った先の ICMP が ConnectionReset で、大きすぎるものが MessageSize で届く
+                continue;
+            }
             catch (SocketException)
             {
-                // Windows では、前に送った先の ICMP が ConnectionReset で届く
-                continue;
+                return;
             }
             lock (_receiveLock) Receive(buffer.AsSpan(0, result.ReceivedBytes), (IPEndPoint)result.RemoteEndPoint);
         }

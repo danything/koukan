@@ -68,15 +68,15 @@ public sealed class RtpSessionTests
         await using var b = await Open();
         a.Configure(Parameters(b.LocalEndPoint, send: send));
         b.Configure(Parameters(a.LocalEndPoint, receive: receive));
-        for (short i = 1; i <= 5; i++) a.Send(Frame(i));
-        Assert.AreEqual(expected, string.Join(" ", await ReadSound(b, 5)));
+        for (short i = 1; i <= 3; i++) a.Send(Frame(i));
+        Assert.AreEqual(expected, string.Join(" ", await ReadSound(b, 3)));
     }
 
     [TestMethod]
-    public Task RTPで音が届く() => Talk(null, null, "1 2 3 4 5");
+    public Task RTPで音が届く() => Talk(null, null, "1 2 3");
 
     [TestMethod]
-    public Task SRTPで音が届く() => Talk(Key(1), Key(1), "1 2 3 4 5");
+    public Task SRTPで音が届く() => Talk(Key(1), Key(1), "1 2 3");
 
     [TestMethod]
     public Task 鍵が違えば届かない() => Talk(Key(1), Key(2), "");

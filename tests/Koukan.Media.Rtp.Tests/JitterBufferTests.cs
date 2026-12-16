@@ -26,15 +26,18 @@ public sealed class JitterBufferTests
         Push(buffer, 12);
         Push(buffer, 14);
         Push(buffer, 13);
-        Assert.AreEqual("10 11 12 13 14", Pop(buffer, 5));
+        // 読み始めが遅れて 5 枚溜まっていても、遅れは 3 枚にする
+        Assert.AreEqual("12 13 14", Pop(buffer, 3));
     }
 
     [TestMethod]
     public void 欠けは次のパケットと一緒に知らせ_遅れたものは捨てる()
     {
         var buffer = new JitterBuffer();
-        Push(buffer, 1, 2, 4, 5);
-        Assert.AreEqual("1 2 x4 4", Pop(buffer, 4));
+        Push(buffer, 2, 4);
+        Push(buffer, 1);
+        Assert.AreEqual("2 x4 4", Pop(buffer, 3));
+        Push(buffer, 5);
         Push(buffer, 3);
         Assert.AreEqual("5", Pop(buffer));
     }
@@ -73,8 +76,10 @@ public sealed class JitterBufferTests
     public void seqが一周しても続く()
     {
         var buffer = new JitterBuffer();
-        Push(buffer, 65534, 65535, 0, 1);
-        Assert.AreEqual("254 255 0 1", Pop(buffer, 4));
+        Push(buffer, 65534, 65535, 0);
+        Assert.AreEqual("254 255 0", Pop(buffer, 3));
+        Push(buffer, 1);
+        Assert.AreEqual("1", Pop(buffer));
     }
 
     [TestMethod]

@@ -36,9 +36,10 @@ public sealed class RtpSessionFactory : IRtpSessionFactory
                 socket.Bind(new IPEndPoint(localAddress, port));
                 return ValueTask.FromResult<IRtpSession>(new RtpSession(socket));
             }
-            catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+            catch (SocketException e)
             {
                 socket.Dispose();
+                if (e.SocketErrorCode is not (SocketError.AddressAlreadyInUse or SocketError.AccessDenied)) throw;
             }
         }
         throw new InvalidOperationException($"RTP のポートが空いていない: {_first}〜{_first + (_count - 1) * 2}");

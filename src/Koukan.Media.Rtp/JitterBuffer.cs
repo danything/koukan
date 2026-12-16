@@ -54,8 +54,11 @@ internal sealed class JitterBuffer
             if (_packets.Count == 0) return JitterResult.Silence;
             var first = _packets.Keys.Aggregate((a, b) => (short)(a - b) < 0 ? a : b);
             if ((ushort)(_last - first) + 1 < Delay) return JitterResult.Silence;
+            // 読み始めが遅れて多く溜まっていても、遅れは 3 枚にする
             _playing = _started = true;
-            _next = first;
+            _next = (ushort)(_last - (Delay - 1));
+            foreach (var seq in _packets.Keys)
+                if ((short)(seq - _next) < 0) _packets.Remove(seq);
         }
         while ((short)(_last - _next) >= MaxDepth) _packets.Remove(_next++);
         if (_packets.Remove(_next, out packet))
