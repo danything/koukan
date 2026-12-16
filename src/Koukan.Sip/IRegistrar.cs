@@ -22,7 +22,8 @@ public interface ISipCredentials
 
     /// <summary>
     /// 自前の CA で確かめ済みのクライアント証明書が、どの内線のものか。どれでもなければ null。
-    /// 指紋 (Thumbprint) で引き、CN では引かない (失効を見ないので、外した端末の古い証明書を止める手段はここだけ)
+    /// 指紋 (Thumbprint) で引き、CN では引かない (失効を見ないので、外した端末の古い証明書を止める手段はここだけ)。
+    /// 登録の表のロックの中でも呼ぶので、メモリの上で引くだけにする
     /// </summary>
     string? ExtensionOf(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate);
 }

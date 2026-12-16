@@ -21,7 +21,7 @@ internal enum SipDigestResult
 
 /// <summary>
 /// ダイジェスト認証の受ける側 (RFC 3261 の 22 章、RFC 2617 の MD5 と qop=auth)。
-/// nonce は時刻と HMAC で作るので、覚えておかない。期限は 5 分
+/// nonce は時刻と HMAC で作るので、覚えておかない。期限は 5 分 (nc を数えないので、その間は同じ答えを繰り返せる。TLS の中なので鍵を持つ相手だけ)
 /// </summary>
 internal sealed class SipDigest(string realm, TimeProvider time)
 {

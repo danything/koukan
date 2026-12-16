@@ -113,6 +113,12 @@ public sealed class SipRegistrar : IRegistrar
         var contacts = request.Headers.GetAll("Contact").SelectMany(SipSyntax.SplitList).Where(c => c.Length > 0).ToList();
         var headerExpires = ParseExpires(request.Headers.Get("Expires"));
         var now = time.GetUtcNow();
+        // 読めない Expires (負の値など) は黙って既定にせず断る
+        if (headerExpires is null && request.Headers.Get("Expires") is not null)
+        {
+            await tx.RespondAsync(SipBuild.Response(request, 400), ct);
+            return;
+        }
         if (contacts is ["*"])
         {
             if (headerExpires != 0)
@@ -127,7 +133,8 @@ public sealed class SipRegistrar : IRegistrar
         var changes = new List<(string Uri, int Expires)>();
         foreach (var c in contacts)
         {
-            if (SipSyntax.ParseNameAddr(c) is not { } addr || addr.Uri == "*")
+            if (SipSyntax.ParseNameAddr(c) is not { } addr || addr.Uri == "*"
+                || (addr.Params.Get("expires") is { } e && ParseExpires(e) is null))
             {
                 await tx.RespondAsync(SipBuild.Response(request, 400), ct);
                 return;

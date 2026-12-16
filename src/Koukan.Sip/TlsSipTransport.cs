@@ -24,8 +24,19 @@ public sealed class TlsSipTransport : ISipTransport
 
     const int MaxHandshakesPerAddress = 4;
 
-    sealed class Connection(SslStream stream, SipPeer peer)
+    /// <summary>1 枚の証明書のつながりの上限。超えたら古いものを切る (網を移ったスマホの古いつながりも置き換わる)</summary>
+    const int MaxPerCertificate = 8;
+
+    /// <summary>何も届かなければ切る長さ (登録の更新は 3600 秒までに必ず来る)</summary>
+    static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(65);
+
+    /// <summary>書き込みを待つ長さ (受け取らない相手で詰まらないように)</summary>
+    static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(10);
+
+    sealed class Connection(SslStream stream, SipPeer peer, long seq)
     {
+        public long Seq => seq;
+
         public SslStream Stream => stream;
 
         public SipPeer Peer => peer;
@@ -47,7 +58,7 @@ public sealed class TlsSipTransport : ISipTransport
     /// <param name="bind">待ち受ける住所とポート (5061)</param>
     /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
     /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。確かめる前のつながりごとに呼ぶので、ふだんは同じものを返し、cert-manager が更新したときだけ作り直す。投げずに、読めないときは呼ぶ側でログに出す (ここでは握手の失敗と見分けない)</param>
-    /// <param name="clientCa">内線のクライアント証明書を出す自前の CA (これだけを信じる)</param>
+    /// <param name="clientCa">内線のクライアント証明書を直接出す自前の CA (これだけを信じる。中間 CA は使わない)</param>
     /// <param name="bans">締め出し (ダイジェスト認証の失敗を数える <see cref="SipRegistrar"/> と同じもの)</param>
     public TlsSipTransport(IPEndPoint bind, string host, Func<SslStreamCertificateContext> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
     {
@@ -69,7 +80,7 @@ public sealed class TlsSipTransport : ISipTransport
 
     public ChannelReader<SipReceived> Received => received.Reader;
 
-    /// <summary>つながりが切れた (<see cref="SipPeer.ConnectionId"/>)。登録を消すのに使う</summary>
+    /// <summary>つながりが切れた (<see cref="SipPeer.ConnectionId"/>)。登録を消すのに使う。受ける側は投げない</summary>
     public event Action<string>? ConnectionClosed;
 
     async Task AcceptLoopAsync()
@@ -136,7 +147,8 @@ public sealed class TlsSipTransport : ISipTransport
 
     async Task HandleAsync(Socket socket, IPEndPoint remote)
     {
-        var id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var seq = Interlocked.Increment(ref nextId);
+        var id = seq.ToString(System.Globalization.CultureInfo.InvariantCulture);
         SslStream? stream = null;
         X509Certificate2? cert = null;
         try
@@ -174,7 +186,10 @@ public sealed class TlsSipTransport : ISipTransport
         await using var owned = stream;
         if (stream is null) socket.Dispose();
         if (stream is null || cert is null || bans.IsBanned(cert)) return;
-        var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert));
+        var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert), seq);
+        var same = connections.Values.Where(c => c.Peer.ClientCertificate!.Thumbprint == cert.Thumbprint).OrderBy(c => c.Seq).ToList();
+        // 古いものを閉じると、その読みのループが抜けて片付ける
+        foreach (var old in same.Take(same.Count - MaxPerCertificate + 1)) old.Stream.Dispose();
         connections[id] = connection;
         try
         {
@@ -217,11 +232,13 @@ public sealed class TlsSipTransport : ISipTransport
         // 続けて届いた CRLF の数 (キープアライブが 2 回の読みに分かれても数える)
         var crlfs = 0;
         var cert = connection.Peer.ClientCertificate!;
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         try
         {
             while (true)
             {
-                var n = await connection.Stream.ReadAsync(buffer.AsMemory(filled), stop.Token);
+                idle.CancelAfter(IdleTimeout);
+                var n = await connection.Stream.ReadAsync(buffer.AsMemory(filled), idle.Token);
                 if (n == 0) return;
                 filled += n;
                 if (filled < needed) continue;
@@ -262,17 +279,28 @@ public sealed class TlsSipTransport : ISipTransport
         }
     }
 
+    /// <summary>書く。待ちきれなければつながりを閉じて IOException</summary>
     static async Task WriteAsync(Connection connection, byte[] bytes, CancellationToken ct)
     {
-        await connection.WriteLock.WaitAsync(ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(WriteTimeout);
         try
         {
-            await connection.Stream.WriteAsync(bytes, ct);
-            await connection.Stream.FlushAsync(ct);
+            await connection.WriteLock.WaitAsync(timeout.Token);
+            try
+            {
+                await connection.Stream.WriteAsync(bytes, timeout.Token);
+                await connection.Stream.FlushAsync(timeout.Token);
+            }
+            finally
+            {
+                connection.WriteLock.Release();
+            }
         }
-        finally
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
         {
-            connection.WriteLock.Release();
+            connection.Stream.Dispose();
+            throw new IOException("TLS の書き込みが詰まった", e);
         }
     }
 

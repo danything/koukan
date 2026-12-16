@@ -78,6 +78,28 @@ public sealed class TlsSipTransportTests
         await Assert.ThrowsExactlyAsync<IOException>(async () => await transport.SendAsync(SipBuild.Response(first.Message, 200), first.From, cts.Token));
     }
 
+    [TestMethod]
+    public async Task 一枚の証明書のつながりが多すぎると古いものを切る()
+    {
+        await using var transport = Listen(new SipBans());
+        var closed = new TaskCompletionSource<string>();
+        transport.ConnectionClosed += id => closed.TrySetResult(id);
+        using var cts = new CancellationTokenSource(10_000);
+        var streams = new List<SslStream>();
+        string? firstId = null;
+        for (var i = 0; i < 9; i++)
+        {
+            var ssl = await ConnectAsync(transport, Certs.Phone201, cts.Token);
+            streams.Add(ssl);
+            await ssl.WriteAsync(Encoding.ASCII.GetBytes(Options), cts.Token);
+            firstId ??= (await transport.Received.ReadAsync(cts.Token)).From.ConnectionId;
+            if (i > 0) await transport.Received.ReadAsync(cts.Token);
+        }
+        Assert.AreEqual(firstId, await closed.Task.WaitAsync(cts.Token));
+        Assert.IsTrue(await ClosedAsync(streams[0], cts.Token));
+        foreach (var s in streams) await s.DisposeAsync();
+    }
+
     /// <summary>つないで、切られるか (握手で落ちるか、SIP を送っても答えずに切る)</summary>
     static async Task<bool> RejectedAsync(TlsSipTransport transport, X509Certificate2? cert, CancellationToken ct)
     {

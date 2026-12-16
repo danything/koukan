@@ -128,6 +128,17 @@ public sealed class SipRegistrarTests
     }
 
     [TestMethod]
+    [DataRow("-1", DisplayName = "負の値")]
+    [DataRow("abc", DisplayName = "数でない")]
+    public async Task 読めないExpiresは400で断る(string expires)
+    {
+        await using var h = new Harness();
+        Assert.AreEqual(400, (await h.RegisterWithAuthAsync(Contact, expires: expires)).StatusCode);
+        Assert.AreEqual(400, (await h.RegisterWithAuthAsync(Contact + ";expires=" + expires)).StatusCode);
+        Assert.IsEmpty(h.Registrar.Lookup("201"));
+    }
+
+    [TestMethod]
     public async Task 短すぎる登録は423で断る()
     {
         await using var h = new Harness();
