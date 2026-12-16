@@ -47,7 +47,7 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
         }
     }
 
-    /// <summary>110・118・119 (184・186 付きも。Asterisk の dialplan の _18[46]11[089] と同じ)</summary>
+    /// <summary>110・118・119 (184・186 付きも。DialPlan の緊急通報と同じ)</summary>
     static bool IsEmergency(string? user) =>
         user is "110" or "118" or "119" or "184110" or "184118" or "184119" or "186110" or "186118" or "186119";
 }

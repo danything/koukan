@@ -6,7 +6,7 @@ namespace Koukan.Media.Rtp;
 /// <summary>
 /// RTP のセッションを、決めた範囲の偶数のポートで開く (RTCP の奇数は開けない)。
 /// 呼ぶたびに探し始めを 1 つずらし、塞がっていれば次へ。
-/// 127.0.0.1 (Asterisk とのトランク) は外へ開けないので、範囲を使わず OS に任せる (範囲は外から来る内線の分だけにする)
+/// 127.0.0.1 は外へ開けないので、範囲を使わず OS に任せる (範囲は外から来る分だけにする)
 /// </summary>
 public sealed class RtpSessionFactory : IRtpSessionFactory
 {

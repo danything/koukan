@@ -90,7 +90,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         var (_, cseqMethod) = SipBuild.CSeq(m);
         if (m.IsRequest)
         {
-            // magic cookie の無い branch (RFC 2543 の機器) は再送と見分けられないので捨てる (今の内線と Asterisk は必ず付ける)
+            // magic cookie の無い branch (RFC 2543 の機器) は再送と見分けられないので捨てる (RFC 3261 の機器は必ず付ける)
             if (via.Branch?.StartsWith("z9hG4bK", StringComparison.Ordinal) != true) return;
             var key = ServerKey(via, m.Method == "ACK" ? "INVITE" : m.Method!);
             SipServerTransaction? tx;

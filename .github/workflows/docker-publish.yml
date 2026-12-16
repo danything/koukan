@@ -9,8 +9,6 @@ on:
     paths-ignore:
       - "docs/**"
       - "tests/**"
-      # Asterisk のイメージは asterisk.yml が組む
-      - "asterisk/**"
       # モデルのイメージは models.yml が組む
       - "models/**"
       # chart は chart.yml が出す

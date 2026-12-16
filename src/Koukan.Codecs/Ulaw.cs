@@ -1,6 +1,6 @@
 namespace Koukan.Codecs;
 
-/// <summary>G.711 μ-law と 16 bit の PCM の行き来 (ITU-T G.711)。HGW と Asterisk との間の音</summary>
+/// <summary>G.711 μ-law と 16 bit の PCM の行き来 (ITU-T G.711)。HGW との間の音</summary>
 public static class Ulaw
 {
     /// <summary>無音の μ-law</summary>
