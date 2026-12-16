@@ -461,7 +461,7 @@ internal sealed class SipDialog : ISipDialog
         lock (gate)
         {
             // UPDATE は ACK が無いので、2xx への ACK を待っていても受ける
-            if (state != State.Confirmed || reoffer is not null || (!update && ackWait is { Task.IsCompleted: false })) refuse = 491;
+            if (state != State.Confirmed || reoffer is not null || (!update && ackWait is { Task.IsCompleted: false })) refuse = update ? 500 : 491;
             else if (!SipUserAgent.IsSdp(r)) refuse = 488;
             else
             {
@@ -471,7 +471,10 @@ internal sealed class SipDialog : ISipDialog
         }
         if (refuse is { } code)
         {
-            await tx.RespondAsync(SipBuild.Response(r, code), ct);
+            var refused = SipBuild.Response(r, code);
+            // 答えていない申し出があるときの UPDATE は 500 と 0〜10 秒の Retry-After (RFC 3311 の 5.2)
+            if (code == 500) refused.Headers.Add("Retry-After", Random.Shared.Next(0, 11).ToString(CultureInfo.InvariantCulture));
+            await tx.RespondAsync(refused, ct);
             return;
         }
         Emit(new SipReoffered(Encoding.UTF8.GetString(r.Body.Span)));
@@ -669,7 +672,7 @@ internal sealed class SipDialog : ISipDialog
     /// <summary>張り直す。こちらが refresher なら半分で UPDATE を送り、相手なら期限の少し前 (32 秒か 3 分の 1 の短いほう) までに来なければ切る</summary>
     void StartSessionTimer(int interval, bool localRefresh)
     {
-        if (localRefresh) After(interval / 2.0, () => SendRefresh(interval));
+        if (localRefresh) After(interval / 2.0, () => SendRefresh(interval, interval / 2.0));
         else After(interval - Math.Min(32, interval / 3.0), ExpireSession);
     }
 
@@ -717,7 +720,8 @@ internal sealed class SipDialog : ISipDialog
     }
 
     /// <summary>SDP の無い UPDATE で更新する。2xx の Session-Expires で張り直し、無ければタイマをやめる。408・481・時間切れなら切る</summary>
-    void SendRefresh(int interval)
+    /// <param name="left">今の期限までの残りの秒</param>
+    void SendRefresh(int interval, double left)
     {
         SipMessage m;
         lock (gate)
@@ -741,12 +745,12 @@ internal sealed class SipDialog : ISipDialog
             else if (code == 422 && int.TryParse(r.Message.Headers.Get("Min-SE")?.Split(';')[0].Trim(), out var min) && min > interval)
             {
                 Volatile.Write(ref minSE, Math.Max(min, Volatile.Read(ref minSE)));
-                SendRefresh(min);
+                SendRefresh(min, left);
             }
             // ほかの断りでは、前の期限 (残りは半分) の少し前に切る
             // UPDATE を持たない相手 (405・501) は更新できないのでタイマをやめる (網は UPDATE を持つ、付表 ii-10)
             else if (code is 405 or 501) StopSessionTimer();
-            else if (code >= 300) After(interval / 2.0 - Math.Min(32, interval / 3.0), ExpireSession);
+            else if (code >= 300) After(left - Math.Min(32, left / 1.5), ExpireSession);
         }, ExpireSession);
     }
 
