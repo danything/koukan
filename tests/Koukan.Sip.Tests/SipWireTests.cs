@@ -129,14 +129,25 @@ public sealed class SipWireTests
         m.Body = "abc"u8.ToArray();
         var one = SipWire.Serialize(m);
         byte[] stream = [.. "\r\n\r\n"u8, .. one, .. one];
-        Assert.AreEqual(one.Length, SipWire.FrameLength(stream, out var skip));
+        Assert.AreEqual(one.Length, SipWire.FrameLength(stream, 0, out var skip, out _));
         Assert.AreEqual(4, skip);
-        Assert.AreEqual(0, SipWire.FrameLength(stream.AsSpan(0, 4 + one.Length - 1), out _));
+        Assert.AreEqual(0, SipWire.FrameLength(stream.AsSpan(0, 4 + one.Length - 1), 0, out _, out _));
         // ストリームで Content-Length が無いものは読めない
         var noLength = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(one).Replace("Content-Length: 3\r\n", ""));
-        Assert.AreEqual(-1, SipWire.FrameLength(noLength, out _));
+        Assert.AreEqual(-1, SipWire.FrameLength(noLength, 0, out _, out _));
         // 大きすぎる Content-Length (足すと桁があふれる値も)
         var huge = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(one).Replace("Content-Length: 3", "Content-Length: 2147483647"));
-        Assert.AreEqual(-1, SipWire.FrameLength(huge, out _));
+        Assert.AreEqual(-1, SipWire.FrameLength(huge, 0, out _, out _));
+    }
+
+    [TestMethod]
+    public void 頭の続きからだけ探し直す()
+    {
+        var one = Encoding.ASCII.GetBytes("OPTIONS sip:a@b SIP/2.0\r\nVia: SIP/2.0/TLS a;branch=z9hG4bK1\r\nFrom: <sip:a@b>;tag=1\r\nTo: <sip:a@b>\r\nCall-ID: c\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n");
+        // 頭の終わりの \r\n\r\n が 2 回の読みに分かれても見つける
+        var first = one.Length - 2;
+        Assert.AreEqual(0, SipWire.FrameLength(one.AsSpan(0, first), 0, out _, out var needed));
+        Assert.AreEqual(0, needed);
+        Assert.AreEqual(one.Length, SipWire.FrameLength(one, first, out _, out _));
     }
 }

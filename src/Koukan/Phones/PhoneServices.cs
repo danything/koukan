@@ -23,8 +23,10 @@ public static class PhoneServices
         services.AddSingleton(sp =>
         {
             var certificate = sp.GetRequiredService<ServerCertificate>();
+            var credentials = sp.GetRequiredService<ISipCredentials>();
+            // 外した端末の証明書は握手で断る (締め出しは SIP で 403。緊急通報は締め出し中でも通すので、ここでは見ない)
             return new TlsSipTransport(new IPEndPoint(IPAddress.Any, PhoneConfig.TlsPort), certificate.Host, certificate.Get,
-                [config.ClientCa()], sp.GetRequiredService<SipBans>());
+                [config.ClientCa()], c => credentials.ExtensionOf(c) is not null);
         });
         services.AddSingleton<ISipUserAgent>(sp =>
         {
@@ -45,16 +47,23 @@ public static class PhoneServices
 /// </summary>
 public sealed class ServerCertificate
 {
+    /// <summary>tls.crt を見に行く間 (つながりごとに読んで計算しない。cert-manager は期限の何日も前に替える)</summary>
+    static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
+
     readonly PhoneConfig config;
     readonly ILogger<ServerCertificate> log;
+    readonly TimeProvider time;
     readonly Lock gate = new();
     SslStreamCertificateContext current;
     byte[] written;
+    long checkedAt;
 
-    public ServerCertificate(PhoneConfig config, ILogger<ServerCertificate> log)
+    public ServerCertificate(PhoneConfig config, ILogger<ServerCertificate> log, TimeProvider? time = null)
     {
         this.config = config;
         this.log = log;
+        this.time = time ?? TimeProvider.System;
+        checkedAt = this.time.GetTimestamp();
         // 起動のときに読めなければ、起動しない
         written = Hash();
         current = config.ServerCertificate();
@@ -70,13 +79,15 @@ public sealed class ServerCertificate
     {
         lock (gate)
         {
+            if (time.GetElapsedTime(checkedAt) < CheckInterval) return current;
+            checkedAt = time.GetTimestamp();
             try
             {
-                var now = Hash();
-                if (!now.AsSpan().SequenceEqual(written))
+                var hash = Hash();
+                if (!hash.AsSpan().SequenceEqual(written))
                 {
-                    // 読めなくても、次に替わるまでは読み直さない (つながりごとに警告を出さない。Secret の volume は crt と key をまとめて替える)
-                    written = now;
+                    // 読めなくても、次に替わるまでは読み直さない (警告を出し続けない。Secret の volume は crt と key をまとめて替える)
+                    written = hash;
                     current = config.ServerCertificate();
                     log.LogInformation("TLS の証明書を読み直しました");
                 }

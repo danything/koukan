@@ -41,17 +41,8 @@ public interface IRtpSession : IAsyncDisposable
 /// <param name="ReceiveKey">受ける SRTP の鍵 (相手の a=crypto)。RTP/AVP なら null</param>
 public sealed record RtpParameters(IPEndPoint Remote, int PayloadType, IAudioCodec Codec, int? DtmfPayloadType, SrtpKey? SendKey, SrtpKey? ReceiveKey);
 
-/// <summary>SDES (RFC 4568) で渡す SRTP の主鍵 (16 バイト) と塩 (14 バイト)</summary>
-public sealed record SrtpKey(SrtpSuite Suite, byte[] MasterKey, byte[] MasterSalt);
-
-public enum SrtpSuite
-{
-    /// <summary>AES_CM_128_HMAC_SHA1_80</summary>
-    AesCm128HmacSha1_80,
-
-    /// <summary>AES_CM_128_HMAC_SHA1_32</summary>
-    AesCm128HmacSha1_32,
-}
+/// <summary>SDES (RFC 4568) で渡す SRTP (AES_CM_128_HMAC_SHA1_80 だけ) の主鍵 (16 バイト) と塩 (14 バイト)</summary>
+public sealed record SrtpKey(byte[] MasterKey, byte[] MasterSalt);
 
 /// <summary>RTP のセッションを作る。ポートは決めた範囲 (HGW で開けた範囲) から取る</summary>
 public interface IRtpSessionFactory

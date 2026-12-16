@@ -9,7 +9,7 @@ namespace Koukan.Sip;
 
 /// <summary>
 /// TLS の SIP (内線と SIPIS、5061)。クライアント証明書を求め、自前の CA だけで確かめる。
-/// 証明書が無い・合わないつながりは、SIP を 1 つも読まずに切る (パスワードを試させない)。締め出し中の証明書のつながりも切る
+/// 証明書が無い・合わない・どの内線のものでもない (外した端末) つながりは、SIP を 1 つも読まずに切る (パスワードを試させない)
 /// </summary>
 public sealed class TlsSipTransport : ISipTransport
 {
@@ -19,7 +19,7 @@ public sealed class TlsSipTransport : ISipTransport
     /// <summary>同時のつながりの上限 (握手の済んだもの)</summary>
     const int MaxConnections = 256;
 
-    /// <summary>同時の握手の上限 (全部と、1 つの住所 (IPv6 は /48) から)。証明書の無い相手が握手で枠を埋められないように</summary>
+    /// <summary>同時の握手の上限 (全部と、1 つの住所から)。証明書の無い相手が握手で枠を埋められないように</summary>
     const int MaxHandshakes = 64;
 
     const int MaxHandshakesPerAddress = 4;
@@ -47,7 +47,7 @@ public sealed class TlsSipTransport : ISipTransport
     readonly TcpListener listener;
     readonly Func<SslStreamCertificateContext> serverCertificate;
     readonly X509Certificate2Collection clientCa;
-    readonly SipBans bans;
+    readonly Func<X509Certificate2, bool> accept;
     readonly ConcurrentDictionary<string, Connection> connections = new();
     readonly Dictionary<string, int> handshaking = [];
     readonly Channel<SipReceived> received = Channel.CreateBounded<SipReceived>(new BoundedChannelOptions(1024) { FullMode = BoundedChannelFullMode.Wait });
@@ -59,12 +59,12 @@ public sealed class TlsSipTransport : ISipTransport
     /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
     /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。確かめる前のつながりごとに呼ぶので、ふだんは同じものを返し、cert-manager が更新したときだけ作り直す。投げずに、読めないときは呼ぶ側でログに出す (ここでは握手の失敗と見分けない)</param>
     /// <param name="clientCa">内線のクライアント証明書を直接出す自前の CA (これだけを信じる。中間 CA は使わない)</param>
-    /// <param name="bans">締め出し (ダイジェスト認証の失敗を数える <see cref="SipRegistrar"/> と同じもの)</param>
-    public TlsSipTransport(IPEndPoint bind, string host, Func<SslStreamCertificateContext> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
+    /// <param name="accept">自前の CA で確かめた証明書を受けるか (内線のものか)。握手のときに呼ぶ (外した端末を反映するのは、内線の設定と同じく起動し直したとき)</param>
+    public TlsSipTransport(IPEndPoint bind, string host, Func<SslStreamCertificateContext> serverCertificate, X509Certificate2Collection clientCa, Func<X509Certificate2, bool> accept)
     {
         this.serverCertificate = serverCertificate;
         this.clientCa = clientCa;
-        this.bans = bans;
+        this.accept = accept;
         Host = host;
         listener = new TcpListener(bind);
         listener.Start();
@@ -118,7 +118,7 @@ public sealed class TlsSipTransport : ISipTransport
 
     bool EnterHandshake(IPAddress address)
     {
-        var key = Block(address);
+        var key = address.ToString();
         lock (handshaking)
         {
             var mine = handshaking.GetValueOrDefault(key);
@@ -130,19 +130,9 @@ public sealed class TlsSipTransport : ISipTransport
 
     void LeaveHandshake(IPAddress address)
     {
-        var key = Block(address);
+        var key = address.ToString();
         lock (handshaking)
             if (--handshaking[key] == 0) handshaking.Remove(key);
-    }
-
-    /// <summary>IPv6 は /48 ごと (/48 までは 1 人でも持てるので、細かく数えると替えて枠を埋められる)</summary>
-    static string Block(IPAddress a)
-    {
-        if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
-        if (a.AddressFamily != AddressFamily.InterNetworkV6) return a.ToString();
-        var bytes = a.GetAddressBytes();
-        Array.Clear(bytes, 6, 10);
-        return new IPAddress(bytes) + "/48";
     }
 
     async Task HandleAsync(Socket socket, IPEndPoint remote)
@@ -185,7 +175,7 @@ public sealed class TlsSipTransport : ISipTransport
         }
         await using var owned = stream;
         if (stream is null) socket.Dispose();
-        if (stream is null || cert is null || bans.IsBanned(cert)) return;
+        if (stream is null || cert is null) return;
         var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert), seq);
         var same = connections.Values.Where(c => c.Peer.ClientCertificate!.Thumbprint == cert.Thumbprint).OrderBy(c => c.Seq).ToList();
         // 古いものを閉じると、その読みのループが抜けて片付ける
@@ -209,7 +199,7 @@ public sealed class TlsSipTransport : ISipTransport
         }
     }
 
-    /// <summary>自前の CA だけを根にして、クライアント認証に使える証明書か</summary>
+    /// <summary>自前の CA だけを根にして、クライアント認証に使える内線の証明書か</summary>
     bool Trusted(X509Certificate certificate)
     {
         using var chain = new X509Chain();
@@ -222,7 +212,7 @@ public sealed class TlsSipTransport : ISipTransport
         var cert = certificate as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
         try
         {
-            return chain.Build(cert);
+            return chain.Build(cert) && accept(cert);
         }
         finally
         {
@@ -236,9 +226,10 @@ public sealed class TlsSipTransport : ISipTransport
         var filled = 0;
         // 頭を読んだ後、本文がそろうまでは頭を読み直さない (少しずつ送られても重くしない)
         var needed = 0;
+        // 頭の終わりを探し終えたバイト数 (頭が少しずつ届いても初めから探し直さない)
+        var searched = 0;
         // 続けて届いた CRLF の数 (キープアライブが 2 回の読みに分かれても数える)
         var crlfs = 0;
-        var cert = connection.Peer.ClientCertificate!;
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         try
         {
@@ -251,9 +242,7 @@ public sealed class TlsSipTransport : ISipTransport
                 if (filled < needed) continue;
                 while (true)
                 {
-                    // ダイジェスト認証に続けて失敗した証明書は切る (キープアライブだけでも残さない)
-                    if (bans.IsBanned(cert)) return;
-                    var length = SipWire.FrameLength(buffer.AsSpan(0, filled), out var skip, out needed);
+                    var length = SipWire.FrameLength(buffer.AsSpan(0, filled), searched, out var skip, out needed);
                     crlfs += skip / 2;
                     // RFC 5626 のキープアライブ (CRLF 2 つ) には CRLF 1 つで答える
                     if (crlfs >= 2)
@@ -270,6 +259,7 @@ public sealed class TlsSipTransport : ISipTransport
                             filled -= skip;
                             needed = Math.Max(0, needed - skip);
                         }
+                        searched = needed > 0 ? 0 : filled;
                         break;
                     }
                     crlfs = 0;
@@ -278,6 +268,7 @@ public sealed class TlsSipTransport : ISipTransport
                     var used = skip + length;
                     buffer.AsSpan(used, filled - used).CopyTo(buffer);
                     filled -= used;
+                    searched = 0;
                 }
             }
         }

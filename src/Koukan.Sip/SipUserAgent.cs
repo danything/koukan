@@ -86,10 +86,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         foreach (var d in all) d.Rebind(peer);
     }
 
-    /// <summary>同じ相手か (同じトランスポートで、TLS なら同じクライアント証明書)</summary>
+    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所とポート。同じ機械のほかのプログラムにトランクの通話を切らせない)</summary>
     internal static bool SameSender(SipPeer known, SipPeer p) =>
         p.Transport == known.Transport
-        && (known.ClientCertificate is null || p.ClientCertificate?.Thumbprint == known.ClientCertificate.Thumbprint);
+        && (known.ClientCertificate is { } cert ? p.ClientCertificate?.Thumbprint == cert.Thumbprint : p.EndPoint.Equals(known.EndPoint));
 
     internal int DialogCount
     {
@@ -127,10 +127,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
                     await NewInviteAsync(tx, ct);
                     break;
                 case "OPTIONS":
-                    await tx.RespondAsync(WithAllow(SipBuild.Response(request, 200, SipBuild.NewTag())), ct);
+                    await tx.RespondAsync(WithAllow(SipBuild.Response(request, 200)), ct);
                     break;
                 default:
-                    await tx.RespondAsync(WithAllow(SipBuild.Response(request, 405, SipBuild.NewTag())), ct);
+                    await tx.RespondAsync(WithAllow(SipBuild.Response(request, 405)), ct);
                     break;
             }
         }
@@ -163,13 +163,13 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         if (!IsSdp(request))
         {
             // 申し出の無い INVITE (遅い申し出) は受けない
-            await tx.RespondAsync(SipBuild.Response(request, 488, SipBuild.NewTag()), ct);
+            await tx.RespondAsync(SipBuild.Response(request, 488), ct);
             return;
         }
         if (request.Headers.Get("Contact") is not { } contact || SipSyntax.ParseNameAddr(SipSyntax.SplitList(contact)[0]) is null
             || SipSyntax.ParseUri(request.RequestUri!) is null)
         {
-            await tx.RespondAsync(SipBuild.Response(request, 400, SipBuild.NewTag()), ct);
+            await tx.RespondAsync(SipBuild.Response(request, 400), ct);
             return;
         }
         var dialog = SipDialog.Incoming(this, tx, extension);
@@ -185,10 +185,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         var invite = layer.FindInvite(tx.Request);
         if (invite is null || !SameSender(invite.Peer, tx.Peer))
         {
-            await tx.RespondAsync(SipBuild.Response(tx.Request, 481, SipBuild.NewTag()), ct);
+            await tx.RespondAsync(SipBuild.Response(tx.Request, 481), ct);
             return;
         }
-        await tx.RespondAsync(SipBuild.Response(tx.Request, 200, SipBuild.NewTag()), ct);
+        await tx.RespondAsync(SipBuild.Response(tx.Request, 200), ct);
         SipDialog? dialog;
         lock (gate) dialog = dialogs.Values.FirstOrDefault(d => d.InviteTransaction == invite || d.Reoffer == invite);
         // 見つからなければ、もう答えたか答えている (re-INVITE の 200 と行き違った)

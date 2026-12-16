@@ -329,13 +329,14 @@ public sealed class SrtpTests
     [TestMethod]
     public void 鍵をacryptoと行き来できる()
     {
-        var key = Srtp.NewKey(Srtp.Suite80);
+        var key = Srtp.NewKey();
         var crypto = Srtp.ToCrypto(3, key);
         Assert.AreEqual(Srtp.Suite80, crypto.Suite);
         var back = Srtp.FromCrypto(crypto)!;
         Assert.AreSequenceEqual(key.MasterKey, back.MasterKey);
         Assert.AreSequenceEqual(key.MasterSalt, back.MasterSalt);
         Assert.IsNull(Srtp.FromCrypto(crypto with { Suite = "F8_128_HMAC_SHA1_80" }));
+        Assert.IsNull(Srtp.FromCrypto(crypto with { Suite = "AES_CM_128_HMAC_SHA1_32" }));
         Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2^20|1:4" }));
         Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = "c2hvcnQ=" }));
     }
