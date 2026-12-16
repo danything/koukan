@@ -78,6 +78,7 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
         {
             // 止める (落ちたときも)。RELEASE は答えを待たない
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5), time);
+            // 送れなくても外せなくてもログに出すだけにし、元の例外を投げ直す
             try
             {
                 await net.SendAsync(Request(DhcpMessageType.Release, NewId(), lease.Address, null, lease.ServerId), lease.ServerId, stop.Token);
@@ -86,7 +87,14 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
             {
                 Log?.Invoke($"RELEASE を送れません: {ex.Message}");
             }
-            await host.RemoveAsync(lease, stop.Token);
+            try
+            {
+                await host.RemoveAsync(lease, stop.Token);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
+            {
+                Log?.Invoke($"住所と経路を外せません: {ex.Message}");
+            }
             Lease = null;
             throw;
         }
