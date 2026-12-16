@@ -16,5 +16,5 @@
 ## 網に直接つなぐ (段階 5)
 
 1. ノードに ONU の側の NIC を足す。Talos では DHCP も住所も無しで上げ、IPv6 を切る (machine config は [chart の README](../charts/koukan/README.md#動かす前に))。CNI (Cilium の `devices` など) がこの NIC を拾わないことを確かめる
-2. values を `line: ngn` と `ngn.interface` (カーネルの NIC の名前) にし、`hgw.*` と Secret の `hgw-password` を消す。網の値は DHCP で受けるので、`NGN_*` は普通は要らない。`sip.externalAddress` と DNS の SIP の名前は、外の内線を受ける新しい住所に向け直す
+2. values を `line: ngn` と `ngn.interface` (カーネルの NIC の名前) にし、`hgw.*` と Secret の `hgw-password` を消す。網の値は DHCP で受けるので、`NGN_*` は普通は要らない。`sip.externalAddress` と DNS の SIP の名前は、外の内線を受ける新しい住所に向け直し、その住所で 5061/TCP と RTP を開けてノードに通す
 3. ノードの防火壁で、ONU の側の NIC に網の SIP サーバからの 5060/UDP と RTP を通す。HGW を外したら、HGW のための規則を消す
