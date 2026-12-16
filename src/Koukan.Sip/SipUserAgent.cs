@@ -51,9 +51,16 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     }
 
     /// <summary>登録先 (HGW) への登録を作る。<see cref="SipRegistration.RunAsync"/> で登録し続ける (UDP のトランスポートが要る)</summary>
-    public SipRegistration Register(SipAccount account) => new(this, account, SipRegistrationTimers.Default);
+    public SipRegistration Register(SipAccount account) => Register(account, SipRegistrationTimers.Default);
 
-    internal SipRegistration Register(SipAccount account, SipRegistrationTimers timers) => new(this, account, timers);
+    internal SipRegistration Register(SipAccount account, SipRegistrationTimers timers)
+    {
+        UdpAccount = account;
+        return new(this, account, timers);
+    }
+
+    /// <summary>登録先の資格。UDP の着信の BYE への 401・407 に答える</summary>
+    internal SipAccount? UdpAccount { get; private set; }
 
     static string Key(string callId, string localTag) => callId + "|" + localTag;
 

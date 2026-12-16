@@ -38,7 +38,7 @@ internal sealed class SipDialog : ISipDialog
 
     // 発信
     SipMessage? invite;
-    /// <summary>401・407 に答える資格 (<see cref="SipInvite.Account"/>)。答えるのは 1 回だけ</summary>
+    /// <summary>401・407 に答える資格 (発信は <see cref="SipInvite.Account"/>、UDP の着信は登録先の資格)。INVITE と BYE にそれぞれ 1 回だけ答える</summary>
     SipAccount? account;
     bool authorized;
     SipClientTransaction? inviteTx;
@@ -75,6 +75,7 @@ internal sealed class SipDialog : ISipDialog
             r.Headers.Get("To")! + ";tag=" + localTag, r.Headers.Get("From")!, contact.Uri)
         {
             InviteTransaction = tx,
+            account = tx.Peer.Transport == SipTransportKind.Udp ? ua.UdpAccount : null,
             remoteCseq = SipBuild.CSeq(r).Number,
             routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList)],
             RemoteUser = withheld ? "" : extension ?? UserOf(asserted) ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
@@ -609,7 +610,16 @@ internal sealed class SipDialog : ISipDialog
     {
         SipMessage bye;
         lock (gate) bye = NewRequest("BYE", ++localCseq);
-        layer.Send(bye, Peer, _ => { }, () => { });
+        layer.Send(bye, Peer, r =>
+        {
+            // HGW が BYE に問いを返したら 1 回だけ答えて送り直す (答えないと外線がつながったままになる)
+            if (r.Message.StatusCode is not (401 or 407) || account is null
+                || SipDigestClient.Authorize(r.Message, "BYE", bye.RequestUri!, account) is not { } auth) return;
+            SipMessage again;
+            lock (gate) again = NewRequest("BYE", ++localCseq);
+            again.Headers.Add(auth.Name, auth.Value);
+            layer.Send(again, Peer, _ => { }, () => { });
+        }, () => { });
     }
 
     // ---- 共通 ----

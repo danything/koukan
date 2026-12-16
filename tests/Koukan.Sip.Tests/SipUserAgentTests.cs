@@ -550,6 +550,29 @@ public sealed class SipUserAgentTests
         Assert.AreEqual(481, reply.StatusCode);
         Assert.AreEqual(1, h.Ua.DialogCount);
     }
+
+    [TestMethod]
+    public async Task HGWからの着信を切るBYEの401には登録の資格で答える()
+    {
+        await using var h = new Harness();
+        var hgw = new SipDigest("hgw", TimeProvider.System);
+        h.Ua.Register(new SipAccount(h.Trunk.From, "3", () => "test-password"));
+        var invite = Invite();
+        h.Trunk.Deliver(invite);
+        var d = await NextIncomingAsync(h);
+        var accept = d.AcceptAsync(Sdp, default).AsTask();
+        var ok = await NextAsync(h.Trunk);
+        h.Trunk.Deliver(InDialog(invite, ok, "ACK", 102));
+        await accept.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+        await d.HangUpAsync(default);
+        var bye = await NextAsync(h.Trunk);
+        var challenge = SipBuild.Response(bye, 401);
+        challenge.Headers.Add("WWW-Authenticate", hgw.Challenge(stale: false));
+        h.Trunk.Deliver(challenge);
+        var again = await NextAsync(h.Trunk);
+        Assert.AreEqual((SipBuild.CSeq(bye).Number + 1, "BYE"), SipBuild.CSeq(again));
+        Assert.AreEqual(SipDigestResult.Ok, hgw.Verify(again.Headers.Get("Authorization"), "BYE", user => user == "3" ? "test-password" : null));
+    }
 }
 
 static class Extensions

@@ -17,8 +17,8 @@ internal sealed record SipRegistrationTimers(TimeSpan RetryBase, TimeSpan RetryM
 /// </summary>
 public sealed class SipRegistration
 {
-    /// <summary>求める期限 (秒)</summary>
-    internal const int RequestedExpires = 3600;
+    /// <summary>求める期限 (秒)。HGW が再起動して登録を忘れても、半分 (2 分半) で登録し直して着信を受けられるように短くする</summary>
+    internal const int RequestedExpires = 300;
 
     readonly SipUserAgent ua;
     readonly SipAccount account;
