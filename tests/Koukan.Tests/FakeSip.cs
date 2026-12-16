@@ -62,17 +62,8 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>この答えを、切られたとき (CANCEL と行き違い) に出す</summary>
-    public string? AnswerOnCancel { get; set; }
-
     ValueTask End(string action)
     {
-        if (AnswerOnCancel is { } sdp)
-        {
-            AnswerOnCancel = null;
-            events.Writer.TryWrite(new SipAnswered(sdp));
-            return Act(action);
-        }
         Raise(new SipEnded(SipEndReason.LocalHangUp));
         return Act(action);
     }

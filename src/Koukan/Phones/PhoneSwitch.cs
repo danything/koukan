@@ -75,19 +75,19 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         // トランクは 127.0.0.1 だけで待つ。念のため送り元も見る
         if (!IPAddress.IsLoopback(trunk.Peer.EndPoint.Address))
         {
-            await trunk.RejectAsync(403, ct);
+            await RejectAsync(trunk, 403);
             return;
         }
         var extension = trunk.LocalUser;
         if (!config.Extensions.Contains(extension))
         {
-            await trunk.RejectAsync(404, ct);
+            await RejectAsync(trunk, 404);
             return;
         }
         var contacts = registrar.Lookup(extension);
         if (contacts.Count == 0)
         {
-            await trunk.RejectAsync(480, ct);
+            await RejectAsync(trunk, 480);
             return;
         }
         await using var trunkMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Loopback, ct), [UlawCodec.Codec], secure: false);
@@ -103,7 +103,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         var number = phone.LocalUser;
         if (number.Length == 0 || !number.All(c => char.IsAsciiDigit(c) || c is '*' or '#' or '+'))
         {
-            await phone.RejectAsync(404, ct);
+            await RejectAsync(phone, 404);
             return;
         }
         await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true) { Address = AddressFor(phone.Peer) };
@@ -121,17 +121,16 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     {
         if (callerMedia.Answer(caller.RemoteSdp!) is not { } callerAnswer)
         {
-            await caller.RejectAsync(488, ct);
+            await RejectAsync(caller, 488);
             return;
         }
-        // 見張りは止めるときも、切った相手の終わりを受けるまで回す。音は通話が終わるか止めるときに止める
+        // 見張りは止めるときも、両側を切り終えるまで回す。音は通話が終わるか止めるときに止める
         using var watch = new CancellationTokenSource();
         using var media = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var events = Channel.CreateUnbounded<(ISipDialog? From, SipDialogEvent Event)>();
         _ = WatchAsync(caller, events.Writer, watch.Token);
-        // 呼んだ相手と、その相手に見せた住所。open はまだ終わっていない相手
+        // 呼んだ相手と、その相手に見せた住所
         var forks = new Dictionary<ISipDialog, string>();
-        var open = new HashSet<ISipDialog>();
         var pumps = new List<Task>();
         var answered = new StrongBox<bool>();
         try
@@ -143,7 +142,6 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                 {
                     var fork = await ua.InviteAsync(invite(calleeMedia.Offer()), ct);
                     forks[fork] = address;
-                    open.Add(fork);
                     _ = WatchAsync(fork, events.Writer, watch.Token);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -154,10 +152,10 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             }
             if (forks.Count == 0)
             {
-                await caller.RejectAsync(480, ct);
+                await RejectAsync(caller, 480);
                 return;
             }
-            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, open, pumps, answered, events, ct, media.Token);
+            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, pumps, answered, events, ct, media.Token);
         }
         catch (Exception ex)
         {
@@ -169,16 +167,15 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
         finally
         {
-            // 音を止め終えてから RTP (とコーデック) を閉じる。切った相手が終わるのも待つ
+            // 音を止め終えてから RTP (とコーデック) を閉じる
             await media.CancelAsync();
             await Task.WhenAll(pumps);
-            await DrainAsync(open, events.Reader);
             await watch.CancelAsync();
             foreach (var fork in forks.Keys) await fork.DisposeAsync();
         }
     }
 
-    async Task RunAsync(ISipDialog caller, MediaLeg callerMedia, string callerAnswer, MediaLeg calleeMedia, Dictionary<ISipDialog, string> forks, HashSet<ISipDialog> open,
+    async Task RunAsync(ISipDialog caller, MediaLeg callerMedia, string callerAnswer, MediaLeg calleeMedia, Dictionary<ISipDialog, string> forks,
         List<Task> pumps, StrongBox<bool> answered, Channel<(ISipDialog? From, SipDialogEvent Event)> events, CancellationToken ct, CancellationToken mediaCt)
     {
         var ringing = new List<ISipDialog>(forks.Keys);
@@ -194,7 +191,6 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                 if (callee is not null) await HangUpAsync(callee, ct);
                 return;
             }
-            if (from != caller && e is SipEnded) open.Remove(from);
             if (from == caller)
             {
                 switch (e)
@@ -237,7 +233,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         if (ended.StatusCode is { } code and not (401 or 407) && (status is null || Busy.Contains(code))) status = code;
                         if (ringing.Count == 0)
                         {
-                            await caller.RejectAsync(status ?? 480, ct);
+                            await RejectAsync(caller, status ?? 480);
                             return;
                         }
                         break;
@@ -258,32 +254,9 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             }
             else if (e is SipAnswered)
             {
-                // CANCEL と行き違いに出た相手
+                // ほぼ同時に出た相手 (切る前に答えが届いていた)
                 await HangUpAsync(from, ct);
             }
-        }
-    }
-
-    /// <summary>
-    /// 切った相手が終わるのを待つ (CANCEL への 487 など、長くて Timer B の 32 秒)。
-    /// CANCEL と行き違いに出たら、もう一度切る (BYE)
-    /// </summary>
-    async Task DrainAsync(HashSet<ISipDialog> open, ChannelReader<(ISipDialog? From, SipDialogEvent Event)> events)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(32));
-        try
-        {
-            while (open.Count > 0)
-            {
-                var (from, e) = await events.ReadAsync(timeout.Token);
-                if (from is null || !open.Contains(from)) continue;
-                if (e is SipEnded) open.Remove(from);
-                else if (e is SipAnswered) await HangUpAsync(from, timeout.Token);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            log.LogInformation("切った相手 {Count} 件の終わりを待ち切れませんでした", open.Count);
         }
     }
 
@@ -291,7 +264,14 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     static async Task<bool> ReanswerAsync(ISipDialog dialog, MediaLeg leg, string sdp, CancellationToken ct)
     {
         if (leg.Answer(sdp) is not { } answer) return false;
-        await dialog.AnswerReofferAsync(answer, ct);
+        try
+        {
+            await dialog.AnswerReofferAsync(answer, ct);
+        }
+        catch (InvalidOperationException)
+        {
+            // 相手が re-INVITE を取り消した (CANCEL)。通話は続ける
+        }
         return true;
     }
 
@@ -300,7 +280,18 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     {
         var dtmf = Task.Run(async () =>
         {
-            await foreach (var d in from.Dtmf.ReadAllAsync(ct)) await to.SendDtmfAsync(d.Digit, ct);
+            await foreach (var d in from.Dtmf.ReadAllAsync(ct))
+            {
+                try
+                {
+                    await to.SendDtmfAsync(d.Digit, ct);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // 相手が telephone-event を持たない。ボタンは捨て、次も試す
+                    log.LogInformation("DTMF を渡せませんでした: {Message}", ex.Message);
+                }
+            }
         }, ct);
         try
         {
@@ -343,7 +334,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
     }
 
-    /// <summary>答える前の着信を断る。もう終わっていれば何もしない</summary>
+    /// <summary>答える前の着信を断る。もう終わっていれば (CANCEL と行き違い) 何もしない</summary>
     async Task RejectAsync(ISipDialog dialog, int status)
     {
         try
