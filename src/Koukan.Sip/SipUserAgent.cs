@@ -98,10 +98,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         foreach (var d in all) d.Rebind(peer);
     }
 
-    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所。ほかの相手に通話を切らせない。UDP のポートは見ない (HGW が要求ごとに違うポートから送っても切れるように))</summary>
+    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所とポート。ほかの相手に通話を切らせない)</summary>
     internal static bool SameSender(SipPeer known, SipPeer p) =>
         p.Transport == known.Transport
-        && (known.ClientCertificate is { } cert ? p.ClientCertificate?.Thumbprint == cert.Thumbprint : p.EndPoint.Address.Equals(known.EndPoint.Address));
+        && (known.ClientCertificate is { } cert ? p.ClientCertificate?.Thumbprint == cert.Thumbprint : p.EndPoint.Equals(known.EndPoint));
 
     internal int DialogCount
     {

@@ -533,7 +533,7 @@ public sealed class SipUserAgentTests
     }
 
     [TestMethod]
-    public async Task トランクの通話はほかの住所からのBYEで切れず同じ住所のほかのポートからは切れる()
+    public async Task トランクの通話は別のポートからのBYEで切れない()
     {
         await using var h = new Harness();
         var invite = Invite();
@@ -543,18 +543,12 @@ public sealed class SipUserAgentTests
         var ok = await NextAsync(h.Trunk);
         h.Trunk.Deliver(InDialog(invite, ok, "ACK", 102));
         await accept.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
-        var from = h.Trunk.From;
-        h.Trunk.From = new System.Net.IPEndPoint(System.Net.IPAddress.Parse("192.0.2.99"), from.Port);
+        h.Trunk.From = new System.Net.IPEndPoint(FakeTransport.Phone.EndPoint.Address, 5999);
         h.Trunk.Deliver(InDialog(invite, ok, "BYE", 103));
         SipMessage reply;
         do reply = await h.Trunk.NextAsync(); while (SipBuild.CSeq(reply).Method != "BYE");
         Assert.AreEqual(481, reply.StatusCode);
         Assert.AreEqual(1, h.Ua.DialogCount);
-        // HGW が要求ごとにポートを変えても切れる
-        h.Trunk.From = new System.Net.IPEndPoint(from.Address, 5999);
-        h.Trunk.Deliver(InDialog(invite, ok, "BYE", 104));
-        do reply = await h.Trunk.NextAsync(); while (SipBuild.CSeq(reply).Method != "BYE");
-        Assert.AreEqual(200, reply.StatusCode);
     }
 
     [TestMethod]
