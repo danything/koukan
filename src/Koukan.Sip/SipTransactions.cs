@@ -108,12 +108,16 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
                 user!.OnAck(r);
                 return;
             }
-            tx = new SipServerTransaction(this, key, r.Message, r.From);
             lock (gate)
             {
-                // 別々の branch を流し込まれても溜めすぎない (答えずに捨て、相手の再送に任せる)
-                if (servers.Count >= MaxServerTransactions) return;
-                servers[key] = tx;
+                // 別々の branch を流し込まれても溜めすぎない (トランザクションを作らずに 503 を返す)
+                if (servers.Count >= MaxServerTransactions) tx = null;
+                else servers[key] = tx = new SipServerTransaction(this, key, r.Message, r.From);
+            }
+            if (tx is null)
+            {
+                _ = SendQuietlyAsync(SipBuild.Response(m, 503, SipBuild.NewTag()), r.From);
+                return;
             }
             tx.Begin();
             try
@@ -123,7 +127,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             catch
             {
                 // 答えないまま残さない (最終の応答のタイマーで消える)
-                if (!tx.IsFinal) _ = tx.RespondAsync(SipBuild.Response(m, 500, SipBuild.NewTag()), default).AsTask();
+                _ = RespondQuietlyAsync(tx, 500);
                 throw;
             }
         }
@@ -166,6 +170,17 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
     /// <summary>トランザクションの外で送る (2xx の再送・2xx への ACK)</summary>
     public ValueTask SendAsync(SipMessage message, SipPeer to, CancellationToken ct) =>
         transports.TryGetValue(to.Transport, out var t) ? t.SendAsync(message, to, ct) : throw new IOException($"{to.Transport} のトランスポートが無い");
+
+    static async Task RespondQuietlyAsync(SipServerTransaction tx, int code)
+    {
+        try
+        {
+            if (!tx.IsFinal) await tx.RespondAsync(SipBuild.Response(tx.Request, code, SipBuild.NewTag()), default);
+        }
+        catch (Exception e) when (e is IOException or SocketException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
 
     /// <summary>再送など、失敗しても困らない送り</summary>
     internal async Task SendQuietlyAsync(SipMessage message, SipPeer to)
