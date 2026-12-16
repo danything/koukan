@@ -51,9 +51,16 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     }
 
     /// <summary>登録先 (HGW) への登録を作る。<see cref="SipRegistration.RunAsync"/> で登録し続ける (UDP のトランスポートが要る)</summary>
-    public SipRegistration Register(SipAccount account) => new(this, account, SipRegistrationTimers.Default);
+    public SipRegistration Register(SipAccount account) => Register(account, SipRegistrationTimers.Default);
 
-    internal SipRegistration Register(SipAccount account, SipRegistrationTimers timers) => new(this, account, timers);
+    internal SipRegistration Register(SipAccount account, SipRegistrationTimers timers)
+    {
+        UdpAccount = account;
+        return new(this, account, timers);
+    }
+
+    /// <summary>登録先の資格。UDP の着信の BYE への 401・407 に答える</summary>
+    internal SipAccount? UdpAccount { get; private set; }
 
     static string Key(string callId, string localTag) => callId + "|" + localTag;
 
@@ -91,10 +98,10 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         foreach (var d in all) d.Rebind(peer);
     }
 
-    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所とポート。ほかの相手に通話を切らせない)</summary>
+    /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所。ほかの相手に通話を切らせない。UDP のポートは見ない (HGW が要求ごとに違うポートから送っても切れるように))</summary>
     internal static bool SameSender(SipPeer known, SipPeer p) =>
         p.Transport == known.Transport
-        && (known.ClientCertificate is { } cert ? p.ClientCertificate?.Thumbprint == cert.Thumbprint : p.EndPoint.Equals(known.EndPoint));
+        && (known.ClientCertificate is { } cert ? p.ClientCertificate?.Thumbprint == cert.Thumbprint : p.EndPoint.Address.Equals(known.EndPoint.Address));
 
     internal int DialogCount
     {

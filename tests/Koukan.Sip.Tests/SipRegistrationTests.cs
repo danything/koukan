@@ -75,7 +75,7 @@ public sealed class SipRegistrationTests
         Assert.AreEqual("sip:192.0.2.1", first.RequestUri);
         Assert.AreEqual("<sip:3@192.0.2.1>", first.Headers.Get("To"));
         Assert.AreEqual("<sip:3@127.0.0.1:5070>", first.Headers.Get("Contact"));
-        Assert.AreEqual("3600", first.Headers.Get("Expires"));
+        Assert.AreEqual("300", first.Headers.Get("Expires"));
         Assert.AreEqual(SipDigestResult.Missing, Verify(first));
         h.Udp.Deliver(Challenge(first));
 
@@ -172,6 +172,13 @@ public sealed class SipRegistrationTests
         await d.HangUpAsync(default);
         var bye = await NextRequestAsync(h.Udp);
         Assert.AreEqual((3u, "BYE"), SipBuild.CSeq(bye));
+        // BYE への 401 にも 1 回だけ答える (答えないと外線がつながったまま)
+        h.Udp.Deliver(Challenge(bye));
+        var byeAgain = await NextRequestAsync(h.Udp);
+        Assert.AreEqual((4u, "BYE"), SipBuild.CSeq(byeAgain));
+        Assert.AreEqual(SipDigestResult.Ok, Verify(byeAgain));
+        h.Udp.Deliver(Challenge(byeAgain));
+        Assert.IsNull(await h.Udp.NothingAsync(300));
     }
 
     [TestMethod]
