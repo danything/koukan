@@ -9,7 +9,7 @@ namespace Koukan.Dhcp;
 
 /// <summary>
 /// Linux の NIC 1 つで DHCP を送り受けする。住所の無いうちのブロードキャストは AF_PACKET (IP と UDP の頭は自分で書く) で送り、
-/// 答えは住所の無いうちは AF_PACKET (住所の無い NIC へのユニキャストも見える) と、NIC に縛った UDP の 68 番 (ICMP の到達不能を返さないため) の両方で受ける。
+/// 答えは AF_PACKET (住所の無い NIC へのユニキャストも見える) と、NIC に縛った UDP の 68 番 (ICMP の到達不能を返さないため) の両方で受ける。
 /// サーバへのユニキャスト (延ばす・RELEASE) は UDP で送る。CAP_NET_RAW が要る
 /// </summary>
 public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
@@ -34,7 +34,8 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
         Mac = ParseMac(File.ReadAllText($"/sys/class/net/{interfaceName}/address"));
         packet = Libc.Socket(Libc.AfPacket, Libc.SockDgram | Libc.SockCloexec, BinaryPrimitives.ReverseEndianness((short)EthPIp));
         if (packet < 0) throw Libc.Error("AF_PACKET のソケットを開くの");
-        if (Libc.Bind(packet, LinkAddress(index, null, EthPIp)) < 0)
+        var ll = LinkAddress(index, null);
+        if (Libc.Bind(packet, ll) < 0)
         {
             Libc.Close(packet);
             throw Libc.Error("AF_PACKET のソケットを NIC に付けるの");
@@ -57,26 +58,24 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
     public async ValueTask SendAsync(DhcpMessage message, IPAddress? server, CancellationToken ct)
     {
         var payload = message.Encode();
-        // AF_PACKET で受けるのは住所が無いあいだだけ (住所が付いた後の NIC の IP の流れを全部写さない)。プロトコル 0 で付け直すと受けない
-        if (Libc.Bind(packet, LinkAddress(index, null, message.Broadcast ? EthPIp : (ushort)0)) < 0) throw Libc.Error("AF_PACKET のソケットを付け直すの");
         if (server is not null)
         {
             await udp.SendToAsync(payload, new IPEndPoint(server, DhcpMessage.ServerPort), ct);
             return;
         }
         var frame = Frame(message.ClientAddress, IPAddress.Broadcast, payload);
-        var to = LinkAddress(index, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff], EthPIp);
+        var to = LinkAddress(index, [0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
         if (Libc.SendTo(packet, frame, to) < 0) throw Libc.Error("DHCP のブロードキャスト");
     }
 
     public ValueTask<DhcpMessage> ReceiveAsync(CancellationToken ct) => received.Reader.ReadAsync(ct);
 
     /// <summary>sockaddr_ll (20 バイト)。宛先の MAC があれば入れる</summary>
-    static byte[] LinkAddress(int ifindex, byte[]? mac, ushort protocol)
+    static byte[] LinkAddress(int ifindex, byte[]? mac)
     {
         var a = new byte[20];
         BinaryPrimitives.WriteUInt16LittleEndian(a, Libc.AfPacket);
-        BinaryPrimitives.WriteUInt16BigEndian(a.AsSpan(2), protocol);
+        BinaryPrimitives.WriteUInt16BigEndian(a.AsSpan(2), EthPIp);
         BinaryPrimitives.WriteInt32LittleEndian(a.AsSpan(4), ifindex);
         if (mac is not null)
         {
