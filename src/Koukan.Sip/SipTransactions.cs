@@ -63,7 +63,17 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         try
         {
             await foreach (var r in transport.Received.ReadAllAsync(stop.Token))
-                Dispatch(r);
+            {
+                // 上 (UA) の失敗で受け取りを止めない
+                try
+                {
+                    Dispatch(r);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    Report(e);
+                }
+            }
         }
         catch (OperationCanceledException)
         {
@@ -82,7 +92,11 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             lock (gate) servers.TryGetValue(key, out tx);
             if (tx is not null)
             {
-                if (m.Method == "ACK") tx.OnAck();
+                // Accepted (2xx の後) に同じ branch で来た ACK は UA へ (RFC 6026 の 7.1)
+                if (m.Method == "ACK")
+                {
+                    if (!tx.OnAck()) user!.OnAck(r);
+                }
                 else tx.OnRetransmit();
                 return;
             }
@@ -160,6 +174,11 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             if (clients.GetValueOrDefault(key) == tx) clients.Remove(key);
     }
 
+    /// <summary>上 (UA) のコールバックやタイマーの中で出た例外 (ログに書く)</summary>
+    public event Action<Exception>? Error;
+
+    internal void Report(Exception e) => Error?.Invoke(e);
+
     internal int Count
     {
         get
@@ -178,6 +197,10 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
+        }
+        catch (Exception e)
+        {
+            Report(e);
         }
     }
 
@@ -204,6 +227,10 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
+        }
+        catch (Exception e)
+        {
+            Report(e);
         }
     }
 
@@ -307,22 +334,37 @@ internal sealed class SipServerTransaction
         if (resend is not null) _ = layer.SendQuietlyAsync(resend, Peer);
     }
 
-    internal void OnAck()
+    /// <summary>3xx〜6xx への ACK なら吸って true。Accepted (2xx の後) なら false (UA へ渡す)</summary>
+    internal bool OnAck()
     {
         lock (gate)
         {
-            if (state != State.Completed) return;
+            if (state == State.Accepted) return false;
+            if (state != State.Completed) return true;
             state = State.Confirmed;
         }
-        timers.Cancel();
+        StopTimers();
         // タイマー I
         _ = layer.AfterAsync(Reliable ? TimeSpan.Zero : layer.Timers.T4, layer.Stopping, Terminate);
+        return true;
+    }
+
+    void StopTimers()
+    {
+        try
+        {
+            timers.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     void Terminate()
     {
         lock (gate) state = State.Terminated;
         layer.Remove(key, this);
+        timers.Dispose();
     }
 }
 
@@ -394,6 +436,7 @@ internal sealed class SipClientTransaction
             state = State.Terminated;
         }
         layer.Remove(key, this);
+        timers.Dispose();
         onFailed();
     }
 
@@ -411,7 +454,7 @@ internal sealed class SipClientTransaction
                 case State.Calling or State.Proceeding when code < 200:
                     state = State.Proceeding;
                     // INVITE は 1xx で再送をやめる (タイマー A)。B も Calling のときだけ
-                    if (IsInvite) timers.Cancel();
+                    if (IsInvite) StopTimers();
                     pass = true;
                     break;
                 case State.Calling or State.Proceeding when IsInvite && code < 300:
@@ -421,10 +464,10 @@ internal sealed class SipClientTransaction
                     pass = true;
                     break;
                 case State.Calling or State.Proceeding:
-                    // INVITE はタイマー D、ほかはタイマー K
+                    // INVITE はタイマー D (32 秒 = 既定の 64*T1)、ほかはタイマー K
                     state = State.Completed;
                     if (IsInvite) sendAck = ack = AckFor(response);
-                    terminateIn = Reliable ? TimeSpan.Zero : IsInvite ? TimeSpan.FromSeconds(32) : t.T4;
+                    terminateIn = Reliable ? TimeSpan.Zero : IsInvite ? t.Timeout : t.T4;
                     pass = true;
                     break;
                 case State.Accepted when code is >= 200 and < 300:
@@ -438,7 +481,7 @@ internal sealed class SipClientTransaction
         }
         if (terminateIn is { } wait)
         {
-            timers.Cancel();
+            StopTimers();
             _ = layer.AfterAsync(wait, layer.Stopping, Terminate);
         }
         if (sendAck is not null) _ = layer.SendQuietlyAsync(sendAck, Peer);
@@ -459,9 +502,21 @@ internal sealed class SipClientTransaction
         return a;
     }
 
+    void StopTimers()
+    {
+        try
+        {
+            timers.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     void Terminate()
     {
         lock (gate) state = State.Terminated;
         layer.Remove(key, this);
+        timers.Dispose();
     }
 }

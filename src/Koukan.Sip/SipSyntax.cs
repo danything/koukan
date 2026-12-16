@@ -151,7 +151,14 @@ internal static partial class SipSyntax
         }
         else
         {
-            var lt = s.IndexOf('<');
+            // 引用符の中の '<' (+sip.instance="<urn:...>" など) は数えない
+            var lt = -1;
+            for (var j = 0; j < s.Length && lt < 0; j++)
+            {
+                if (s[j] == '"') j = SkipQuoted(s, j);
+                if (j < 0) return null;
+                if (s[j] == '<') lt = j;
+            }
             if (lt >= 0)
             {
                 var name = s[..lt].Trim();

@@ -105,6 +105,42 @@ public sealed class SipTransactionTests
         // 2xx への ACK は別の branch で、ダイアログ (UA) へ行く
         t.Deliver(Request("ACK", "z9hG4bK4", toTag: ";tag=t1"));
         Assert.AreEqual("ACK", (await Read(user.Acks)).Message.Method);
+        // INVITE と同じ branch の ACK (規格に沿わない機器) も UA へ
+        t.Deliver(Request("ACK", "z9hG4bK3", toTag: ";tag=t1"));
+        Assert.AreEqual("ACK", (await Read(user.Acks)).Message.Method);
+    }
+
+    [TestMethod]
+    public async Task 上が投げても受け取りを続け終わったトランザクションは消える()
+    {
+        var transport = new FakeTransport();
+        await using var layer = new SipTransactionLayer([transport], Fast);
+        var errors = Channel.CreateUnbounded<Exception>();
+        layer.Error += e => errors.Writer.TryWrite(e);
+        var user = new User();
+        var throwOnce = true;
+        layer.Start(new Throwing(user, () => throwOnce && !(throwOnce = false)));
+        transport.Deliver(Request("OPTIONS", "z9hG4bK6"));
+        Assert.IsInstanceOfType<InvalidOperationException>(await Read(errors));
+        transport.Deliver(Request("OPTIONS", "z9hG4bK7"));
+        var tx = await Read(user.Requests);
+        await tx.RespondAsync(SipBuild.Response(tx.Request, 200), default);
+        // タイマー J (64*T1) の後に消える。投げた 1 つ目は応答が無いまま残る
+        await Task.Delay(Fast.Timeout * 2, TestContext.CancellationToken);
+        Assert.AreEqual(1, layer.Count);
+    }
+
+    sealed class Throwing(User inner, Func<bool> shouldThrow) : ISipTransactionUser
+    {
+        public void OnRequest(SipServerTransaction tx)
+        {
+            if (shouldThrow()) throw new InvalidOperationException("壊れた UA");
+            inner.OnRequest(tx);
+        }
+
+        public void OnAck(SipReceived ack) => inner.OnAck(ack);
+
+        public void OnStrayResponse(SipReceived response) => inner.OnStrayResponse(response);
     }
 
     [TestMethod]

@@ -83,6 +83,14 @@ public sealed class SipWireTests
     }
 
     [TestMethod]
+    public void 引用符の中の山かっこは名前と住所の区切りにしない()
+    {
+        var a = SipSyntax.ParseNameAddr("sip:201@10.0.0.2;+sip.instance=\"<urn:uuid:1>\"")!;
+        Assert.AreEqual("sip:201@10.0.0.2", a.Uri);
+        Assert.AreEqual("<urn:uuid:1>", a.Params.Get("+sip.instance"));
+    }
+
+    [TestMethod]
     public void URI_のユーザーをエスケープから戻す()
     {
         var m = Torture("esc01")!;
