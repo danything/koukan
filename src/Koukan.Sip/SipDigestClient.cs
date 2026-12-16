@@ -46,8 +46,10 @@ internal static class SipDigestClient
     public static (string Name, string Value)? Authorize(SipMessage response, string method, string uri, SipAccount account)
     {
         var proxy = response.StatusCode == 407;
-        if (response.Headers.Get(proxy ? "Proxy-Authenticate" : "WWW-Authenticate") is not { } challenge
-            || Answer(challenge, method, uri, account.User, account.Password()) is not { } value) return null;
-        return (proxy ? "Proxy-Authorization" : "Authorization", value);
+        // 問いが並んでいれば (SHA-256 と MD5 など)、答えられる最初のもの
+        var password = account.Password();
+        return response.Headers.GetAll(proxy ? "Proxy-Authenticate" : "WWW-Authenticate")
+            .Select(challenge => Answer(challenge, method, uri, account.User, password)).FirstOrDefault(v => v is not null) is { } value
+            ? (proxy ? "Proxy-Authorization" : "Authorization", value) : null;
     }
 }

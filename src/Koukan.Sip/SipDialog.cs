@@ -93,7 +93,8 @@ internal sealed class SipDialog : ISipDialog
         var localTag = SipBuild.NewTag();
         var display = i.FromDisplayName is { } name ? SipUserAgent.Quote(name) + " " : "";
         var d = new SipDialog(ua, transport, i.To, SipBuild.NewCallId(), localTag,
-            $"{display}<sip:{i.FromUser}@{transport.Host}>;tag={localTag}", $"<{i.RequestUri}>", i.RequestUri)
+            // HGW へは登録と同じ名乗り (sip:内線番号@HGW)
+            $"{display}<sip:{i.FromUser}@{i.Account?.Host ?? transport.Host}>;tag={localTag}", $"<{i.RequestUri}>", i.RequestUri)
         {
             RemoteUser = SipSyntax.ParseUri(i.RequestUri)?.User ?? "",
             LocalUser = i.FromUser,

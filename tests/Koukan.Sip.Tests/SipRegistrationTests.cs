@@ -167,7 +167,7 @@ public sealed class SipRegistrationTests
         var ack2 = await NextRequestAsync(h.Udp);
         Assert.AreEqual((2u, "ACK"), SipBuild.CSeq(ack2));
 
-        // CANCEL と BYE も同じ CSeq の数え方
+        // BYE も同じ CSeq の数え方
         await d.HangUpAsync(default);
         var bye = await NextRequestAsync(h.Udp);
         Assert.AreEqual((3u, "BYE"), SipBuild.CSeq(bye));
@@ -215,5 +215,63 @@ public sealed class SipRegistrationTests
         Assert.DoesNotContain("qop", value);
         Assert.IsNull(SipDigestClient.Answer("Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256", "REGISTER", "sip:h", "u", "p"));
         Assert.IsNull(SipDigestClient.Answer("Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"", "REGISTER", "sip:h", "u", "p"));
+    }
+
+    [TestMethod]
+    public async Task RetryAfterが短くても決めた待ち時間は待ち書き換えたContactの期限も読む()
+    {
+        await using var h = new Harness();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var run = h.Ua.Register(h.Account, Fast).RunAsync(stop.Token);
+
+        var first = await NextRequestAsync(h.Udp);
+        var busy = SipBuild.Response(first, 503);
+        busy.Headers.Add("Retry-After", "0");
+        h.Udp.Deliver(busy);
+        Assert.IsNull(await h.Udp.NothingAsync(200));
+        var second = await NextRequestAsync(h.Udp);
+
+        // HGW が Contact に transport を足して返しても、その expires (2 秒) を使う
+        var ok = SipBuild.Response(second, 200);
+        ok.Headers.Add("Contact", "<sip:3@127.0.0.1:5070;transport=udp>;expires=2");
+        h.Udp.Deliver(ok);
+        Assert.IsNull(await h.Udp.NothingAsync(700));
+        h.Udp.Deliver(Ok(await NextRequestAsync(h.Udp), 60));
+
+        await stop.CancelAsync();
+        h.Udp.Deliver(Ok(await NextRequestAsync(h.Udp), 0));
+        await run;
+    }
+
+    [TestMethod]
+    public async Task 送り直したINVITEは鳴っている間に切るとCANCELしまた問われたら断られたとする()
+    {
+        await using var h = new Harness();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        cts.CancelAfter(5000);
+        async Task<SipMessage> ReauthorizedAsync(ISipDialog d)
+        {
+            h.Udp.Deliver(Challenge(await NextRequestAsync(h.Udp), 407));
+            SipMessage[] sent = [await NextRequestAsync(h.Udp), await NextRequestAsync(h.Udp)];
+            return sent.Single(m => m.Method == "INVITE");
+        }
+
+        var ringing = await h.Ua.InviteAsync(new SipInvite("sip:0312345678@192.0.2.1", h.Account.Peer, "3", null, "v=0\r\n", h.Account), default);
+        var again = await ReauthorizedAsync(ringing);
+        h.Udp.Deliver(SipBuild.Response(again, 180, "hgw1"));
+        Assert.IsInstanceOfType<SipProvisional>(await ringing.Events.ReadAsync(cts.Token));
+        await ringing.HangUpAsync(default);
+        var cancel = await NextRequestAsync(h.Udp);
+        Assert.AreEqual((2u, "CANCEL"), SipBuild.CSeq(cancel));
+        Assert.AreEqual(SipBuild.TopVia(again).Params.Get("branch"), SipBuild.TopVia(cancel).Params.Get("branch"));
+        h.Udp.Deliver(SipBuild.Response(cancel, 200));
+        h.Udp.Deliver(SipBuild.Response(again, 487, "hgw1"));
+        Assert.AreEqual(new SipEnded(SipEndReason.LocalHangUp), await ringing.Events.ReadAsync(cts.Token));
+        Assert.AreEqual((2u, "ACK"), SipBuild.CSeq(await NextRequestAsync(h.Udp)));
+
+        // 答えてもまた問われたら (パスワードが違う) 答え直さない
+        var refused = await h.Ua.InviteAsync(new SipInvite("sip:0312345678@192.0.2.1", h.Account.Peer, "3", null, "v=0\r\n", h.Account), default);
+        h.Udp.Deliver(Challenge(await ReauthorizedAsync(refused), 407));
+        Assert.AreEqual(new SipEnded(SipEndReason.Rejected, 407), await refused.Events.ReadAsync(cts.Token));
     }
 }

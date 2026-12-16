@@ -40,7 +40,7 @@ public sealed class SipRegistration
     /// <summary>登録できているか</summary>
     public bool Registered { get; private set; }
 
-    /// <summary>止めるまで登録し続ける</summary>
+    /// <summary>止めるまで登録し続ける。止めると登録を消すので、UA を閉じる前にこれの終わりを待つ</summary>
     public async Task RunAsync(CancellationToken ct)
     {
         var failures = 0;
@@ -54,13 +54,16 @@ public sealed class SipRegistration
                 {
                     failures = 0;
                     Set(true, $"期限 {granted} 秒");
-                    wait = TimeSpan.FromSeconds(Math.Max(granted / 2, 1));
+                    // 登録先は求めた期限を延ばせない (RFC 3261 の 10.3)
+                    wait = TimeSpan.FromSeconds(Math.Clamp(granted, 2, RequestedExpires) / 2);
                 }
                 else
                 {
                     failures++;
                     Set(false, reason);
-                    wait = retryAfter ?? Backoff(failures);
+                    // Retry-After が短くても、決めた待ち時間より早くは送らない。長くても 1 日まで
+                    var backoff = Backoff(failures);
+                    wait = retryAfter > backoff ? retryAfter.Value : backoff;
                 }
                 await Task.Delay(wait, ct);
             }
@@ -101,26 +104,21 @@ public sealed class SipRegistration
     async Task<(int? Expires, TimeSpan? RetryAfter, string Reason)> RegisterAsync(int expires, CancellationToken ct)
     {
         (string Name, string Value)? auth = null;
-        for (var attempt = 0; ; attempt++)
+        while (true)
         {
             var request = Request(expires, auth);
             var response = await SendAsync(request, ct);
             if (response is null) return (null, null, "応答がありません");
             var code = response.StatusCode;
             if (code is >= 200 and < 300) return (Granted(response, request) ?? expires, null, "");
-            // 問いには 1 回だけ答える (同じ問いがまた来たらパスワードが違う)
-            if (code is 401 or 407 && attempt == 0 && SipDigestClient.Authorize(response, "REGISTER", request.RequestUri!, account) is { } a)
+            // 問いには 1 回だけ答える (答えてもまた来たらパスワードが違う)
+            if (code is 401 or 407 && auth is null && SipDigestClient.Authorize(response, "REGISTER", request.RequestUri!, account) is { } a)
             {
                 auth = a;
                 continue;
             }
-            if (code == 423 && attempt == 0 && int.TryParse(response.Headers.Get("Min-Expires"), NumberStyles.None, CultureInfo.InvariantCulture, out var min) && min > expires)
-            {
-                expires = min;
-                continue;
-            }
             var retryAfter = int.TryParse(response.Headers.Get("Retry-After")?.Split(';')[0].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var s)
-                ? TimeSpan.FromSeconds(s) : (TimeSpan?)null;
+                ? TimeSpan.FromSeconds(Math.Min(s, 86_400)) : (TimeSpan?)null;
             return (null, retryAfter, $"{code} {response.ReasonPhrase}");
         }
     }
@@ -142,12 +140,14 @@ public sealed class SipRegistration
         return m;
     }
 
-    /// <summary>200 で認められた期限。こちらの Contact の expires、無ければ Expires</summary>
+    /// <summary>200 で認められた期限。こちらの Contact (ユーザー・住所・ポートで見る。1 つだけならそれ) の expires、無ければ Expires</summary>
     static int? Granted(SipMessage ok, SipMessage request)
     {
-        var mine = SipSyntax.ParseNameAddr(request.Headers.Get("Contact")!)!.Uri;
-        foreach (var contact in ok.Headers.GetAll("Contact").SelectMany(SipSyntax.SplitList))
-            if (SipSyntax.ParseNameAddr(contact) is { } c && c.Uri == mine && c.Params.Get("expires") is { } e && int.TryParse(e, NumberStyles.None, CultureInfo.InvariantCulture, out var v))
+        var mine = SipSyntax.ParseUri(SipSyntax.ParseNameAddr(request.Headers.Get("Contact")!)!.Uri)!;
+        var contacts = ok.Headers.GetAll("Contact").SelectMany(SipSyntax.SplitList).Select(SipSyntax.ParseNameAddr).OfType<SipNameAddr>().ToList();
+        foreach (var c in contacts)
+            if ((contacts.Count == 1 || (SipSyntax.ParseUri(c.Uri) is { } u && u.User == mine.User && string.Equals(u.Host, mine.Host, StringComparison.OrdinalIgnoreCase) && u.Port == mine.Port))
+                && int.TryParse(c.Params.Get("expires"), NumberStyles.None, CultureInfo.InvariantCulture, out var v))
                 return v;
         return int.TryParse(ok.Headers.Get("Expires"), NumberStyles.None, CultureInfo.InvariantCulture, out var h) ? h : null;
     }
