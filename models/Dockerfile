@@ -26,3 +26,6 @@ ADD --chmod=644 --checksum=sha256:3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d
 
 # ReazonSpeech の README は許諾の名前だけなので、Apache-2.0 の本文も入れる
 ADD --chmod=644 --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://www.apache.org/licenses/LICENSE-2.0.txt /licenses/reazonspeech-k2-v2/
+
+# 中身はファイルだけで、Pod の image volume は USER を見ない。root で動かさない印 (Trivy DS-0002)。
+USER 65532:65532
