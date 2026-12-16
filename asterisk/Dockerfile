@@ -8,10 +8,15 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45
 
 FROM ${DEBIAN_IMAGE} AS build
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# 写すライブラリのうち GPL・LGPL の jbigkit (GPL-2.0) と libxcrypt (LGPL-2.1) は、入れた版と同じ版のソースも取る
+# (/licenses に入れる。apt が署名で確かめる。同じ段で取るので版がずれない)
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update && apt-get install -y --no-install-recommends \
       build-essential autoconf automake libtool pkg-config curl ca-certificates bzip2 patch \
       libssl-dev libedit-dev libjansson-dev libxml2-dev libsqlite3-dev uuid-dev \
-      libopus-dev libtiff-dev
+      libopus-dev libtiff-dev \
+ && mkdir /debian-source && cd /debian-source \
+ && for p in libjbig0 libcrypt1; do apt-get source --download-only "$(dpkg-query -W -f='${source:Package}=${source:Version}' "$p")"; done
 
 WORKDIR /src
 
@@ -96,7 +101,19 @@ RUN ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
 COPY collect.sh /src/collect.sh
 RUN sh /src/collect.sh /rootfs
 
+# ライセンス (/licenses)。GPL・LGPL のものはソースも入れる: 上で sha256 を確かめた tar と、Asterisk が md5 を確かめた pjproject、
+# 最初の段で取った Debian のソース。ほかは表示だけ
+RUN l=/rootfs/licenses \
+ && mkdir -p "$l/asterisk" "$l/asterisk-opus" "$l/pjproject" "$l/spandsp" "$l/libsrtp" \
+ && cp ../asterisk.tar.gz LICENSE COPYING "$l/asterisk/" \
+ && cp ../asterisk-opus.tar.gz ../asterisk-opus-${OPUS_COMMIT}/LICENSE "$l/asterisk-opus/" \
+ && cp /tmp/pjproject-*.tar.bz2 third-party/pjproject/source/COPYING "$l/pjproject/" \
+ && cp ../spandsp.tar.gz ../spandsp-${SPANDSP_VERSION}/COPYING "$l/spandsp/" \
+ && cp ../libsrtp-${LIBSRTP_VERSION}/LICENSE "$l/libsrtp/" \
+ && cp -r /debian-source "$l/"
+
 FROM ${RUNTIME_IMAGE}
+COPY --from=build /rootfs/licenses /licenses
 COPY --from=build /rootfs/usr /usr
 COPY --from=build --chown=65532:65532 /rootfs/var /var
 COPY --from=build /rootfs/etc /etc

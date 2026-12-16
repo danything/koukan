@@ -182,6 +182,7 @@ RTP と音の扱い:
 
 - 入れるモジュールは要るものだけ (pjsip・SRTP・Opus・G.722・FAX・ARI と外部メディアの WebSocket)。留守電 (app_voicemail) と音のファイルは入れない (留守電は koukan)。chan_sip は無い
 - spandsp と libsrtp もソースから組む。Debian の libsrtp2 は NSS を使い、NSS が実行時に読む部品を distroless に写しきれないので、OpenSSL で組む
+- `/licenses` にライセンスの表示と、GPL・LGPL のもの (Asterisk・pjproject・spandsp・Debian の jbigkit と libxcrypt) のソースを入れる
 - 実行の土台は `gcr.io/distroless/cc-debian13` (nonroot)。組む側の Debian 13 と glibc が同じなので、ldd で拾った共有ライブラリをそのまま写せる。Ubuntu の chiseled は .NET 用の版 (runtime-deps) はあるが、C の汎用の土台は自分で切り出すことになる
 
 ## .NET の決まり
