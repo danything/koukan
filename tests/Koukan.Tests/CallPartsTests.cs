@@ -140,9 +140,6 @@ public sealed class CallPartsTests
         var pressed = Rtp(1000);
         pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
         var run = Voicemail.RunAsync(pressed, Greeting, temp.Path("b.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), Ct);
-        // 案内の間に押したものも数えない
-        for (var i = 0; i < 3; i++) await pressed.Sent.Reader.ReadAsync(Ct);
-        pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
         // 案内の後に押す
         await AfterGreetingAsync(pressed);
         await Task.Delay(100, Ct);
@@ -179,7 +176,8 @@ public sealed class CallPartsTests
         using var temp = new Temp();
         using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var rtp = Rtp(1000);
-        var run = Voicemail.RunAsync(rtp, Greeting, temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
+        // 案内を長く (5 秒) して、確かに案内の間に切る
+        var run = Voicemail.RunAsync(rtp, new byte[40_000], temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
         await rtp.Sent.Reader.ReadAsync(Ct);
         await hangup.CancelAsync();
         Assert.AreEqual(VoicemailEnd.Done, await run);

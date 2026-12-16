@@ -110,7 +110,13 @@ public static class Voicemail
         }
         finally
         {
-            if (bytes is null) File.Delete(path);
+            try
+            {
+                if (bytes is null) File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 }
