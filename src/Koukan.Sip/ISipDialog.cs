@@ -4,7 +4,7 @@ namespace Koukan.Sip;
 
 /// <summary>
 /// SIP の UA (トランザクションとダイアログを持つ)。通話の制御はここと <see cref="IRegistrar"/> だけを使う。
-/// SDP は文字列のまま渡す (読むのは Koukan.Sdp)。HGW への登録と、INVITE の 401・407 に答える認証は段階 4 で足す
+/// SDP は文字列のまま渡す (読むのは Koukan.Sdp)。HGW への登録は <see cref="SipUserAgent.Register"/>
 /// </summary>
 public interface ISipUserAgent
 {
@@ -20,14 +20,15 @@ public interface ISipUserAgent
 /// <param name="FromUser">From のユーザー (かけた人の番号)</param>
 /// <param name="FromDisplayName">From の表示名。無ければ null</param>
 /// <param name="Sdp">申し出</param>
-public sealed record SipInvite(string RequestUri, SipPeer To, string FromUser, string? FromDisplayName, string Sdp);
+/// <param name="Account">401・407 に答える資格 (HGW へ)。無ければ 401・407 は断られたものとして終える</param>
+public sealed record SipInvite(string RequestUri, SipPeer To, string FromUser, string? FromDisplayName, string Sdp, SipAccount? Account = null);
 
 /// <summary>1 つの通話の SIP の側。終わったら <see cref="Events"/> に <see cref="SipEnded"/> を出して閉じる</summary>
 public interface ISipDialog : IAsyncDisposable
 {
     string CallId { get; }
 
-    /// <summary>相手。着信なら From のユーザー (内線からなら認証した内線番号)、発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
+    /// <summary>相手。着信なら P-Asserted-Identity か From のユーザー (内線からなら認証した内線番号)、発信なら <see cref="SipInvite.RequestUri"/> のユーザー</summary>
     string RemoteUser { get; }
 
     string? RemoteDisplayName { get; }

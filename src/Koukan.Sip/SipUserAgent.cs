@@ -50,6 +50,11 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         return ValueTask.FromResult<ISipDialog>(dialog);
     }
 
+    /// <summary>登録先 (HGW) への登録を作る。<see cref="SipRegistration.RunAsync"/> で登録し続ける (UDP のトランスポートが要る)</summary>
+    public SipRegistration Register(SipAccount account) => new(this, account, SipRegistrationTimers.Default);
+
+    internal SipRegistration Register(SipAccount account, SipRegistrationTimers timers) => new(this, account, timers);
+
     static string Key(string callId, string localTag) => callId + "|" + localTag;
 
     void Add(SipDialog d)
