@@ -45,7 +45,7 @@ HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図�
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
 3. `RING_SECONDS` (既定 20 秒。FAX の送り手が諦める前に留守電に出る) で誰も出ないか、全部の内線が断ったら (緊急通報の後を除く。[番号](#番号))、出て留守電にする ([下](#留守電))
 4. FAX は Asterisk が聞き分ける (HGW の endpoint の `fax_detect`。内線と話している間も留守電の間も効く)。聞き分けると channel は dialplan の `fax` へ移って Stasis を出るので、そこで `ReceiveFax(<録音のフォルダ>/fax/${UNIQUEID}.tif)` する。koukan は内線を切る
-5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする。緊急通報の後はその内線だけ切って呼び直す)。koukan が止まっていた間に終わらなかった着信は、次の起動で不在 (FAX は失敗) にし、Stasis に残った channel は切る
+5. 着信の channel が無くなったら、残ったファイルで結果を決めて履歴 (SQLite) に書く。FAX の TIFF があれば FAX、1 秒以上の WAV があれば留守電、内線とつながっていれば応答、どれでもなければ不在 (内線が出てもつなぐ ARI が失敗したら、両方を切って不在にする。緊急通報の後はその内線だけ切って呼び直す)。koukan が止まっていた間に終わらなかった着信は、次の起動で不在 (FAX は失敗) にし、Stasis に残った鳴っている channel は切る
 
 Asterisk との決まり (アプリの名前・ファイルの置き場所・FAX を送る道) は [asterisk.md](asterisk.md#koukan-とつなぐ)。
 

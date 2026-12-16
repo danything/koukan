@@ -33,16 +33,25 @@ public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, Fa
         {
             try
             {
+                // 起動して最初につながるまで。前の koukan が残した鳴っている channel (着信・内線) は誰も扱わないので切る
+                // (相手はかけ直せる)。出ているもの (話している通話・送っている FAX) は残す。
+                // イベントを受け始める前に見るので、これから来る着信は切らない。失敗してもつなぐ (着信を受けるほうが先)
                 if (!swept)
                 {
-                    // 起動して最初の 1 回だけ。前の koukan が残した channel (鳴らし続けている着信など) は誰も扱わないので切る。
-                    // イベントを受け始める前に見るので、これから来る着信は切らない
-                    swept = true;
-                    foreach (var id in await ari.AppChannelsAsync(stoppingToken)) await ari.HangupAsync(id, stoppingToken);
+                    try
+                    {
+                        foreach (var id in await ari.AppChannelsAsync(stoppingToken))
+                            if (await ari.ChannelAsync(id, stoppingToken) is { State: not "Up" }) await ari.HangupAsync(id, stoppingToken);
+                    }
+                    catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                    {
+                        log.LogWarning("残った channel を切れませんでした: {Message}", ex.Message);
+                    }
                 }
                 using var ws = new ClientWebSocket();
                 ws.Options.SetRequestHeader("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{config.User}:{config.Password}")));
                 await ws.ConnectAsync(EventsUri, stoppingToken);
+                swept = true;
                 log.LogInformation("ARI につながりました");
                 backoff = TimeSpan.FromSeconds(1);
                 // 切れている間に終わった着信を片付ける。ARI の失敗ではつなぎ直さない

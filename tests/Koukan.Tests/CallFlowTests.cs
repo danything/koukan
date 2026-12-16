@@ -32,10 +32,10 @@ public sealed class CallFlowTests
     /// <summary>留守電の案内 (μ-law で 0.3 秒)</summary>
     const int GreetingBytes = 2400;
 
-    async Task<Rig> StartAsync(TimeSpan? ring = null, int voicemailMaxSeconds = 180, string[]? leftovers = null)
+    async Task<Rig> StartAsync(TimeSpan? ring = null, int voicemailMaxSeconds = 180, Action<FakeAri>? setup = null)
     {
         var ari = await FakeAri.StartAsync(Ct);
-        ari.AppChannels = leftovers ?? [];
+        setup?.Invoke(ari);
         var host = await AppHost.StartAsync(Ct, c => c with
         {
             Ari = new AriConfig(new Uri(ari.Url + "/"), "ari", "secret", "koukan"),
@@ -369,10 +369,30 @@ public sealed class CallFlowTests
     }
 
     [TestMethod]
-    public async Task 起動したら前のkoukanが残したchannelを切る()
+    public async Task 起動したら前のkoukanが残した鳴っているchannelを切る()
     {
-        await using var rig = await StartAsync(leftovers: ["old1"]);
-        await rig.Ari.WaitForAsync("DELETE /channels/old1", Ct);
+        await using var rig = await StartAsync(setup: ari =>
+        {
+            ari.AppChannels = ["ringing", "talking"];
+            ari.States["ringing"] = "Ring";
+            ari.States["talking"] = "Up";
+        });
+        // WebSocket につなぐ前に切り終えている
+        Assert.Contains("DELETE /channels/ringing", rig.Ari.Requests);
+        Assert.DoesNotContain("DELETE /channels/talking", rig.Ari.Requests);
+    }
+
+    [TestMethod]
+    public async Task つなぎ直したら切れている間に出た内線とつなぐ()
+    {
+        await using var rig = await StartAsync();
+        await rig.Ari.SendAsync(Incoming(), Ct);
+        await rig.Ari.WaitForAsync("POST /channels?endpoint=PJSIP%2F202", Ct);
+        rig.Ari.States["leg-201"] = "Up";
+        await rig.Ari.DropAsync(Ct);
+        await rig.Ari.WaitConnectedAsync(Ct);
+        await rig.Ari.WaitForAsync("POST /bridges/b1/addChannel?channel=in1%2Cleg-201", Ct);
+        Assert.Contains("DELETE /channels/leg-202", rig.Ari.Requests);
     }
 
     [TestMethod]

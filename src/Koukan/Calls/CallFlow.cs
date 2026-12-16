@@ -122,7 +122,7 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
         }
     }
 
-    /// <summary>WebSocket が切れている間に無くなった着信と内線を片付ける (つなぎ直したとき)。ARI の失敗は着信ごとに飲む</summary>
+    /// <summary>WebSocket が切れている間に変わった着信と内線を確かめ直す (つなぎ直したとき)。ARI の失敗は着信ごとに飲む</summary>
     public async Task ResyncAsync(CancellationToken ct)
     {
         await gate.WaitAsync(ct);
@@ -137,8 +137,14 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
                         await FinishAsync(call, ct);
                         continue;
                     }
+                    // 切れている間に無くなった内線と、出た内線 (StasisStart を取り逃がした)
                     foreach (var leg in call.Legs.Keys.ToList())
-                        if (!await ari.ExistsAsync(leg, ct)) await LegGoneAsync(call, leg, ct);
+                    {
+                        if (!call.Legs.ContainsKey(leg)) continue;
+                        var channel = await ari.ChannelAsync(leg, ct);
+                        if (channel is null) await LegGoneAsync(call, leg, ct);
+                        else if (channel.State == "Up" && call.AnsweredLeg is null) await LegAnsweredAsync(leg, call.Id, ct);
+                    }
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -467,17 +473,24 @@ public sealed class CallFlow(AriClient ari, CallLog calls, CallFlowConfig config
             await media.DisposeAsync();
         }
 
-        // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)
-        calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        // FAX は内線が出た後にも来る
-        var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
-        var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
-        if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
-        else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
-        else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
-        else if (call.Voicemail) calls.SetOutcome(call.Id, Outcomes.Missed);
-        // 知らせ (Web Push) は待たない (次のイベントを止めない)
-        if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+        // 履歴を先に閉じる (片付けの ARI が失敗しても残らないように)。DB が失敗しても内線は片付ける (緊急通報の後の内線は鳴り続ける)
+        try
+        {
+            calls.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            // FAX は内線が出た後にも来る
+            var fax = new FileInfo(Path.Combine(config.SpoolDir, FaxFile(call.Id)));
+            var voicemail = new FileInfo(Path.Combine(config.SpoolDir, VoicemailFile(call.Id)));
+            if (fax.Exists && fax.Length > 0) calls.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
+            else if (call.Fax) calls.SetOutcome(call.Id, Outcomes.FaxFailed);
+            else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) calls.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
+            else if (call.Voicemail) calls.SetOutcome(call.Id, Outcomes.Missed);
+            // 知らせ (Web Push) は待たない (次のイベントを止めない)
+            if (calls.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("着信 {Id} の履歴を閉じられませんでした: {Message}", call.Id, ex.Message);
+        }
 
         try
         {

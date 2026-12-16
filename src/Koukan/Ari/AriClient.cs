@@ -65,10 +65,14 @@ public sealed class AriClient(HttpClient http, AriConfig config)
     public async Task HangupAsync(string channel, CancellationToken ct) => (await Send(HttpMethod.Delete, $"channels/{Id(channel)}", ct, allowNotFound: true)).Dispose();
 
     /// <summary>channel がまだあるか</summary>
-    public async Task<bool> ExistsAsync(string channel, CancellationToken ct)
+    public async Task<bool> ExistsAsync(string channel, CancellationToken ct) => await ChannelAsync(channel, ct) is not null;
+
+    /// <summary>channel のいま (state など)。もう無い (404) なら null</summary>
+    public async Task<Channel?> ChannelAsync(string channel, CancellationToken ct)
     {
         using var res = await Send(HttpMethod.Get, $"channels/{Id(channel)}", ct, allowNotFound: true);
-        return res.StatusCode != HttpStatusCode.NotFound;
+        return res.StatusCode == HttpStatusCode.NotFound ? null
+            : await res.Content.ReadFromJsonAsync(AriJson.Default.Channel, ct) ?? throw new HttpRequestException("ARI が channel を返しませんでした");
     }
 
     /// <summary>アプリにいる channel。アプリがまだ無い (404) なら空</summary>
