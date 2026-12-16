@@ -24,10 +24,11 @@ public sealed partial class PushJson : JsonSerializerContext;
 /// <summary>購読している全部の端末に Web Push を送る。もう無い購読 (404・410) は消す</summary>
 public sealed class PushSender(HttpClient http, PushStore store, Config config, ILogger<PushSender> log)
 {
-    /// <summary>着信の結果が決まったとき。留守電と FAX (受けた・送った) だけ知らせる</summary>
+    /// <summary>着信の結果が決まったとき。留守電と FAX (受けた・送った) だけ知らせる。文字起こしがあれば 1 行目 (60 字まで) を付ける</summary>
     public Task NotifyAsync(Call call, CancellationToken ct)
     {
         var who = Slices.Format.Who(call);
+        if (call.Transcript?.Split('\n')[0] is { Length: > 0 } line) who += "\n" + line[..Math.Min(line.Length, 60)];
         return call.Outcome switch
         {
             Outcomes.Voicemail => SendAsync(new PushMessage("留守電", who, "/voicemail"), ct),

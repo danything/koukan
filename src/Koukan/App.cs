@@ -7,6 +7,7 @@ using Koukan.Fax;
 using Koukan.Media;
 using Koukan.Push;
 using Koukan.Services;
+using Koukan.Transcription;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace Koukan;
@@ -47,6 +48,9 @@ public static class App
             builder.Services.AddSingleton(_ => FaxRenderer.Self());
             builder.Services.AddSingleton<FaxSender>();
             builder.Services.AddHostedService<AriEvents>();
+            // モデルは chart が image volume で /models に付ける (docs/architecture.md の「文字起こし」)
+            builder.Services.AddSingleton(sp => new Transcriber(sp.GetRequiredService<CallLog>(), config.Calls.SpoolDir, "/models", TranscribeProcess.Self(), sp.GetRequiredService<ILogger<Transcriber>>()));
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<Transcriber>());
         }
         // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
         builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
@@ -59,7 +63,14 @@ public static class App
         else
         {
             var push = app.Services.GetRequiredService<PushSender>();
-            app.Services.GetRequiredService<CallFlow>().Completed += call => push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
+            var transcriber = app.Services.GetRequiredService<Transcriber>();
+            app.Services.GetRequiredService<CallFlow>().Completed += async call =>
+            {
+                // 留守電と FAX の知らせは、文字起こしの 1 行目を 30 秒まで待って付ける
+                transcriber.Enqueue(call);
+                call.Transcript = await transcriber.FirstLineAsync(call.Id, TimeSpan.FromSeconds(30), app.Lifetime.ApplicationStopping);
+                await push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
+            };
             app.Services.GetRequiredService<FaxSender>().Completed += call => push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
         }
         app.Use((http, next) =>

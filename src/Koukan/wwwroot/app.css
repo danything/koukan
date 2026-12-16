@@ -364,6 +364,19 @@ a.item:focus-visible {
   margin-top: var(--dp-space-2);
 }
 
+/* 文字起こし。行の区切りはそのまま出す。FAX の一覧では 3 行まで (全部は PDF で読む) */
+.transcript {
+  margin: var(--dp-space-2) 0 0;
+  white-space: pre-line;
+}
+
+.transcript.clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 /* 空の状態。一覧の場所の真ん中に、太字の一言と控えた字の案内。まだ何も無いので見せる画面の光を敷く */
 .empty-state {
   display: flex;

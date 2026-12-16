@@ -45,6 +45,8 @@ public static class Migrations
         ALTER TABLE call ADD COLUMN pages INTEGER;
         ALTER TABLE call ADD COLUMN error TEXT;
         """,
+        // 版 4: 留守電と受けた FAX を文字にしたもの
+        "ALTER TABLE call ADD COLUMN transcript TEXT;",
     ];
 
     public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");
