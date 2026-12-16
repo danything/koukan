@@ -36,8 +36,9 @@ koukan をひかり電話につなぐときの、電気通信事業法まわり�
 
 段階 5 ([設計](architecture.md#段階-5-ひかり電話に直接つなぐ)) では、koukan が ONU に直接つながる自営端末になる。認定品でないので、NTT の適合検査に合格するまで使わない ([NTT 東](https://www.ntt-east.co.jp/tekigou/gaiyou.html))。
 
-- 自営端末の適合検査は、接続請求書兼適合検査申請書 ([固定電話端末用](https://www.ntt-east.co.jp/tekigou/pdf/tekigou_kotei.pdf)) に、端末設備等規則の条ごとの適合を自分で書いて出す。現品の検査や測定データを求められることがある
-- ソフトフォン適合検査は、ソフトを配る人が配る前に受けるもの ([NTT 東](https://www.ntt-east.co.jp/tekigou/s_gaiyou.html))。合格したソフトは公示され、使う人ごとの検査が要らなくなる
-- 汎用の機械で動く koukan をどちらで受けるかは、NTT の事前相談で聞く ([窓口](https://www.ntt-east.co.jp/tekigou/s_scheme.html))
-- 光コラボの光電話は、契約先の約款で自前の機器をつなげるかと、申請書の「契約者」の欄に誰が入るかを確かめる
-- ソフトフォン適合検査の記入要領 ([NTT 東](https://www.ntt-east.co.jp/tekigou/pdf/s_kinyu.pdf)) に試験の中身がある。自営端末の検査でも同じ測定を出せるようにしておく
+- 受けるのは固定電話端末の適合検査 (接続請求書兼適合検査申請書 ([固定電話端末用](https://www.ntt-east.co.jp/tekigou/pdf/tekigou_kotei.pdf))。費用は無料 ([NTT 東](https://www.ntt-east.co.jp/tekigou/scheme.html)))。端末設備等規則の条ごとの適合を自分で書いて出す。現品の検査や測定データを求められることがある
+- ソフトフォン適合検査 ([NTT 東](https://www.ntt-east.co.jp/tekigou/s_gaiyou.html)) は、ソフトを配る人が配る前に受けるもので、協力機関の確認 (有料) と、配る側の仕組み (動かない機械への入れ込みを防ぐ・入れ込むものの改ざんを防ぐ・使う数を管理するか遠くから止める) が要る。家で 1 つ動かす koukan には合わない
+- 汎用の機械のソフトを上の様式で受けてもらえるかは、事前相談で聞く ([窓口](https://www.ntt-east.co.jp/tekigou/s_scheme.html))。公示されたソフトフォンには汎用のサーバーで動くものもあり、ソフトだから受けられないという決まりは無い
+- 回線の設備は NTT 東のもので、検査も NTT 東。申請書は申請者と契約者を別の欄に書く。光コラボの契約者が NTT 東へ直接申し込めるかは、事前相談と契約先に聞く
+- en光 の約款は自営端末の言葉を定めるが、つなぐ手続きの条は無い。重要事項説明は「HGW 又は同様の機能のある機器が必要」とする。自前の機器でよいかは契約先に聞く
+- 試験の中身は記入要領 ([NTT 東](https://www.ntt-east.co.jp/tekigou/pdf/s_kinyu.pdf)) に合わせる。通話でない音の送出電力 (32 条の 8、別表第五号の -3 dBm) は検査で測る
