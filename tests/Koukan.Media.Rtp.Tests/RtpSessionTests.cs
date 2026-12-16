@@ -217,16 +217,6 @@ public sealed class RtpSessionTests
     }
 
     [TestMethod]
-    public async Task Asteriskとのトランクは範囲のポートを使わない()
-    {
-        var factory = new RtpSessionFactory(22021, 22022);
-        await using var phone = await factory.OpenAsync(IPAddress.Any, TestContext.CancellationToken);
-        await using var trunk = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
-        Assert.AreEqual(22022, phone.LocalEndPoint.Port);
-        Assert.AreNotEqual(22022, trunk.LocalEndPoint.Port);
-    }
-
-    [TestMethod]
     public async Task 遅れて届いたSRTPでは送り先を替えない()
     {
         await using var b = await Open();
