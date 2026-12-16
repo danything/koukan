@@ -21,7 +21,7 @@ public sealed class ConfigTests
         using var temp = new Temp();
         var path = temp.Path("lease");
         var lease = new Dhcp.DhcpLease(System.Net.IPAddress.Parse("192.0.2.2"), 30, System.Net.IPAddress.Parse("192.0.2.1"), TimeSpan.FromHours(4), TimeSpan.FromHours(2), TimeSpan.FromHours(3),
-            null, [], [System.Net.IPAddress.Parse("192.0.2.9")], [], "0300000000", [], "ngn.test");
+            null, [], [System.Net.IPAddress.Parse("192.0.2.9")], "0300000000", "ngn.test");
         LineLease.Write(path, LineDhcp.Values(lease));
         var env = new Dictionary<string, string>(Full) { ["LINE"] = "ngn", ["NGN_LEASE_FILE"] = path, ["SIP_ADDRESS"] = "192.168.1.10", ["NGN_DOMAIN"] = "override.test" };
         var read = LineLease.Wait(env.GetValueOrDefault, TestContext.CancellationToken)!;

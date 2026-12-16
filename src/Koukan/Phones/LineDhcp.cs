@@ -11,18 +11,20 @@ public static class LineDhcp
 {
     public const string Command = "dhcp";
 
-    public const string DefaultLeaseFile = "/run/koukan-line/lease";
-
     public static int Run()
     {
         using var logs = LoggerFactory.Create(b => b.AddSimpleConsole(o => o.SingleLine = true));
         var log = logs.CreateLogger("Koukan.LineDhcp");
         if (Environment.GetEnvironmentVariable("NGN_INTERFACE") is not { Length: > 0 } name)
         {
-            log.LogError("NGN_INTERFACE (ONU の側の NIC の名前) がありません");
+            log.LogError("NGN_INTERFACE (ONU の側の NIC のカーネルの名前) がありません");
             return 2;
         }
-        var path = Environment.GetEnvironmentVariable("NGN_LEASE_FILE") is { Length: > 0 } p ? p : DefaultLeaseFile;
+        if (Environment.GetEnvironmentVariable("NGN_LEASE_FILE") is not { Length: > 0 } path)
+        {
+            log.LogError("NGN_LEASE_FILE (koukan に値を渡すファイル) がありません");
+            return 2;
+        }
         // 前に落ちたときの古い値を koukan に読ませない (住所はこの後で消す)
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.Delete(path);
@@ -32,7 +34,7 @@ public static class LineDhcp
         try
         {
             using var transport = new LinuxDhcpTransport(name);
-            using var host = new NetlinkHost(transport.InterfaceIndex);
+            using var host = new NetlinkHost(name, transport.InterfaceIndex);
             var client = new DhcpClient(transport, host, transport.Mac, TimeProvider.System);
             client.Log += m => log.LogInformation("{Message}", m);
             client.Bound += lease =>
