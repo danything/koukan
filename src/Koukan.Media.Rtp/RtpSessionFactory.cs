@@ -25,13 +25,14 @@ public sealed class RtpSessionFactory : IRtpSessionFactory
 
     public ValueTask<IRtpSession> OpenAsync(IPAddress localAddress, CancellationToken ct)
     {
-        // 0 は OS が空いているポートを選ぶ
-        var count = IPAddress.IsLoopback(localAddress) ? 1 : _count;
-        var start = Interlocked.Increment(ref _cursor);
+        // ループバックは 1 回だけ、ポート 0 (OS が空いているポートを選ぶ) で開く
+        var loopback = IPAddress.IsLoopback(localAddress);
+        var count = loopback ? 1 : _count;
+        var start = loopback ? 0 : Interlocked.Increment(ref _cursor);
         for (var i = 0; i < count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var port = IPAddress.IsLoopback(localAddress) ? 0 : _first + (int)((uint)(start + i) % (uint)count) * 2;
+            var port = loopback ? 0 : _first + (int)((uint)(start + i) % (uint)count) * 2;
             var socket = new Socket(localAddress.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
             try
             {
