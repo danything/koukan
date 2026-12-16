@@ -390,8 +390,8 @@ internal sealed class SipDialog : ISipDialog
             else
             {
                 remoteCseq = number;
-                // 内線がつなぎ直したら、新しいつながりへ送る
-                peer = tx.Peer;
+                // 内線がつなぎ直したら、新しいつながりへ送る (UDP は送り元のポートが変わっても宛先を変えない)
+                if (tx.Peer.ConnectionId is not null) peer = tx.Peer;
             }
         }
         if (number == 0)
@@ -538,7 +538,7 @@ internal sealed class SipDialog : ISipDialog
                 if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
                 routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
                 // 内線がつなぎ直して別のつながりで答えたら、そちらへ送る
-                if (SipUserAgent.SameSender(peer, received.From)) peer = received.From;
+                if (received.From.ConnectionId is not null && SipUserAgent.SameSender(peer, received.From)) peer = received.From;
                 ack = ack2xx = Ack(null);
                 first = true;
                 // 切った後に届いた 2xx は ACK してから BYE で切る
