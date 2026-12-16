@@ -1,0 +1,577 @@
+using System.Diagnostics;
+using System.Text;
+using System.Threading.Channels;
+
+namespace Koukan.Sip;
+
+/// <summary>1 つの通話のダイアログ (RFC 3261 の 12 章〜15 章)。着信 (UAS) と発信 (UAC) の両方</summary>
+internal sealed class SipDialog : ISipDialog
+{
+    enum State { Early, Confirmed, Ended }
+
+    readonly SipUserAgent ua;
+    readonly SipTransactionLayer layer;
+    readonly ISipTransport transport;
+    readonly Channel<SipDialogEvent> events = Channel.CreateUnbounded<SipDialogEvent>();
+    readonly Lock gate = new();
+    readonly TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    State state = State.Early;
+
+    /// <summary>こちらの側 (送る要求の From。tag つき)</summary>
+    readonly string localHeader;
+
+    /// <summary>相手の側 (送る要求の To。tag が分かったら tag つき)</summary>
+    string remoteHeader;
+    string remoteTarget;
+    List<string> routeSet = [];
+    uint localCseq = 1;
+    uint remoteCseq;
+    SipPeer peer;
+
+    /// <summary>送った 2xx への ACK を待つ (着信の 200 と re-INVITE の 200)</summary>
+    TaskCompletionSource<bool>? ackWait;
+    uint ackCseq;
+    SipServerTransaction? reoffer;
+
+    // 発信
+    SipMessage? invite;
+    SipClientTransaction? inviteTx;
+    bool provisional;
+    bool cancelRequested;
+    bool cancelSent;
+    SipMessage? ack2xx;
+
+    SipDialog(SipUserAgent ua, ISipTransport transport, SipPeer peer, string callId, string localTag, string localHeader, string remoteHeader, string remoteTarget)
+    {
+        this.ua = ua;
+        layer = ua.Layer;
+        this.transport = transport;
+        this.peer = peer;
+        CallId = callId;
+        LocalTag = localTag;
+        this.localHeader = localHeader;
+        this.remoteHeader = remoteHeader;
+        this.remoteTarget = remoteTarget;
+    }
+
+    /// <summary>届いた INVITE から (認証は済ませてある)</summary>
+    public static SipDialog Incoming(SipUserAgent ua, SipServerTransaction tx, string? extension)
+    {
+        var r = tx.Request;
+        var from = SipSyntax.ParseNameAddr(r.Headers.Get("From")!)!;
+        var localTag = SipBuild.NewTag();
+        var contact = SipSyntax.ParseNameAddr(SipSyntax.SplitList(r.Headers.Get("Contact")!)[0])!;
+        return new SipDialog(ua, ua.Layer.Transport(tx.Peer.Transport), tx.Peer, r.Headers.Get("Call-ID")!, localTag,
+            r.Headers.Get("To")! + ";tag=" + localTag, r.Headers.Get("From")!, contact.Uri)
+        {
+            InviteTransaction = tx,
+            remoteCseq = SipBuild.CSeq(r).Number,
+            routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList)],
+            RemoteUser = extension ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
+            RemoteDisplayName = from.DisplayName,
+            LocalUser = SipSyntax.ParseUri(r.RequestUri!)?.User ?? "",
+            RemoteSdp = Encoding.UTF8.GetString(r.Body.Span),
+        };
+    }
+
+    /// <summary>送る INVITE から (<see cref="Start"/> で送る)</summary>
+    public static SipDialog Outgoing(SipUserAgent ua, SipInvite i)
+    {
+        var transport = ua.Layer.Transport(i.To.Transport);
+        var localTag = SipBuild.NewTag();
+        var display = i.FromDisplayName is { } name ? SipUserAgent.Quote(name) + " " : "";
+        var d = new SipDialog(ua, transport, i.To, SipBuild.NewCallId(), localTag,
+            $"{display}<sip:{i.FromUser}@{transport.Host}>;tag={localTag}", $"<{i.RequestUri}>", i.RequestUri)
+        {
+            RemoteUser = SipSyntax.ParseUri(i.RequestUri)?.User ?? "",
+            LocalUser = i.FromUser,
+        };
+        var m = d.NewRequest("INVITE", 1);
+        m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
+        m.Headers.Add("Allow", SipUserAgent.Allow);
+        m.Headers.Add("Content-Type", "application/sdp");
+        m.Body = SipUserAgent.Body(i.Sdp);
+        d.invite = m;
+        return d;
+    }
+
+    public string CallId { get; }
+
+    public string LocalTag { get; }
+
+    public string RemoteUser { get; private init; } = "";
+
+    public string? RemoteDisplayName { get; private init; }
+
+    public string LocalUser { get; private init; } = "";
+
+    public SipPeer Peer
+    {
+        get
+        {
+            lock (gate) return peer;
+        }
+    }
+
+    public string? RemoteSdp { get; private init; }
+
+    public ChannelReader<SipDialogEvent> Events => events.Reader;
+
+    /// <summary>着信の INVITE のトランザクション (CANCEL で探す)</summary>
+    internal SipServerTransaction? InviteTransaction { get; private init; }
+
+    /// <summary>答えていない re-INVITE (CANCEL で探す)</summary>
+    internal SipServerTransaction? Reoffer
+    {
+        get
+        {
+            lock (gate) return reoffer;
+        }
+    }
+
+    /// <summary>ダイアログの要求が、同じ相手 (TLS なら同じクライアント証明書) から来たか</summary>
+    internal bool SamePeer(SipPeer p)
+    {
+        lock (gate) return SipUserAgent.SameSender(peer, p);
+    }
+
+    SipMessage NewRequest(string method, uint cseq, string? to = null)
+    {
+        var m = new SipMessage { Method = method, RequestUri = remoteTarget };
+        m.Headers.Add("Via", SipUserAgent.Via(transport));
+        m.Headers.Add("Max-Forwards", "70");
+        foreach (var route in routeSet) m.Headers.Add("Route", route);
+        m.Headers.Add("From", localHeader);
+        m.Headers.Add("To", to ?? remoteHeader);
+        m.Headers.Add("Call-ID", CallId);
+        m.Headers.Add("CSeq", $"{cseq} {method}");
+        return m;
+    }
+
+    void Emit(SipDialogEvent e)
+    {
+        lock (gate)
+            if (state != State.Ended) events.Writer.TryWrite(e);
+    }
+
+    /// <summary>終える (<see cref="SipEnded"/> を出して閉じる)。前の状態を返す (もう終わっていたら Ended)。earlyOnly なら Early のときだけ終える</summary>
+    State End(SipEndReason reason, int? code = null, bool earlyOnly = false)
+    {
+        State was;
+        SipServerTransaction? pendingReoffer;
+        bool waitingAck;
+        lock (gate)
+        {
+            was = state;
+            if (was == State.Ended || (earlyOnly && was != State.Early)) return was;
+            state = State.Ended;
+            pendingReoffer = reoffer;
+            reoffer = null;
+            waitingAck = ackWait is { Task.IsCompleted: false };
+            events.Writer.TryWrite(new SipEnded(reason, code));
+            events.Writer.TryComplete();
+        }
+        ended.TrySetResult();
+        // 2xx への ACK を待っている間は、ACK が届くように残す (WaitAckAsync が消す)
+        if (!waitingAck) ua.Remove(this);
+        // 答えていない INVITE (着信の最初のものと re-INVITE) を残さない
+        if (pendingReoffer is not null) _ = SipTransactionLayer.RespondQuietlyAsync(pendingReoffer, 487);
+        if (InviteTransaction is { } tx && was == State.Early) _ = RespondQuietlyAsync(tx, 487);
+        return was;
+    }
+
+    /// <summary>相手の側で終わった。鳴らしている発信は INVITE のトランザクションも捨てる (1xx の後は時間切れが無い)</summary>
+    void EndRemotely(SipEndReason reason)
+    {
+        if (End(reason) == State.Early) inviteTx?.Abandon();
+    }
+
+    async Task RespondQuietlyAsync(SipServerTransaction tx, int code)
+    {
+        try
+        {
+            if (!tx.IsFinal) await tx.RespondAsync(InviteResponse(tx, code), layer.Stopping);
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or System.Net.Sockets.SocketException)
+        {
+        }
+    }
+
+    // ---- 着信 (UAS) ----
+
+    SipMessage InviteResponse(SipServerTransaction tx, int code, string? sdp = null)
+    {
+        var m = SipBuild.Response(tx.Request, code, LocalTag);
+        if (code < 300)
+        {
+            foreach (var rr in tx.Request.Headers.GetAll("Record-Route")) m.Headers.Add("Record-Route", rr);
+            m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+        }
+        if (sdp is not null)
+        {
+            m.Headers.Add("Allow", SipUserAgent.Allow);
+            m.Headers.Add("Content-Type", "application/sdp");
+            m.Body = SipUserAgent.Body(sdp);
+        }
+        return m;
+    }
+
+    SipServerTransaction IncomingTx() => InviteTransaction ?? throw new InvalidOperationException("着信ではない");
+
+    public async ValueTask RingAsync(CancellationToken ct)
+    {
+        var tx = IncomingTx();
+        lock (gate)
+            if (state != State.Early || tx.IsFinal) return;
+        try
+        {
+            await tx.RespondAsync(InviteResponse(tx, 180), ct);
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            // CANCEL か AcceptAsync と行き違ってもう最終の応答を返した、かつながりが切れた (180 は捨ててよい)
+        }
+    }
+
+    public async ValueTask AcceptAsync(string sdp, CancellationToken ct)
+    {
+        var tx = IncomingTx();
+        var ok = InviteResponse(tx, 200, sdp);
+        TaskCompletionSource<bool> wait;
+        lock (gate)
+        {
+            if (state != State.Early || tx.IsFinal) throw new InvalidOperationException("もう答えたか終わった");
+            state = State.Confirmed;
+            ackCseq = SipBuild.CSeq(tx.Request).Number;
+            ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        await SendOkAsync(tx, ok, wait);
+        // 再送と時間切れは呼ぶ側の ct で止めない。終わったら (BYE・切った) 待たない
+        await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
+    }
+
+    /// <summary>2xx を送る。呼ぶ側の ct では止めない (止めると ACK を待ったまま残る)。送れなければ Failed で終える</summary>
+    async Task SendOkAsync(SipServerTransaction tx, SipMessage ok, TaskCompletionSource<bool> wait)
+    {
+        try
+        {
+            await tx.RespondAsync(ok, layer.Stopping);
+        }
+        catch when (tx.Peer.ConnectionId is not null)
+        {
+            // TLS はつなぎ直しを待つ。WaitAckAsync が新しいつながりへ送り直し、64*T1 で BYE と Failed
+        }
+        catch
+        {
+            wait.TrySetResult(false);
+            End(SipEndReason.Failed);
+            // 送る間に切られていたら End は消さないので、ここで消す
+            ua.Remove(this);
+            throw;
+        }
+    }
+
+    /// <summary>2xx を ACK が来るまで再送する (RFC 3261 の 13.3.1.4。TLS でも)。来なければ BYE で切る</summary>
+    async Task WaitAckAsync(SipMessage ok, TaskCompletionSource<bool> wait)
+    {
+        var t = layer.Timers;
+        var started = Stopwatch.GetTimestamp();
+        var interval = t.T1;
+        try
+        {
+            while (!wait.Task.IsCompleted)
+            {
+                var left = t.Timeout - Stopwatch.GetElapsedTime(started);
+                if (left <= TimeSpan.Zero)
+                {
+                    // 切った後なら ByeAfterAckAsync が BYE を出す
+                    wait.TrySetResult(false);
+                    if (End(SipEndReason.Failed) != State.Ended) SendBye();
+                    return;
+                }
+                await Task.WhenAny(wait.Task, Task.Delay(interval > left ? left : interval, layer.Stopping));
+                layer.Stopping.ThrowIfCancellationRequested();
+                if (!wait.Task.IsCompleted) await layer.SendQuietlyAsync(ok, Peer);
+                interval = interval * 2 > t.T2 ? t.T2 : interval * 2;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            bool over;
+            lock (gate) over = state == State.Ended;
+            if (over) ua.Remove(this);
+        }
+    }
+
+    internal void OnAck(SipMessage ack)
+    {
+        lock (gate)
+            if (SipBuild.CSeq(ack).Number != ackCseq) return;
+        ackWait?.TrySetResult(true);
+    }
+
+    public async ValueTask RejectAsync(int statusCode, CancellationToken ct)
+    {
+        var tx = IncomingTx();
+        lock (gate)
+        {
+            if (state != State.Early || tx.IsFinal) throw new InvalidOperationException("もう答えたか終わった");
+            // End に 487 を返させない
+            state = State.Confirmed;
+        }
+        End(SipEndReason.LocalHangUp);
+        await tx.RespondAsync(InviteResponse(tx, statusCode), ct);
+    }
+
+    /// <summary>CANCEL が届いた (着信の INVITE か re-INVITE)</summary>
+    internal void OnCancel(SipServerTransaction canceled)
+    {
+        if (canceled == InviteTransaction)
+        {
+            // End が 487 を返す。AcceptAsync と行き違ったら、200 が先に出ていて何もしない (状態を見るのは End のロックの中)
+            End(SipEndReason.RemoteHangUp, earlyOnly: true);
+            return;
+        }
+        lock (gate)
+        {
+            if (reoffer != canceled) return;
+            reoffer = null;
+        }
+        _ = SipTransactionLayer.RespondQuietlyAsync(canceled, 487);
+    }
+
+    /// <summary>ダイアログの中の要求 (BYE・re-INVITE・OPTIONS)</summary>
+    internal async ValueTask OnRequestAsync(SipServerTransaction tx, CancellationToken ct)
+    {
+        var r = tx.Request;
+        var number = SipBuild.CSeq(r).Number;
+        lock (gate)
+        {
+            if (number <= remoteCseq) number = 0;
+            else
+            {
+                remoteCseq = number;
+                // 内線がつなぎ直したら、新しいつながりへ送る
+                peer = tx.Peer;
+            }
+        }
+        if (number == 0)
+        {
+            await tx.RespondAsync(SipBuild.Response(r, 500), ct);
+            return;
+        }
+        switch (r.Method)
+        {
+            case "BYE":
+                EndRemotely(SipEndReason.RemoteHangUp);
+                await tx.RespondAsync(SipBuild.Response(r, 200), ct);
+                break;
+            case "INVITE":
+                await OnReInviteAsync(tx, ct);
+                break;
+            case "OPTIONS":
+                var ok = SipBuild.Response(r, 200);
+                ok.Headers.Add("Allow", SipUserAgent.Allow);
+                await tx.RespondAsync(ok, ct);
+                break;
+            default:
+                await tx.RespondAsync(SipBuild.Response(r, 501), ct);
+                break;
+        }
+    }
+
+    async ValueTask OnReInviteAsync(SipServerTransaction tx, CancellationToken ct)
+    {
+        var r = tx.Request;
+        int? refuse = null;
+        lock (gate)
+        {
+            if (state != State.Confirmed || reoffer is not null || ackWait is { Task.IsCompleted: false }) refuse = 491;
+            else if (!SipUserAgent.IsSdp(r)) refuse = 488;
+            else
+            {
+                reoffer = tx;
+                if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+            }
+        }
+        if (refuse is { } code)
+        {
+            await tx.RespondAsync(SipBuild.Response(r, code), ct);
+            return;
+        }
+        Emit(new SipReoffered(Encoding.UTF8.GetString(r.Body.Span)));
+    }
+
+    public async ValueTask AnswerReofferAsync(string sdp, CancellationToken ct)
+    {
+        SipServerTransaction tx;
+        TaskCompletionSource<bool> wait;
+        lock (gate)
+        {
+            tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
+            reoffer = null;
+            ackCseq = SipBuild.CSeq(tx.Request).Number;
+            ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        var ok = InviteResponse(tx, 200, sdp);
+        await SendOkAsync(tx, ok, wait);
+        await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
+    }
+
+    /// <summary>同じ証明書の内線が別のつながりで登録した (つなぎ直した)。そちらへ送る</summary>
+    internal void Rebind(SipPeer p)
+    {
+        lock (gate)
+            if (peer.ClientCertificate is { } c && p.ClientCertificate?.Thumbprint == c.Thumbprint) peer = p;
+    }
+
+    /// <summary>TLS のつながりが切れた。64*T1 のうちに内線がつなぎ直さなければ Failed にする</summary>
+    internal void OnConnectionClosed(string connectionId) =>
+        _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, () =>
+        {
+            if (Peer.ConnectionId == connectionId) EndRemotely(SipEndReason.Failed);
+        });
+
+    // ---- 発信 (UAC) ----
+
+    internal void Start()
+    {
+        var tx = layer.Send(invite!, peer, OnInviteResponse, () => End(SipEndReason.Failed));
+        lock (gate) inviteTx = tx;
+    }
+
+    void OnInviteResponse(SipReceived received)
+    {
+        var r = received.Message;
+        var code = r.StatusCode;
+        if (code < 200)
+        {
+            bool cancel;
+            lock (gate)
+            {
+                // 100 でも CANCEL を送ってよい (RFC 3261 の 9.1)
+                provisional = true;
+                if (code > 100 && SipSyntax.ParseNameAddr(r.Headers.Get("To")!)!.Tag is not null) remoteHeader = r.Headers.Get("To")!;
+                cancel = cancelRequested && !cancelSent;
+                cancelSent |= cancel;
+            }
+            if (cancel) SendCancel();
+            if (code > 100) Emit(new SipProvisional(code, SipUserAgent.IsSdp(r) ? Encoding.UTF8.GetString(r.Body.Span) : null));
+            return;
+        }
+        if (code >= 300)
+        {
+            End(SipEndReason.Rejected, code);
+            return;
+        }
+        var toHeader = r.Headers.Get("To")!;
+        var toTag = SipSyntax.ParseNameAddr(toHeader)!.Tag;
+        SipMessage ack;
+        var first = false;
+        var hangUp = false;
+        SipMessage? forkedBye = null;
+        lock (gate)
+        {
+            if (ack2xx is null)
+            {
+                remoteHeader = toHeader;
+                if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+                routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
+                // 内線がつなぎ直して別のつながりで答えたら、そちらへ送る
+                if (SipUserAgent.SameSender(peer, received.From)) peer = received.From;
+                ack = ack2xx = NewRequest("ACK", 1);
+                first = true;
+                // 切った後に届いた 2xx は ACK してから BYE で切る
+                hangUp = state == State.Ended;
+                if (!hangUp) state = State.Confirmed;
+            }
+            else if (toTag != SipSyntax.ParseNameAddr(remoteHeader)!.Tag)
+            {
+                // 分かれた先 (フォーク) からの 2 つ目の 2xx は、その tag で ACK して BYE で切る
+                ack = NewRequest("ACK", 1, toHeader);
+                forkedBye = NewRequest("BYE", ++localCseq, toHeader);
+            }
+            else ack = ack2xx;
+        }
+        _ = layer.SendQuietlyAsync(ack, Peer);
+        if (forkedBye is not null) layer.Send(forkedBye, Peer, _ => { }, () => { });
+        if (hangUp) SendBye();
+        else if (first) Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span)));
+    }
+
+    internal void OnStray2xx(SipMessage response)
+    {
+        SipMessage? ack;
+        lock (gate) ack = ack2xx;
+        if (ack is not null) _ = layer.SendQuietlyAsync(ack, Peer);
+    }
+
+    /// <summary>CANCEL (RFC 3261 の 9.1。INVITE と同じ branch と Request-URI)</summary>
+    void SendCancel()
+    {
+        var m = new SipMessage { Method = "CANCEL", RequestUri = invite!.RequestUri };
+        m.Headers.Add("Via", SipSyntax.SplitList(invite.Headers.Get("Via")!)[0]);
+        m.Headers.Add("Max-Forwards", "70");
+        foreach (var route in invite.Headers.GetAll("Route")) m.Headers.Add("Route", route);
+        m.Headers.Add("From", invite.Headers.Get("From")!);
+        m.Headers.Add("To", invite.Headers.Get("To")!);
+        m.Headers.Add("Call-ID", CallId);
+        m.Headers.Add("CSeq", "1 CANCEL");
+        layer.Send(m, Peer, _ => { }, () => { });
+        // 487 が来ないままでも、64*T1 で INVITE のトランザクションを捨てる
+        _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, () => inviteTx?.Abandon());
+    }
+
+    void SendBye()
+    {
+        SipMessage bye;
+        lock (gate) bye = NewRequest("BYE", ++localCseq);
+        layer.Send(bye, Peer, _ => { }, () => { });
+    }
+
+    // ---- 共通 ----
+
+    public ValueTask HangUpAsync(CancellationToken ct)
+    {
+        HangUp(waitAck: true);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>止めるとき。ACK を待たずに BYE を送る</summary>
+    internal void Abort() => HangUp(waitAck: false);
+
+    void HangUp(bool waitAck)
+    {
+        var cancel = false;
+        lock (gate)
+        {
+            if (invite is not null && state == State.Early)
+            {
+                cancelRequested = true;
+                cancel = provisional && !cancelSent;
+                cancelSent |= cancel;
+            }
+        }
+        // 状態を見るのと終えるのを 1 つのロックで (2xx と行き違っても BYE を選ぶ)。着信の Early は End が 487 を返す
+        var was = End(SipEndReason.LocalHangUp);
+        if (was == State.Confirmed)
+        {
+            // 2xx を送った後は ACK (か時間切れ) を待ってから BYE (RFC 3261 の 15 章)
+            var wait = ackWait;
+            if (waitAck && wait is { Task.IsCompleted: false }) _ = ByeAfterAckAsync(wait.Task);
+            else SendBye();
+        }
+        else if (cancel) SendCancel();
+    }
+
+    async Task ByeAfterAckAsync(Task<bool> ack)
+    {
+        await Task.WhenAny(ack, Task.Delay(layer.Timers.Timeout, layer.Stopping));
+        if (!layer.Stopping.IsCancellationRequested) SendBye();
+    }
+
+    public ValueTask DisposeAsync() => HangUpAsync(CancellationToken.None);
+}

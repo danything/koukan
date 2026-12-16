@@ -6,6 +6,8 @@
     <MSTestAnalysisMode>All</MSTestAnalysisMode>
   </PropertyGroup>
   <ItemGroup>
+    <!-- RFC 4475 の付録のメッセージ (バイト列のまま) -->
+    <None Include="Torture/*.dat" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Koukan.Sip/Koukan.Sip.csproj" />
   </ItemGroup>
 </Project>
