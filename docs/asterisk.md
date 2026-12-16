@@ -74,7 +74,7 @@ wslc exec koukan-asterisk asterisk -rx "pjsip show endpoints"
 - [ ] HGW の画面で内線 (IP 電話) を作り、番号とパスワードを `pjsip.conf` (秘密) に書く
 - [ ] `pjsip show registrations` で HGW に登録できている
 - [ ] HGW が送る INVITE の宛先 (Request-URI) が `koukan` か。違えば `from-hgw` の書き方を直す
-- [ ] 外から家の番号にかけると 201〜204 が鳴る。出て話せる (μ-law と Opus・G.722 の変換)
+- [ ] 外から家の番号にかけると 201〜204 が鳴る。出て話せる (μ-law と Opus の変換)
 - [ ] 20 秒出ないと留守電になる (koukan の案内が聞こえる)。`recording/voicemail/` に wav が残り、画面で聞ける
 - [ ] 留守電は `#` か 10 秒の無音で録り終えて切れる
 - [ ] 緊急通報の後は留守電にならず鳴り続ける (本当にはかけず、`database put koukan emergency <今の UNIX 時刻>` で試し、`database del koukan emergency` で戻す)

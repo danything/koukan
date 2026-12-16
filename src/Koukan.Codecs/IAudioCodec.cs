@@ -22,10 +22,10 @@ public interface IAudioCodec : IDisposable
 }
 
 /// <summary>SDP に書くコーデックの値</summary>
-/// <param name="Name">rtpmap の名前 (opus・G722・PCMU)</param>
-/// <param name="ClockRate">RTP の時計 (Opus は 48000、G.722 は RFC 3551 の決まりで 8000)</param>
+/// <param name="Name">rtpmap の名前 (opus・PCMU)</param>
+/// <param name="ClockRate">RTP の時計 (Opus は 48000)</param>
 /// <param name="Channels">rtpmap の音の数 (Opus は 2 と書く決まり。中身は mono)</param>
-/// <param name="StaticPayloadType">決まったペイロード型 (PCMU は 0、G722 は 9)。Opus は null で、SDP で動的に決める</param>
+/// <param name="StaticPayloadType">決まったペイロード型 (PCMU は 0)。Opus は null で、SDP で動的に決める</param>
 /// <param name="Fmtp">a=fmtp の値。無ければ null</param>
 public sealed record CodecInfo(string Name, int ClockRate, int Channels, int? StaticPayloadType, string? Fmtp)
 {
