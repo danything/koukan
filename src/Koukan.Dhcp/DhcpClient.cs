@@ -16,7 +16,7 @@ public interface IDhcpTransport
 /// <summary>受けた住所と経路を NIC に付ける。Linux では <see cref="NetlinkHost"/></summary>
 public interface IDhcpHost
 {
-    /// <summary>始める前に、NIC に残った IPv4 の住所を消す (前に落ちたときの残り)</summary>
+    /// <summary>始める前に、前に付けたものの残りを消す (前に落ちたとき)</summary>
     ValueTask FlushAsync(CancellationToken ct);
 
     /// <summary>住所と経路を付ける。延ばしたときは <paramref name="previous"/> に前のもの (消える経路を外す)</summary>
@@ -74,10 +74,11 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
                 Lost?.Invoke(reason);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested && Lease is { } lease)
+        catch (Exception) when (Lease is { } lease)
         {
-            // 止める。RELEASE は答えを待たない
+            // 止める (落ちたときも)。RELEASE は答えを待たない
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5), time);
+            // 送れなくても外せなくてもログに出すだけにし、元の例外を投げ直す
             try
             {
                 await net.SendAsync(Request(DhcpMessageType.Release, NewId(), lease.Address, null, lease.ServerId), lease.ServerId, stop.Token);
@@ -86,7 +87,14 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
             {
                 Log?.Invoke($"RELEASE を送れません: {ex.Message}");
             }
-            await host.RemoveAsync(lease, stop.Token);
+            try
+            {
+                await host.RemoveAsync(lease, stop.Token);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException)
+            {
+                Log?.Invoke($"住所と経路を外せません: {ex.Message}");
+            }
             Lease = null;
             throw;
         }
@@ -120,7 +128,8 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
                     break;
                 }
             }
-            attempt = 0;
+            // NAK を返し続けるサーバに詰めて送らない
+            await Task.Delay(Backoff(attempt++), time, ct);
         }
     }
 
@@ -156,8 +165,8 @@ public sealed class DhcpClient(IDhcpTransport net, IDhcpHost host, byte[] mac, T
     /// <summary>期限のほかが同じか (延ばしただけなら知らせない)</summary>
     static bool Same(DhcpLease a, DhcpLease b) =>
         a.Address.Equals(b.Address) && a.PrefixLength == b.PrefixLength && Equals(a.Router, b.Router) && a.Routes.SequenceEqual(b.Routes)
-        && a.SipServers.SequenceEqual(b.SipServers) && a.SipServerNames.SequenceEqual(b.SipServerNames)
-        && a.Number == b.Number && a.AdditionalNumbers.SequenceEqual(b.AdditionalNumbers) && a.Domain == b.Domain;
+        && a.SipServers.SequenceEqual(b.SipServers)
+        && a.Number == b.Number && a.Domain == b.Domain;
 
     async Task<DhcpMessage?> WaitAsync(uint xid, TimeSpan timeout, Func<DhcpMessage, bool> accept, CancellationToken ct)
     {

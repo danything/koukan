@@ -94,7 +94,7 @@ line: hgw
 
 # line: ngn のとき
 ngn:
-  # 必須。ONU の側の NIC (ノードの名前)。ノードではこの NIC を DHCP 無しで上げておく。line-dhcp のコンテナが住所を付ける
+  # 必須。ONU の側の NIC のカーネルの名前 (`talosctl get links` の ID。Talos の別名は使えない)。ノードではこの NIC を DHCP 無しで上げておく。line-dhcp のコンテナが住所を付ける
   interface: ""
 
 # line: hgw のとき。HGW (ひかり電話のホームゲートウェイ)。koukan はこの内線として UDP の 5060 で登録する。パスワードは secrets.sip の hgw-password

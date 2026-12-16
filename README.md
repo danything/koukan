@@ -2,7 +2,7 @@
 
 家のひかり電話の PBX。ホームゲートウェイの内線として登録し、スマホの内線で受けてかけます。留守電と FAX は画面 (PWA) で見られ、届いたら通知します。
 
-くわしくは [設計](docs/architecture.md) を、HGW とつなぐときは [HGW](docs/hgw.md) を見てください。
+くわしくは [設計](docs/architecture.md) を、HGW とつなぐときは [HGW](docs/hgw.md) を、クラスタに出すときは [出すときの手順](docs/deploy.md) を見てください。
 
 ## 環境変数
 
@@ -17,9 +17,9 @@
 | `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ (`LINE=hgw` のとき) 通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
 | `HGW_USER` | (`LINE=hgw` で `HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
 | `LINE` | `hgw` | 外線の形。`ngn` はひかり電話の網に直接つなぐ (段階 5。適合検査の前に本物の網につながない)。そのときは `HGW_ADDRESS`・`HGW_USER` は要らず、下の 4 つが要る |
-| `NGN_LEASE_FILE` | | `LINE=ngn` で、網から DHCP で受けた値 (下の 4 つ) を読むファイル。`Koukan dhcp` が書く。できるまで待って起き、変われば止まる |
+| `NGN_LEASE_FILE` | (`Koukan dhcp` なら必須) | `LINE=ngn` で、網から DHCP で受けた値 (下の 4 つ) を読むファイル。`Koukan dhcp` が書く。できるまで待って起き、変われば止まる |
 | `NGN_ADDRESS` / `NGN_PROXY` / `NGN_NUMBER` / `NGN_DOMAIN` | (`LINE=ngn` なら、`NGN_LEASE_FILE` に無ければ必須) | ONU の側の自分の IP・網の SIP サーバの IP (DHCP の option 120)・契約の番号・SIP のドメイン。あれば `NGN_LEASE_FILE` の値より勝つ |
-| `NGN_INTERFACE` | (`Koukan dhcp` なら必須) | `Koukan dhcp` が DHCP をする ONU の側の NIC。`NGN_LEASE_FILE` (既定 `/run/koukan-line/lease`) に書く |
+| `NGN_INTERFACE` | (`Koukan dhcp` なら必須) | `Koukan dhcp` が DHCP をする ONU の側の NIC のカーネルの名前 (Talos の別名は使えない) |
 | `EXTENSIONS` | `201,202,203,204` | 内線の番号 (2〜9 から始まる数字。着信で全部鳴らす) |
 | `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。空にするとどの内線も外へかけられない。緊急通報はどの内線からもかけられる |
 | `SIP_ADDRESS` | (`HGW_ADDRESS` があるか `LINE=ngn` なら必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |

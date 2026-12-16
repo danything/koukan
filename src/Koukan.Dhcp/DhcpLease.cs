@@ -13,14 +13,12 @@ public sealed record DhcpRoute(IPAddress Destination, int PrefixLength, IPAddres
 /// <param name="Renew">T1 (延ばしに行くまで)</param>
 /// <param name="Rebind">T2 (どのサーバにでも聞くまで)</param>
 /// <param name="SipServers">option 120 の IPv4 の住所</param>
-/// <param name="SipServerNames">option 120 のドメイン名 (網は使わないが読む)</param>
 /// <param name="Number">option 125 (企業番号 210) の 202。契約の番号</param>
 /// <param name="Domain">option 125 (企業番号 210) の 204。SIP のドメイン</param>
 public sealed record DhcpLease(
     IPAddress Address, int PrefixLength, IPAddress ServerId, TimeSpan LeaseTime, TimeSpan Renew, TimeSpan Rebind,
     IPAddress? Router, IReadOnlyList<DhcpRoute> Routes,
-    IReadOnlyList<IPAddress> SipServers, IReadOnlyList<string> SipServerNames,
-    string? Number, IReadOnlyList<string> AdditionalNumbers, string? Domain)
+    IReadOnlyList<IPAddress> SipServers, string? Number, string? Domain)
 {
     /// <summary>NTT の企業番号 (IANA の Private Enterprise Number 210)</summary>
     public const uint NttEnterprise = 210;
@@ -38,12 +36,12 @@ public sealed record DhcpLease(
         var rebind = Seconds(DhcpOption.RebindingTime) ?? lease * 0.875;
         if (!(renew < rebind && rebind < lease)) (renew, rebind) = (lease * 0.5, lease * 0.875);
         var prefix = ack.Get(DhcpOption.SubnetMask) is { Length: 4 } mask && PrefixOf(mask) is { } p ? p : 32;
-        var (sipAddresses, sipNames) = ack.Get(DhcpOption.SipServers) is { } sip ? ParseSipServers(sip) : ([], []);
-        var (number, more, domain) = ack.Get(DhcpOption.VendorSpecific) is { } vendor ? ParseNtt(vendor) : (null, [], null);
+        var sipServers = ack.Get(DhcpOption.SipServers) is { } sip ? ParseSipServers(sip) : [];
+        var (number, domain) = ack.Get(DhcpOption.VendorSpecific) is { } vendor ? ParseNtt(vendor) : (null, null);
         return new DhcpLease(ack.YourAddress, prefix, new IPAddress(server), lease, renew, rebind,
             ack.Get(DhcpOption.Router) is { Length: >= 4 } router ? new IPAddress(router.AsSpan(0, 4)) : null,
             ack.Get(DhcpOption.ClasslessRoutes) is { } routes ? ParseRoutes(routes) ?? [] : [],
-            sipAddresses, sipNames, number, more, domain);
+            sipServers, number, domain);
     }
 
     static int? PrefixOf(byte[] mask)
@@ -54,24 +52,9 @@ public sealed record DhcpLease(
         return n == 0 ? (m == 0 ? 0 : null) : m == uint.MaxValue << (32 - n) ? n : null;
     }
 
-    /// <summary>option 120 (RFC 3361)。先頭の 0 はドメイン名の並び (RFC 1035 の 3.1、圧縮もある)、1 は IPv4 の住所の並び</summary>
-    internal static (IReadOnlyList<IPAddress>, IReadOnlyList<string>) ParseSipServers(byte[] d)
-    {
-        if (d is [1, .. var rest] && rest.Length % 4 == 0 && rest.Length > 0)
-            return ([.. rest.Chunk(4).Select(a => new IPAddress(a))], []);
-        if (d is [0, ..])
-        {
-            var names = new List<string>();
-            var i = 1;
-            while (i < d.Length)
-            {
-                if (ReadName(d, ref i, 1) is not { } name) return ([], []);
-                names.Add(name);
-            }
-            return ([], names);
-        }
-        return ([], []);
-    }
+    /// <summary>option 120 (RFC 3361) の IPv4 の住所の並び (先頭が 1)。網はドメイン名の形 (先頭が 0) を使わない ([UNI] 本編 B.1.2) ので読まない</summary>
+    internal static IReadOnlyList<IPAddress> ParseSipServers(byte[] d) =>
+        d is [1, .. var rest] && rest.Length % 4 == 0 && rest.Length > 0 ? [.. rest.Chunk(4).Select(a => new IPAddress(a))] : [];
 
     /// <summary>
     /// DNS の名前 (長さとラベルの並び、0 で終わる)。<paramref name="start"/> より前を指す圧縮 (RFC 1035 の 4.1.4) は、オプションの中身の中で追う。
@@ -121,19 +104,19 @@ public sealed record DhcpLease(
             var dest = new byte[4];
             d.AsSpan(i, significant).CopyTo(dest);
             i += significant;
-            routes.Add(new DhcpRoute(new IPAddress(dest), width, new IPAddress(d.AsSpan(i, 4))));
+            // 幅より下のビットは 0 にする (残っているとカーネルが断る)
+            routes.Add(new DhcpRoute(NetlinkHost.Network(new IPAddress(dest), width), width, new IPAddress(d.AsSpan(i, 4))));
             i += 4;
         }
         return routes;
     }
 
     /// <summary>
-    /// option 125 (RFC 3925) の企業番号 210 の中。202 は番号 (文字)、203 は追加の番号 (カンマで並ぶか、203 が並ぶ)、204 はドメイン (DNS の名前の形)
+    /// option 125 (RFC 3925) の企業番号 210 の中。202 は番号 (文字)、204 はドメイン (DNS の名前の形)
     /// </summary>
-    internal static (string?, IReadOnlyList<string>, string?) ParseNtt(byte[] d)
+    internal static (string?, string?) ParseNtt(byte[] d)
     {
         string? number = null, domain = null;
-        var more = new List<string>();
         var i = 0;
         while (i + 5 <= d.Length)
         {
@@ -155,9 +138,6 @@ public sealed record DhcpLease(
                         case 202:
                             number = Encoding.ASCII.GetString(value);
                             break;
-                        case 203:
-                            more.AddRange(Encoding.ASCII.GetString(value).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-                            break;
                         case 204:
                             var k = 0;
                             domain = ReadName(value.ToArray(), ref k, 0);
@@ -168,6 +148,6 @@ public sealed record DhcpLease(
             }
             i = start + len;
         }
-        return (number, more, domain);
+        return (number, domain);
     }
 }
