@@ -79,6 +79,21 @@ public sealed class RtpSessionTests
     public Task SRTPで音が届く() => Talk(Key(1), Key(1), "1 2 3");
 
     [TestMethod]
+    public async Task 保留の向きでは送らず戻せばまた送る()
+    {
+        await using var a = await Open();
+        await using var b = await Open();
+        var codec = new TestCodec();
+        a.Configure(Parameters(b.LocalEndPoint, codec) with { Direction = RtpDirection.RecvOnly });
+        b.Configure(Parameters(a.LocalEndPoint));
+        a.Send(Frame(1));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await a.SendDtmfAsync('1', TestContext.CancellationToken));
+        a.Configure(Parameters(b.LocalEndPoint, codec));
+        for (short i = 2; i <= 4; i++) a.Send(Frame(i));
+        Assert.AreEqual("2 3 4", string.Join(" ", await ReadSound(b, 3)));
+    }
+
+    [TestMethod]
     public Task 鍵が違えば届かない() => Talk(Key(1), Key(2), "");
 
     [TestMethod]
@@ -113,6 +128,33 @@ public sealed class RtpSessionTests
         Assert.AreEqual(new DtmfEvent('5', TimeSpan.FromMilliseconds(100)), await b.Dtmf.ReadAsync(timeout.Token));
         await Task.Delay(100, TestContext.CancellationToken);
         Assert.IsFalse(b.Dtmf.TryRead(out _));
+    }
+
+    [TestMethod]
+    public async Task 保留から戻った最初のパケットにmarkerを立てる()
+    {
+        await using var a = await Open();
+        using var r = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        r.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var codec = new TestCodec();
+        var remote = (IPEndPoint)r.LocalEndPoint!;
+        var buffer = new byte[2048];
+        async Task<bool> NextMarker()
+        {
+            var n = await r.ReceiveAsync(buffer, TestContext.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+            Assert.IsTrue(RtpPacket.TryRead(buffer.AsSpan(0, n), out var header, out _));
+            return header.Marker;
+        }
+        a.Configure(Parameters(remote, codec));
+        a.Send(Frame(1));
+        a.Send(Frame(2));
+        Assert.IsTrue(await NextMarker());
+        Assert.IsFalse(await NextMarker());
+        a.Configure(Parameters(remote, codec) with { Direction = RtpDirection.Inactive });
+        a.Send(Frame(3));
+        a.Configure(Parameters(remote, codec));
+        a.Send(Frame(4));
+        Assert.IsTrue(await NextMarker());
     }
 
     [TestMethod]

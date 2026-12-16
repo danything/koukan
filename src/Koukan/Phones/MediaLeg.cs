@@ -48,14 +48,15 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         // 申し出た a=crypto は tag 1 の 1 つだけ。答えも同じ tag と suite で来る
         var their = secure ? media.Crypto?.Where(c => c.Tag == 1).Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null) : null;
         if (secure && their is null) return false;
-        return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their);
+        // 答えの向きは相手から見たもの
+        return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their, SessionDescription.Reverse(media.Direction));
     }
 
     /// <summary>相手の申し出 (着信・re-INVITE) に答え、RTP を設定する。合うものが無ければ null (488 で断る)</summary>
     public string? Answer(string sdp)
     {
         if (Read(sdp) is not { } offer) return null;
-        // 読めない a=crypto (寿命や MKI の付いたもの) は選ばせない
+        // 読めない a=crypto (短い寿命や MKI の付いたもの) は選ばせない
         offer = offer with { Media = [.. offer.Media.Select(m => m.Crypto is null ? m : m with { Crypto = [.. m.Crypto.Where(c => Srtp.FromCrypto(c) is not null)] })] };
         var crypto = localKey is null ? null : Srtp.ToCrypto(1, localKey);
         if (offer.Answer(Formats, Address, rtp.LocalEndPoint.Port, crypto) is not { } answer) return null;
@@ -72,7 +73,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
             receiveKey = their;
         }
         // 届いた先 (相手の c= と m=) へ送り、コーデックとペイロード型は答えのもの
-        if (!Configure(offered.Address ?? offer.Address, offered.Port, chosen.Formats, sendKey, receiveKey)) return null;
+        if (!Configure(offered.Address ?? offer.Address, offered.Port, chosen.Formats, sendKey, receiveKey, chosen.Direction)) return null;
         return (answer with { SessionId = sessionId, Version = ++version }).Format();
     }
 
@@ -82,23 +83,32 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     // Revert は 200 を送る Task から呼ぶ
     readonly Lock gate = new();
 
-    sealed record Settings(IPEndPoint Remote, int PayloadType, string Codec, int? Dtmf, SrtpKey? Send, SrtpKey? Receive)
+    sealed record Settings(IPEndPoint Remote, int PayloadType, string Codec, int? Dtmf, SrtpKey? Send, SrtpKey? Receive, RtpDirection Direction)
     {
         public bool Same(Settings o) => Remote.Equals(o.Remote) && PayloadType == o.PayloadType && Codec.Equals(o.Codec, StringComparison.OrdinalIgnoreCase)
-            && Dtmf == o.Dtmf && SameKey(Send, o.Send) && SameKey(Receive, o.Receive);
+            && Dtmf == o.Dtmf && Direction == o.Direction && SameKey(Send, o.Send) && SameKey(Receive, o.Receive);
 
         static bool SameKey(SrtpKey? a, SrtpKey? b) =>
             a is null ? b is null : b is not null && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
     }
 
-    bool Configure(string remoteAddress, int remotePort, IReadOnlyList<PayloadFormat> formats, SrtpKey? sendKey, SrtpKey? receiveKey)
+    /// <param name="direction">こちらから見た向き</param>
+    bool Configure(string remoteAddress, int remotePort, IReadOnlyList<PayloadFormat> formats, SrtpKey? sendKey, SrtpKey? receiveKey, MediaDirection direction)
     {
         if (!IPAddress.TryParse(remoteAddress, out var ip)) return false;
         if (formats.FirstOrDefault(f => !IsTelephoneEvent(f)) is not { } format) return false;
         var dtmf = formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == format.ClockRate);
-        // 保留の古い書き方 (c=0.0.0.0) は送り先を変えない
-        var remote = ip.Equals(IPAddress.Any) && current is not null ? current.Remote : new IPEndPoint(ip, remotePort);
-        var next = new Settings(remote, format.PayloadType, format.Name, dtmf?.PayloadType, sendKey, receiveKey);
+        // 保留の古い書き方 (c=0.0.0.0) は送り先を変えず、送らない
+        var held = ip.Equals(IPAddress.Any);
+        var remote = held && current is not null ? current.Remote : new IPEndPoint(ip, remotePort);
+        var rtpDirection = direction switch
+        {
+            MediaDirection.SendOnly => held ? RtpDirection.Inactive : RtpDirection.SendOnly,
+            MediaDirection.RecvOnly => RtpDirection.RecvOnly,
+            MediaDirection.Inactive => RtpDirection.Inactive,
+            _ => held ? RtpDirection.RecvOnly : RtpDirection.SendRecv,
+        };
+        var next = new Settings(remote, format.PayloadType, format.Name, dtmf?.PayloadType, sendKey, receiveKey, rtpDirection);
         lock (gate)
         {
             previous = current;
@@ -115,19 +125,24 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         }
     }
 
+    /// <summary>RTP に渡したコーデック。同じものなら渡し直す (保留と戻しで状態と揺らぎの溜めを崩さない)</summary>
+    IAudioCodec? codec;
+
     bool Apply(Settings settings)
     {
-        if (AudioCodecs.Create(settings.Codec) is not { } codec) return false;
+        var reuse = codec is not null && current is { } now && now.PayloadType == settings.PayloadType && now.Codec.Equals(settings.Codec, StringComparison.OrdinalIgnoreCase);
+        if ((reuse ? codec : AudioCodecs.Create(settings.Codec)) is not { } next) return false;
         try
         {
-            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, codec, settings.Dtmf, settings.Send, settings.Receive));
+            rtp.Configure(new RtpParameters(settings.Remote, settings.PayloadType, next, settings.Dtmf, settings.Send, settings.Receive, settings.Direction));
         }
         catch
         {
-            // 受け取られなかったコーデックはこちらで閉じる
-            codec.Dispose();
+            // 受け取られなかった新しいコーデックはこちらで閉じる
+            if (!reuse) next.Dispose();
             throw;
         }
+        codec = next;
         current = settings;
         return true;
     }

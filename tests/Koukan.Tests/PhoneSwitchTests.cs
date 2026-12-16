@@ -264,11 +264,16 @@ public sealed class PhoneSwitchTests
         Assert.AreEqual("RTP/AVP", offer.Media[0].Protocol);
         Assert.AreEqual("PCMU", offer.Media[0].Formats[0].Name);
 
-        trunk.Raise(new SipProvisional(183, null));
-        Assert.AreEqual("ring", (await phone.NextAsync(Ct)).Action);
+        // 早期のメディア (183 と SDP) は内線にも 183 と答えで返し、出る前から音を渡す
+        trunk.Raise(new SipProvisional(183, AsteriskOffer));
+        var (progress, early) = await phone.NextAsync(Ct);
+        Assert.AreEqual("progress", progress);
+        var trunkRtp = rig.Opened(IPAddress.Loopback);
+        Assert.AreEqual(trunkRtp.Level, await rig.Opened(IPAddress.Any).Sent.Reader.ReadAsync(Ct));
         trunk.Raise(new SipAnswered(AsteriskOffer));
         var (action, answer) = await phone.NextAsync(Ct);
         Assert.AreEqual("accept", action);
+        Assert.AreEqual(early, answer);
         var a = SessionDescription.Parse(answer!);
         Assert.AreEqual("opus", a.Media[0].Formats[0].Name);
         Assert.AreEqual(106, a.Media[0].Formats[0].PayloadType);
@@ -286,6 +291,12 @@ public sealed class PhoneSwitchTests
         var (reanswer, sdp) = await phone.NextAsync(Ct);
         Assert.AreEqual("reanswer", reanswer);
         Assert.AreEqual(MediaDirection.RecvOnly, SessionDescription.Parse(sdp!).Media[0].Direction);
+        // 保留の間は内線へ送らない
+        Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.RecvOnly, phoneRtp.Parameters!.Direction);
+
+        // 合わない re-INVITE (SRTP でない) は 488 で断り、通話は続ける
+        phone.Raise(new SipReoffered(PhoneOffer("RTP/AVP")));
+        Assert.AreEqual("rejectreoffer 488", (await phone.NextAsync(Ct)).Action);
 
         // 取り消された re-INVITE (住所の変わり) は、前の送り先に戻して続ける
         phone.ReofferCancelled = true;
@@ -297,6 +308,71 @@ public sealed class PhoneSwitchTests
 
         phone.Raise(new SipEnded(SipEndReason.RemoteHangUp));
         Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 早期のメディアの後に断られたら内線にも断る()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        trunk.Raise(new SipProvisional(183, AsteriskOffer));
+        Assert.AreEqual("progress", (await phone.NextAsync(Ct)).Action);
+        // 早期のメディアの後の 180 は返さない (呼び出し音に替えて案内を止める電話機がある)
+        trunk.Raise(new SipProvisional(180, null));
+        trunk.Raise(new SipEnded(SipEndReason.Rejected, 486));
+        Assert.AreEqual("reject 486", (await phone.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 早期のメディアの途中で音を渡せなくなったら503で断り相手を切る()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        trunk.Raise(new SipProvisional(183, AsteriskOffer));
+        Assert.AreEqual("progress", (await phone.NextAsync(Ct)).Action);
+        rig.Opened(IPAddress.Loopback).ReadFails = true;
+        Assert.AreEqual("reject 503", (await phone.NextAsync(Ct)).Action);
+        Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 同時に鳴らす登録先の早期のメディアは使わない()
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (first, firstDialog) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        firstDialog.Raise(new SipProvisional(183, PhoneAnswer(first.Sdp)));
+        Assert.AreEqual("ring", (await trunk.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 答えの向きは逆にし古い書き方の保留では送り先を変えず送らない()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        // Asterisk が recvonly で答えたら、こちらは送るだけ
+        trunk.Raise(new SipAnswered(AsteriskOffer.Replace("a=sendrecv", "a=recvonly", StringComparison.Ordinal)));
+        Assert.AreEqual("accept", (await phone.NextAsync(Ct)).Action);
+        Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.SendOnly, rig.Opened(IPAddress.Loopback).Parameters!.Direction);
+
+        phone.Raise(new SipReoffered(PhoneOffer().Replace("c=IN IP4 198.51.100.7", "c=IN IP4 0.0.0.0", StringComparison.Ordinal)));
+        Assert.AreEqual("reanswer", (await phone.NextAsync(Ct)).Action);
+        var phoneRtp = rig.Opened(IPAddress.Any);
+        Assert.AreEqual(new IPEndPoint(IPAddress.Parse("198.51.100.7"), 4000), phoneRtp.Parameters!.Remote);
+        Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.RecvOnly, phoneRtp.Parameters.Direction);
     }
 
     [TestMethod]
@@ -338,6 +414,10 @@ public sealed class SrtpTests
         Assert.IsNull(Srtp.FromCrypto(crypto with { Suite = "F8_128_HMAC_SHA1_80" }));
         Assert.IsNull(Srtp.FromCrypto(crypto with { Suite = "AES_CM_128_HMAC_SHA1_32" }));
         Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2^20|1:4" }));
+        // 寿命は、1 つの通話で尽きない長さ (2^31 以上) なら読み捨てる
+        Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2^20" }));
+        Assert.AreSequenceEqual(key.MasterKey, Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2^31" })!.MasterKey);
+        Assert.AreSequenceEqual(key.MasterKey, Srtp.FromCrypto(crypto with { KeyParams = crypto.KeyParams + "|2147483648" })!.MasterKey);
         Assert.IsNull(Srtp.FromCrypto(crypto with { KeyParams = "c2hvcnQ=" }));
     }
 }
