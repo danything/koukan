@@ -12,7 +12,7 @@ internal sealed record SipRegistrationTimers(TimeSpan RetryBase, TimeSpan RetryM
 
 /// <summary>
 /// 登録先 (HGW) へ内線として登録する (UAC の REGISTER。RFC 3261 の 10.2)。401・407 にダイジェストで答え、期限の半分で登録し直す。
-/// 失敗したら、Retry-After と決めた待ち時間 (30 秒から倍にして 10 分まで) の長いほうの後に登録し直す (端末設備等規則 32 条の 4)。
+/// 失敗したら、Retry-After があればそれ、無ければ 30 秒から倍にして 10 分までの後に登録し直す (端末設備等規則 32 条の 4)。
 /// <see cref="RunAsync"/> を止めると、一度でも登録できていれば消す (Expires: 0。最初の 200 の前に止めたら消さない)
 /// </summary>
 public sealed class SipRegistration
@@ -66,6 +66,8 @@ public sealed class SipRegistration
                 {
                     failures = 0;
                     Set(true, $"期限 {granted} 秒");
+                    // ひかり電話の網は期限を指すので、次からそれを求める (UNI 別表 1 の付表 ii-2 の 5、ii-5 の 3)
+                    if (account.Domain is not null) requested = Math.Min(granted, 86_400);
                     // 登録先は求めた期限を延ばせない (RFC 3261 の 10.3)
                     var half = TimeSpan.FromSeconds(Math.Min(granted, requested) / 2.0);
                     // 短い期限でも決めた待ち時間より詰めない。ただし期限が切れる前 (8 割) には送る
@@ -76,9 +78,8 @@ public sealed class SipRegistration
                 {
                     failures++;
                     Set(false, reason);
-                    // Retry-After が短くても、決めた待ち時間より早くは送らない。長くても 1 日まで
-                    var backoff = Backoff(failures);
-                    wait = retryAfter > backoff ? retryAfter.Value : backoff;
+                    // Retry-After (1 日まで) があればそれに従う (32 条の 4 の 1、[資料] 4.1.1 の (3))
+                    wait = retryAfter ?? Backoff(failures);
                 }
                 await Task.Delay(wait, ct);
             }

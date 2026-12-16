@@ -152,7 +152,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 回線が来てから確かめることは [hgw.md](hgw.md)。
 
-- HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限 (300 秒。HGW が再起動して忘れてもすぐ戻す) の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After と、30 秒から倍にして 10 分までの待ち時間の長いほうの後に登録し直す (32 条の 4)。HGW への INVITE と BYE も 401・407 に答え、From は `HGW_USER` にする
+- HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限 (300 秒。HGW が再起動して忘れてもすぐ戻す) の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら、Retry-After があればそれ、無ければ 30 秒から倍にして 10 分まで待って登録し直す (32 条の 4)。HGW への INVITE と BYE も 401・407 に答え、From は `HGW_USER` にする
 - UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)。`Privacy` に id・user・header があるか From が anonymous (か anonymous.invalid) なら非通知とし、番号と名前を使わない (履歴・通知・画面・ログに残さず、内線には anonymous と見せる)
 - HGW との RTP は μ-law と telephone-event の RTP/AVP。ポートは内線と同じ `RTP_PORTS` から取り、HGW から来たものだけ受ける
 - 番号の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す
@@ -173,19 +173,19 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | 項目 | koukan | 根拠 |
 |---|---|---|
 | 住所 | koukan と同じイメージの `Koukan dhcp` (Pod の sidecar、root と NET_ADMIN・NET_RAW) が ONU の側の NIC で DHCPv4 をし、住所 (寿命は期限) と option 121 の経路を netlink で付け (既定経路にしない)、値をファイル (`NGN_LEASE_FILE`) で koukan に渡す。値が変われば koukan は止まり、起こし直される。止めるときは RELEASE を送って外す。Talos はその NIC を DHCP 無しで上げるだけ (Talos の DHCP は option 55 が固定で 120・125 を求められず、57・124 も書けない)。送るもの: 55 に 1・3・120・121・125、57 に 1200、61 に 01 と MAC、124 に企業番号 210 と `07 06 MAC`。受けるもの: 120 (IPv4 の形だけ) を SIP サーバ、125 (企業番号 210) の 202 を番号・204 をドメイン。DHCPINFORM は使わない (網が捨てる)。ONU の側で DHCP をする機械は koukan だけにする (住所は /30 の 1 つ)。`NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` があれば受けた値より勝つ。`SIP_ADDRESS` は LAN の側のまま。網へは SIP も RTP もこの住所から送り、SIP は SIP サーバからだけ受ける | [UNI] 本編の付属資料 B (表 B-1・B-2、B.1.2・B.1.3)、[資料] 3.3.1、Talos 1.14 の DHCPv4、公開の実装 (124・125・55 は 3 つが同じ。57 を書くのは 1 つだけ) |
-| SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
+| SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | [UNI] 別表 1 の 5.1.1.2、[資料] 4.1.1 の (2)、付表 ii-2 の 14、ii-3 の 4 |
 | 優先度 | SIP と、音声の RTP に DSCP 46 (最優先クラス) を付ける。m=audio は sendrecv でしか張らない (保留も音を送る) | [資料] 7.5.2〜7.5.4、[UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
-| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は 300 を求め、200 と 423 で網が指す値に従う (公開の実装では 3600)。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
+| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は最初に 300 を求め、200 と 423 で網が指した値を次から求める (公開の実装では 3600)。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
 | 認証 | 資料に無く、公開の実装でも問われていない。問われたら段階 4 と同じく 1 回答える | [資料] 4.1.1、公開の実装 |
 | 着信 | Request-URI が登録の Contact と違えば断る。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
 | 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`、P-Preferred-Identity も `sip:番号@ドメイン` (無いと 403。公開の実装 3 つで同じ)。184 は外して `Privacy: id`、186 は外して `Privacy: none` (RFC 3323・3325 の値)、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-2 の 1、ii-6 の 6、[資料] 7.1.4、公開の実装 |
-| 100rel・UPDATE | Supported に 100rel を書き、Allow に PRACK と UPDATE を足す。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3・4・10、ii-10、[UNI] 別表 1 の 6.2 |
-| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。届いた INVITE・re-INVITE・UPDATE に Supported: timer があれば、2xx に Session-Expires と Supported・Require: timer を付ける。refresher は受けた要求か 2xx に従う。要求に無ければ 2xx に refresher=uac (網) を書く。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-8、ii-11 の 2〜4、ii-12、RFC 4028 |
-| SDP | 発信は m=audio 1 本に μ-law と telephone-event、a=ptime:20。答えのペイロード型と a= 行は申し出のまま。受けられない申し出には Warning (300・304・305) を付けた 488 | 付表 ii-4 の 2・6・7、[資料] 4.2.1・7.1.1・7.1.2、[UNI] 別表 1 の 5.2.3 |
-| RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (網が切る。秒数は資料に無く、10 秒ほどで切れたという報告が 1 つ)。RTCP は送らない (網が RTCP を見るのは受けた後だけ) | [UNI] 別表 1 の B.1.1.9・B.1.2・B.2.5 |
+| 100rel・UPDATE | Supported に 100rel を書き、Allow (1xx と 2xx にも書く) に PRACK と UPDATE を足して OPTIONS を書かない。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3〜5・10、ii-10、[UNI] 別表 1 の 6.2 |
+| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。2xx にはいつも Supported: timer を書く。届いた INVITE・re-INVITE・UPDATE に timer があれば、2xx に Session-Expires と Require: timer も付ける。refresher は受けた要求か 2xx に従う。要求に無ければ 2xx に refresher=uac (網) を書く。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-8、ii-11 の 2〜4、ii-12、RFC 4028 |
+| SDP | 発信は m=audio 1 本に μ-law と telephone-event、a=ptime:20。答えのペイロード型と a= 行は申し出のまま (a=ptime と静的な型の a=rtpmap は申し出にあるときだけ書く)。受けられない申し出には Warning (300・302・304・305) を付けた 488 | 付表 ii-4 の 2・6・7、[資料] 4.2.1・7.1.1・7.1.2、[UNI] 別表 1 の 5.2.3 |
+| RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (網が切る。秒数は資料に無く、10 秒ほどで切れたという報告が 1 つ)。RTCP は送らない (B.2.2 で網は中身を見ない。B.2.5 の監視は正しい RTCP を受けた後だけなので、送らなければ当たらない)。送り先が変われば SSRC を替える | [UNI] 別表 1 の B.1.1.6・B.1.1.9・B.1.2・B.2.2・B.2.5 |
 | 保留 | 内線が保留したら、網へは保留音 (ド・ミ・ソと無音) を送る (みなし保留)。HGW と内線どうしも同じ | [資料] 7.1.3 |
 | 緊急通報 | μ-law だけでかける。184・186 の後の 110・118・119 も緊急通報。呼び返しに出る (見分ける信号は資料に無いので、緊急通報の後 30 分は全部の着信を呼び返しとして扱う。段階 4 のまま) | [資料] 7.1.5 |
-| 通話中の着信 | キャッチホンは作らないので、外線で話している間の着信は 486 で断る | [資料] 7.3.1・7.3.3 |
+| 通話中の着信 | キャッチホンは作らないので、外線を使っている間 (鳴らしている・留守電・FAX の送り受けも) の着信は 486 で断る。緊急通報の後 30 分は使っていても鳴らす | [資料] 7.3.1・7.3.3 |
 | `#` で始まる番号 | 作らない (断る)。[資料] 7.3.5 は送るときの形 (置き換える文字は書いていない) で、作ることは求めていない | [資料] 7.3.5 |
 | FAX | 段階 4 のまま G.711 で送り受けする。T.38 (m=image) は網が通すが求められていない | [資料] 表 4-2 |
 
@@ -200,8 +200,8 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | 条・項目 | koukan | 確かめ方 |
 |---|---|---|
 | 32 条の 2 (呼の設定と切断) | INVITE・BYE・CANCEL | 偽の網のテスト |
-| 32 条の 3 (応答の無い発信は 2 分で切る、自動の掛け直し) | FAX は 60 秒呼んで切る。掛け直しは作らない | テスト |
-| 32 条の 4 (登録の送り直し) | Retry-After か 30 秒から倍にして 10 分まで | テスト |
+| 32 条の 3 (応答の無い発信は 2 分で切る、自動の掛け直し) | 応答を自動で確かめる発信 (FAX) は 2 分以内に切る (60 秒)。自動の掛け直しは作らない | テスト |
+| 32 条の 4 (登録の送り直し) | Retry-After があればそれ、無ければ 30 秒から倍にして 10 分まで | テスト |
 | 32 条の 5 (ふくそうを知らせる) | 網が断った応答の番号を内線へ返す (網の信号の形は資料に無い) | テスト |
 | 32 条の 6 (緊急通報) | 外線を許していない内線からも、184・186 付きでも出す | テスト |
 | 32 条の 7 (電気的条件) | 市販の NIC (技術的条件 (e31) の 13・14 条は SFP+ でつなぐ端末の条で、当たらない) | - |

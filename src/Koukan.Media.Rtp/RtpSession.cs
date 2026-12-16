@@ -37,7 +37,7 @@ internal sealed class RtpSession : IRtpSession
     bool _disposed;
 
     // 送る側
-    readonly uint _ssrc = (uint)Random.Shared.NextInt64(1L << 32);
+    uint _ssrc = (uint)Random.Shared.NextInt64(1L << 32);
     ushort _seq = (ushort)Random.Shared.Next(1 << 16);
     uint _timestamp = (uint)Random.Shared.NextInt64(1L << 32);
     bool _marker = true;
@@ -73,7 +73,9 @@ internal sealed class RtpSession : IRtpSession
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 var old = _parameters;
                 // 新しい文脈を先に作る (鍵が壊れていれば何も変えずに投げる)。鍵が同じなら ROC と窓を続ける
-                var sendKeep = SameKey(old?.SendKey, parameters.SendKey);
+                // 送り先が SDP で変わったら別のストリームにする (SSRC と seq を選び直し、SRTP の ROC も 0 から。UNI 別表 1 の B.1.1.6)
+                var moved = old is not null && !old.Remote.Equals(parameters.Remote);
+                var sendKeep = !moved && SameKey(old?.SendKey, parameters.SendKey);
                 var receiveKeep = SameKey(old?.ReceiveKey, parameters.ReceiveKey);
                 var send = sendKeep ? _sendSrtp : Create(parameters.SendKey);
                 SrtpContext? receive;
@@ -99,7 +101,12 @@ internal sealed class RtpSession : IRtpSession
                 // 保留から戻った最初のパケットは話し始め (RFC 3551 の 4.1)
                 if (old is { Sends: false } && parameters.Sends) _marker = true;
                 // 送り先が SDP で変わらず鍵も同じなら、symmetric RTP で覚えた送り先を続ける (保留と戻し)
-                if (old is null || !old.Remote.Equals(parameters.Remote) || !receiveKeep) _remote = parameters.Remote;
+                if (old is null || moved || !receiveKeep) _remote = parameters.Remote;
+                if (moved)
+                {
+                    _ssrc = (uint)Random.Shared.NextInt64(1L << 32);
+                    _seq = (ushort)Random.Shared.Next(1 << 16);
+                }
                 _parameters = parameters;
             }
     }
