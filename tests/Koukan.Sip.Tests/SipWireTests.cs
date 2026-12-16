@@ -135,5 +135,8 @@ public sealed class SipWireTests
         // ストリームで Content-Length が無いものは読めない
         var noLength = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(one).Replace("Content-Length: 3\r\n", ""));
         Assert.AreEqual(-1, SipWire.FrameLength(noLength, out _));
+        // 大きすぎる Content-Length (足すと桁があふれる値も)
+        var huge = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(one).Replace("Content-Length: 3", "Content-Length: 2147483647"));
+        Assert.AreEqual(-1, SipWire.FrameLength(huge, out _));
     }
 }

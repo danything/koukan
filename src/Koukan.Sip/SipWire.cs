@@ -23,7 +23,7 @@ internal static class SipWire
         var end = data.IndexOf(HeaderEnd);
         if (end < 0) return data.Length > MaxMessageSize ? -1 : 0;
         var head = ParseHead(Encoding.UTF8.GetString(data[..end]));
-        if (head is null || head.Headers.Get("Content-Length") is not { } cl || !TryParseLength(cl, out var length)) return -1;
+        if (head is null || head.Headers.Get("Content-Length") is not { } cl || !TryParseLength(cl, out var length) || length > MaxMessageSize) return -1;
         var total = end + HeaderEnd.Length + length;
         if (total > MaxMessageSize) return -1;
         return data.Length >= total ? total : 0;

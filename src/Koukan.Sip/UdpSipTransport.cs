@@ -47,7 +47,8 @@ public sealed class UdpSipTransport : ISipTransport
             }
             catch (SocketException)
             {
-                // 送った先が閉じていた (ICMP) などは読み続ける
+                // 送った先が閉じていた (ICMP) などは読み続ける。続くときに空回りしないよう少し待つ
+                await Task.Delay(10, CancellationToken.None);
                 continue;
             }
             if (SipWire.Parse(buffer.AsSpan(0, r.ReceivedBytes), datagram: true) is { } message)
