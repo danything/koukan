@@ -40,7 +40,7 @@ public sealed class RtpSessionTests
         public void Dispose() => Disposed++;
     }
 
-    static SrtpKey Key(byte seed) => new(SrtpSuite.AesCm128HmacSha1_80, Enumerable.Repeat(seed, 16).ToArray(), Enumerable.Repeat(seed, 14).ToArray());
+    static SrtpKey Key(byte seed) => new(Enumerable.Repeat(seed, 16).ToArray(), Enumerable.Repeat(seed, 14).ToArray());
 
     static Task<IRtpSession> Open() => Factory.OpenAsync(IPAddress.Loopback, CancellationToken.None).AsTask();
 
@@ -200,7 +200,7 @@ public sealed class RtpSessionTests
         await using var session = await Open();
         var remote = new IPEndPoint(IPAddress.Loopback, 9);
         session.Configure(Parameters(remote, first, send: Key(1)));
-        var broken = new SrtpKey(SrtpSuite.AesCm128HmacSha1_80, new byte[15], new byte[14]);
+        var broken = new SrtpKey(new byte[15], new byte[14]);
         Assert.ThrowsExactly<ArgumentException>(() => session.Configure(Parameters(remote, new TestCodec(), send: Key(2), receive: broken)));
         Assert.AreEqual(0, first.Disposed);
         session.Send(Frame(1));
@@ -214,5 +214,32 @@ public sealed class RtpSessionTests
         await using var b = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
         Assert.AreSequenceEqual(new[] { 20012, 20014 }, new[] { a.LocalEndPoint.Port, b.LocalEndPoint.Port }.Order());
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken).AsTask());
+    }
+
+    [TestMethod]
+    public async Task 遅れて届いたSRTPでは送り先を替えない()
+    {
+        await using var b = await Open();
+        b.Configure(Parameters(new IPEndPoint(IPAddress.Loopback, 9), send: Key(5), receive: Key(5)));
+        using var sender = new SrtpContext(Key(5));
+        byte[] Packet(ushort seq)
+        {
+            var packet = new byte[RtpPacket.HeaderLength + 160 + 10];
+            RtpPacket.Write(packet, new RtpHeader(false, PayloadType, seq, seq * 160u, 7));
+            return packet[..sender.Protect(packet, RtpPacket.HeaderLength + 160)];
+        }
+        var (older, newer) = (Packet(1), Packet(2));
+        using var x = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        using var y = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        x.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        y.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        // いちばん新しいものは x から。遅れた 1 つ目を y から流し込んでも、送り先は x のまま
+        x.SendTo(newer, b.LocalEndPoint);
+        await Task.Delay(200, TestContext.CancellationToken);
+        y.SendTo(older, b.LocalEndPoint);
+        await Task.Delay(200, TestContext.CancellationToken);
+        b.Send(Frame(1));
+        Assert.IsTrue(x.Poll(TimeSpan.FromSeconds(3), SelectMode.SelectRead));
+        Assert.IsFalse(y.Poll(TimeSpan.FromMilliseconds(300), SelectMode.SelectRead));
     }
 }

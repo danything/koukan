@@ -90,7 +90,9 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         var (_, cseqMethod) = SipBuild.CSeq(m);
         if (m.IsRequest)
         {
-            var key = ServerKey(m, via, m.Method == "ACK" ? "INVITE" : m.Method!);
+            // magic cookie の無い branch (RFC 2543 の機器) は再送と見分けられないので捨てる (今の内線と Asterisk は必ず付ける)
+            if (via.Branch?.StartsWith("z9hG4bK", StringComparison.Ordinal) != true) return;
+            var key = ServerKey(via, m.Method == "ACK" ? "INVITE" : m.Method!);
             SipServerTransaction? tx;
             lock (gate) servers.TryGetValue(key, out tx);
             if (tx is not null)
@@ -118,7 +120,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             }
             if (tx is null)
             {
-                _ = SendQuietlyAsync(SipBuild.Response(m, 503, SipBuild.NewTag()), r.From);
+                _ = SendQuietlyAsync(SipBuild.Response(m, 503), r.From);
                 return;
             }
             tx.Begin();
@@ -142,20 +144,15 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         }
     }
 
-    /// <summary>branch・sent-by・メソッド (RFC 3261 の 17.2.3)。magic cookie の無い古い branch は Call-ID と CSeq と From の tag で代える</summary>
-    static string ServerKey(SipMessage m, SipVia via, string method)
-    {
-        if (via.Branch is { } b && b.StartsWith("z9hG4bK", StringComparison.Ordinal)) return $"{b}|{via.SentBy}|{method}";
-        var from = SipSyntax.ParseNameAddr(m.Headers.Get("From")!)!.Tag;
-        return $"old|{m.Headers.Get("Call-ID")}|{SipBuild.CSeq(m).Number}|{from}|{via.SentBy}|{method}";
-    }
+    /// <summary>branch・sent-by・メソッド (RFC 3261 の 17.2.3)</summary>
+    static string ServerKey(SipVia via, string method) => $"{via.Branch}|{via.SentBy}|{method}";
 
     static string ClientKey(string? branch, string method) => $"{branch}|{method}";
 
     /// <summary>CANCEL が取り消す INVITE のトランザクション (同じ branch)。無ければ null</summary>
     public SipServerTransaction? FindInvite(SipMessage cancel)
     {
-        var key = ServerKey(cancel, SipBuild.TopVia(cancel), "INVITE");
+        var key = ServerKey(SipBuild.TopVia(cancel), "INVITE");
         lock (gate) return servers.GetValueOrDefault(key);
     }
 
@@ -177,7 +174,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
     {
         try
         {
-            if (!tx.IsFinal) await tx.RespondAsync(SipBuild.Response(tx.Request, code, SipBuild.NewTag()), default);
+            if (!tx.IsFinal) await tx.RespondAsync(SipBuild.Response(tx.Request, code), default);
         }
         catch (Exception e) when (e is IOException or SocketException or InvalidOperationException or ObjectDisposedException)
         {
@@ -348,12 +345,15 @@ internal sealed class SipServerTransaction
         _ = layer.SendQuietlyAsync(trying, Peer);
     }
 
-    /// <summary>再送を吸うだけ (いっぱいのときに空ける)。INVITE の Accepted は空けない (再送が新しい着信になる)</summary>
+    /// <summary>
+    /// 再送を吸うだけ (いっぱいのときに空ける)。INVITE の Accepted は空けない (再送が新しい着信になる)。
+    /// TLS の INVITE の断り (Completed) は空けてよい。相手は再送せず、遅れた ACK は UA へ行き、どのダイアログにも当たらず捨てられる
+    /// </summary>
     internal bool IsDone
     {
         get
         {
-            lock (gate) return state >= State.Confirmed || (!IsInvite && state == State.Completed);
+            lock (gate) return state >= State.Confirmed || (state == State.Completed && (!IsInvite || Reliable));
         }
     }
 

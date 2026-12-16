@@ -37,7 +37,10 @@ sealed class FakeTransport(SipTransportKind kind = SipTransportKind.Udp) : ISipT
     /// <summary>最後に送った宛先</summary>
     public SipPeer? LastTo { get; private set; }
 
-    public SipPeer Peer => Phone with { Transport = kind, ConnectionId = kind == SipTransportKind.Tls ? ConnectionId : null, ClientCertificate = Certificate };
+    /// <summary>届けるときの送り元の住所とポート</summary>
+    public IPEndPoint From { get; set; } = Phone.EndPoint;
+
+    public SipPeer Peer => Phone with { Transport = kind, EndPoint = From, ConnectionId = kind == SipTransportKind.Tls ? ConnectionId : null, ClientCertificate = Certificate };
 
     /// <summary>相手から届いたことにする (一度バイト列にして読み直す)</summary>
     public void Deliver(string raw) => Deliver(Encoding.UTF8.GetBytes(raw.ReplaceLineEndings("\r\n")));

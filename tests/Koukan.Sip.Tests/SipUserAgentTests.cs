@@ -12,7 +12,7 @@ public sealed class SipUserAgentTests
     {
         public Harness(SipTimers? timers = null)
         {
-            Registrar = new SipRegistrar(new TestCredentials(), new SipBans(), "koukan");
+            Registrar = new SipRegistrar(Credentials, Bans, "koukan");
             Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Slow);
         }
 
@@ -21,6 +21,10 @@ public sealed class SipUserAgentTests
 
         /// <summary>内線 201 (TLS)</summary>
         public FakeTransport Phone { get; } = new(SipTransportKind.Tls) { Certificate = TestCerts.Shared.Phone201 };
+
+        public TestCredentials Credentials { get; } = new();
+
+        public SipBans Bans { get; } = new();
 
         public SipRegistrar Registrar { get; }
 
@@ -506,6 +510,45 @@ public sealed class SipUserAgentTests
         ack2.Headers.Add("CSeq", "5 ACK");
         h.Phone.Deliver(ack2);
         await answer.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+    }
+
+    [TestMethod]
+    public async Task 締め出された内線も緊急通報はかけられる()
+    {
+        await using var h = new Harness();
+        for (var i = 0; i < 5; i++) h.Bans.Fail(TestCerts.Shared.Phone201);
+        h.Phone.Deliver(Invite(uri: "sip:0312345678@koukan.test"));
+        var refused = await NextAsync(h.Phone);
+        Assert.AreEqual(403, refused.StatusCode);
+        Assert.IsNotNull(SipSyntax.ParseNameAddr(refused.Headers.Get("To")!)!.Tag);
+        // パスワード (407) も聞かずに通す
+        h.Phone.Deliver(Invite("z9hG4bKa2", callId: "in-2", uri: "sip:184119@koukan.test"));
+        var d = await NextIncomingAsync(h);
+        Assert.AreEqual("201", d.RemoteUser);
+        Assert.AreEqual("184119", d.LocalUser);
+        // 外した端末の証明書は緊急通報でも断る
+        h.Credentials.Removed.Add(TestCerts.Shared.Phone201.Thumbprint);
+        h.Phone.Deliver(Invite("z9hG4bKa3", callId: "in-3", uri: "sip:110@koukan.test"));
+        Assert.AreEqual(403, (await NextAsync(h.Phone)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task トランクの通話は別のポートからのBYEで切れない()
+    {
+        await using var h = new Harness();
+        var invite = Invite();
+        h.Trunk.Deliver(invite);
+        var d = await NextIncomingAsync(h);
+        var accept = d.AcceptAsync(Sdp, default).AsTask();
+        var ok = await NextAsync(h.Trunk);
+        h.Trunk.Deliver(InDialog(invite, ok, "ACK", 102));
+        await accept.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+        h.Trunk.From = new System.Net.IPEndPoint(FakeTransport.Phone.EndPoint.Address, 5999);
+        h.Trunk.Deliver(InDialog(invite, ok, "BYE", 103));
+        SipMessage reply;
+        do reply = await h.Trunk.NextAsync(); while (SipBuild.CSeq(reply).Method != "BYE");
+        Assert.AreEqual(481, reply.StatusCode);
+        Assert.AreEqual(1, h.Ua.DialogCount);
     }
 }
 

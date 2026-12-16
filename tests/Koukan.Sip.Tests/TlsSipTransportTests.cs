@@ -13,8 +13,12 @@ public sealed class TlsSipTransportTests
 
     static TestCerts Certs => TestCerts.Shared;
 
-    static TlsSipTransport Listen(SipBans bans) =>
-        new(new IPEndPoint(IPAddress.Loopback, 0), "koukan.test", () => ServerContext, [Certs.Ca], bans);
+    /// <summary>受けるのは内線の証明書 (外した端末は <see cref="TestCredentials.Removed"/>)</summary>
+    static TlsSipTransport Listen(TestCredentials? credentials = null)
+    {
+        credentials ??= new TestCredentials();
+        return new(new IPEndPoint(IPAddress.Loopback, 0), "koukan.test", () => ServerContext, [Certs.Ca], c => credentials.ExtensionOf(c) is not null);
+    }
 
     static readonly SslStreamCertificateContext ServerContext = SslStreamCertificateContext.Create(Certs.Server, null);
 
@@ -53,8 +57,7 @@ public sealed class TlsSipTransportTests
     [TestMethod]
     public async Task 証明書のある内線から読み同じつながりへ返す()
     {
-        var bans = new SipBans();
-        await using var transport = Listen(bans);
+        await using var transport = Listen();
         var closed = new TaskCompletionSource<string>();
         transport.ConnectionClosed += id => closed.TrySetResult(id);
         using var cts = new CancellationTokenSource(10_000);
@@ -81,7 +84,7 @@ public sealed class TlsSipTransportTests
     [TestMethod]
     public async Task 一枚の証明書のつながりが多すぎると古いものを切る()
     {
-        await using var transport = Listen(new SipBans());
+        await using var transport = Listen();
         var closed = new TaskCompletionSource<string>();
         transport.ConnectionClosed += id => closed.TrySetResult(id);
         using var cts = new CancellationTokenSource(10_000);
@@ -121,25 +124,25 @@ public sealed class TlsSipTransportTests
     [DataRow(true, DisplayName = "ほかの CA の証明書")]
     public async Task 証明書が合わなければSIPを読まずに切る(bool stranger)
     {
-        var bans = new SipBans(TimeProvider.System, maxFailures: 1);
-        await using var transport = Listen(bans);
+        await using var transport = Listen();
         using var cts = new CancellationTokenSource(10_000);
         for (var i = 0; i < 2; i++)
             Assert.IsTrue(await RejectedAsync(transport, stranger ? Certs.Stranger : null, cts.Token));
         Assert.IsFalse(transport.Received.TryRead(out _));
-        // パスワードを試す前なので締め出しには数えない (同じ住所の正しい内線は通る)
+        // 同じ住所の正しい内線は通る
         await using var ssl = await ConnectAsync(transport, Certs.Phone201, cts.Token);
         await ssl.WriteAsync(Encoding.ASCII.GetBytes(Options), cts.Token);
         Assert.AreEqual("OPTIONS", (await transport.Received.ReadAsync(cts.Token)).Message.Method);
     }
 
     [TestMethod]
-    public async Task 締め出した証明書は切りほかの内線は通す()
+    public async Task 外した端末の証明書は握手で切る()
     {
-        var bans = new SipBans(TimeProvider.System, maxFailures: 1);
-        await using var transport = Listen(bans);
+        var credentials = new TestCredentials();
+        credentials.Removed.Add(Certs.Phone201.Thumbprint);
+        await using var transport = Listen(credentials);
         using var cts = new CancellationTokenSource(10_000);
-        bans.Fail(Certs.Phone201);
+        // 自前の CA が出したが、どの内線のものでもない
         Assert.IsTrue(await RejectedAsync(transport, Certs.Phone201, cts.Token));
         Assert.IsFalse(transport.Received.TryRead(out _));
         await using var ssl = await ConnectAsync(transport, Certs.Phone202, cts.Token);

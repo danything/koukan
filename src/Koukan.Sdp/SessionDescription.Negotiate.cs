@@ -5,8 +5,8 @@ public sealed partial record SessionDescription
     /// <summary>a=ptime。音は 20 ms ごとに回す</summary>
     const int FrameMilliseconds = 20;
 
-    /// <summary>扱える SRTP の方式 (良いものから)</summary>
-    static readonly string[] CryptoSuites = ["AES_CM_128_HMAC_SHA1_80", "AES_CM_128_HMAC_SHA1_32"];
+    /// <summary>扱える SRTP の方式 (32 は扱わない)</summary>
+    const string CryptoSuite = "AES_CM_128_HMAC_SHA1_80";
 
     const string TelephoneEvent = "telephone-event";
 
@@ -21,7 +21,7 @@ public sealed partial record SessionDescription
     /// </summary>
     /// <param name="supported">こちらが扱えるもの (良いものから)。PayloadType は見ない</param>
     /// <param name="crypto">
-    /// こちらの鍵。あれば RTP/SAVP の m= だけを受け、申し出の a=crypto から方式を選び (AES_CM_128_HMAC_SHA1_80 を先に)、tag と方式をそれに合わせる。
+    /// こちらの鍵。あれば RTP/SAVP の m= だけを受け、申し出の a=crypto から AES_CM_128_HMAC_SHA1_80 のものを選び、tag をそれに合わせる。
     /// null なら RTP/AVP の m= だけを受ける
     /// </param>
     public SessionDescription? Answer(IReadOnlyList<PayloadFormat> supported, string address, int port, SdpCrypto? crypto)
@@ -75,14 +75,12 @@ public sealed partial record SessionDescription
         SdpCrypto? answerCrypto = null;
         if (crypto is not null)
         {
-            var offered = CryptoSuites
-                .Select(suite => offer.Crypto?.FirstOrDefault(c => c.Suite == suite))
-                .FirstOrDefault(c => c is not null);
+            var offered = offer.Crypto?.FirstOrDefault(c => c.Suite == CryptoSuite);
             if (offered is null)
             {
                 return null;
             }
-            answerCrypto = crypto with { Tag = offered.Tag, Suite = offered.Suite };
+            answerCrypto = crypto with { Tag = offered.Tag, Suite = CryptoSuite };
         }
         foreach (var s in supported)
         {

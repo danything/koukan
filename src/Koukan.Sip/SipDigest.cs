@@ -42,12 +42,11 @@ internal sealed class SipDigest(string realm, TimeProvider time)
     }
 
     /// <summary>Authorization か Proxy-Authorization を確かめる。パスワードは username から引く (知らなければ null)</summary>
-    public SipDigestResult Verify(string? authorization, string method, Func<string, string?> password, out string? username)
+    public SipDigestResult Verify(string? authorization, string method, Func<string, string?> password)
     {
-        username = null;
         if (authorization is null) return SipDigestResult.Missing;
         var p = ParseCredentials(authorization);
-        if (p is null || !p.TryGetValue("username", out username)) return SipDigestResult.Failed;
+        if (p is null || !p.TryGetValue("username", out var username)) return SipDigestResult.Failed;
         // 別の realm への答え (設定の違い) はパスワードを試していないので、数えずに問い直す
         if (!p.TryGetValue("realm", out var r) || r != realm) return SipDigestResult.Missing;
         if (!p.TryGetValue("nonce", out var nonce) || !p.TryGetValue("uri", out var uri) || !p.TryGetValue("response", out var response)

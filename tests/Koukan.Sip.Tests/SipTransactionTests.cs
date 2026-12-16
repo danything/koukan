@@ -264,4 +264,37 @@ public sealed class SipTransactionTests
         Assert.IsFalse(responses.Reader.TryRead(out _));
         Assert.IsFalse(failed);
     }
+
+    [TestMethod]
+    public async Task TLS_の断ったINVITEで埋まってもトランクの着信は受ける()
+    {
+        var tls = new FakeTransport(SipTransportKind.Tls);
+        var udp = new FakeTransport();
+        await using var layer = new SipTransactionLayer([tls, udp], Slow);
+        var user = new User();
+        layer.Start(user);
+        // 表 (1000) を、ACK を待つ (タイマー H は 64*T1) 断りで埋める
+        for (var i = 0; i < 1000; i++)
+        {
+            tls.Deliver(Request("INVITE", $"z9hG4bKfill{i}"));
+            var tx = await Read(user.Requests);
+            await tx.RespondAsync(SipBuild.Response(tx.Request, 407), default);
+        }
+        udp.Deliver(Request("INVITE", "z9hG4bKtrunk"));
+        Assert.AreEqual("z9hG4bKtrunk", SipBuild.TopVia((await Read(user.Requests)).Request).Branch);
+        Assert.AreEqual(100, (await udp.NextAsync()).StatusCode);
+        // 空けたものへ遅れて届いた ACK は UA へ (どのダイアログにも当たらない)
+        tls.Deliver(Request("ACK", "z9hG4bKfill0", toTag: ";tag=x"));
+        Assert.AreEqual("ACK", (await Read(user.Acks)).Message.Method);
+    }
+
+    [TestMethod]
+    public async Task magic_cookieの無い要求は捨てる()
+    {
+        var (layer, t, user) = Start();
+        await using var owned = layer;
+        t.Deliver(Request("OPTIONS", "old1"));
+        Assert.IsNull(await t.NothingAsync());
+        Assert.IsFalse(user.Requests.Reader.TryRead(out _));
+    }
 }

@@ -13,9 +13,15 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
     {
         var request = tx.Request;
         var peer = tx.Peer;
-        // TLS の握手で自前の CA の証明書を確かめてある。どの内線のものでもない (外した端末) か締め出し中なら断る
-        if (peer is not { Transport: SipTransportKind.Tls, ClientCertificate: { } cert }
-            || credentials.ExtensionOf(cert) is not { } extension || bans.IsBanned(cert))
+        // TLS の握手で自前の CA の証明書を確かめてある。どの内線のものでもない (外した端末) なら断る
+        if (peer is not { Transport: SipTransportKind.Tls, ClientCertificate: { } cert } || credentials.ExtensionOf(cert) is not { } extension)
+        {
+            await tx.RespondAsync(SipBuild.Response(request, 403), ct);
+            return null;
+        }
+        // 緊急通報は内線の証明書だけで通す (パスワードを替えて締め出された端末からもかけられるように。端末設備等規則 32 条の 6)
+        if (request.Method == "INVITE" && IsEmergency(SipSyntax.ParseUri(request.RequestUri!)?.User)) return extension;
+        if (bans.IsBanned(cert))
         {
             await tx.RespondAsync(SipBuild.Response(request, 403), ct);
             return null;
@@ -23,7 +29,7 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
         // REGISTER は 401 と Authorization、ほかは 407 と Proxy-Authorization (RFC 3261 の 22.3)
         var register = request.Method == "REGISTER";
         var result = digest.Verify(request.Headers.Get(register ? "Authorization" : "Proxy-Authorization"), request.Method!,
-            user => user == extension ? credentials.Password(user) : null, out _);
+            user => user == extension ? credentials.Password(user) : null);
         switch (result)
         {
             case SipDigestResult.Ok:
@@ -34,12 +40,16 @@ internal sealed class SipAuthenticator(ISipCredentials credentials, SipBans bans
                 await tx.RespondAsync(SipBuild.Response(request, 403), ct);
                 return null;
             default:
-                var challenge = SipBuild.Response(request, register ? 401 : 407, SipBuild.NewTag());
+                var challenge = SipBuild.Response(request, register ? 401 : 407);
                 challenge.Headers.Add(register ? "WWW-Authenticate" : "Proxy-Authenticate", digest.Challenge(result == SipDigestResult.Stale));
                 await tx.RespondAsync(challenge, ct);
                 return null;
         }
     }
+
+    /// <summary>110・118・119 (184・186 付きも。Asterisk の dialplan の _18[46]11[089] と同じ)</summary>
+    static bool IsEmergency(string? user) =>
+        user is "110" or "118" or "119" or "184110" or "184118" or "184119" or "186110" or "186118" or "186119";
 }
 
 /// <summary>内線の登録 (REGISTER を受ける側。RFC 3261 の 10 章)。登録は覚えるだけで、koukan を起動し直すと消える (内線がすぐ登録し直す)</summary>
@@ -130,7 +140,7 @@ public sealed class SipRegistrar : IRegistrar
                 return;
             }
             lock (gate) bindings.Remove(extension);
-            await tx.RespondAsync(SipBuild.Response(request, 200, SipBuild.NewTag()), ct);
+            await tx.RespondAsync(SipBuild.Response(request, 200), ct);
             return;
         }
         var changes = new List<(string Uri, int Expires)>();
@@ -145,14 +155,14 @@ public sealed class SipRegistrar : IRegistrar
             var expires = ParseExpires(addr.Params.Get("expires")) ?? headerExpires ?? MaxExpires;
             if (expires is > 0 and < MinExpires)
             {
-                var brief = SipBuild.Response(request, 423, SipBuild.NewTag());
+                var brief = SipBuild.Response(request, 423);
                 brief.Headers.Add("Min-Expires", MinExpires.ToString(CultureInfo.InvariantCulture));
                 await tx.RespondAsync(brief, ct);
                 return;
             }
             changes.Add((addr.Uri, Math.Min(expires, MaxExpires)));
         }
-        var ok = SipBuild.Response(request, 200, SipBuild.NewTag());
+        var ok = SipBuild.Response(request, 200);
         var added = false;
         lock (gate)
         {

@@ -22,7 +22,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     const int OpusPayloadType = 96;
 
     readonly ulong sessionId = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)) >> 2;
-    readonly SrtpKey? localKey = secure ? Srtp.NewKey(Srtp.Suite80) : null;
+    readonly SrtpKey? localKey = secure ? Srtp.NewKey() : null;
     ulong version;
 
     public IRtpSession Rtp => rtp;
@@ -46,7 +46,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         if (Read(sdp) is not { } answer
             || answer.Media.FirstOrDefault(m => m.Kind == "audio" && m.Port != 0 && m.Protocol == Protocol) is not { } media) return false;
         // 申し出た a=crypto は tag 1 の 1 つだけ。答えも同じ tag と suite で来る
-        var their = secure ? media.Crypto?.Where(c => c.Tag == 1).Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null && k.Suite == localKey!.Suite) : null;
+        var their = secure ? media.Crypto?.Where(c => c.Tag == 1).Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null) : null;
         if (secure && their is null) return false;
         // 答えの向きは相手から見たもの
         return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their, SessionDescription.Reverse(media.Direction));
@@ -69,7 +69,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
             // 答えの a=crypto は、申し出から選んだ suite と tag (中身はこちらの鍵)
             if (chosen.Crypto is not [var mine, ..] || offered.Crypto?.FirstOrDefault(c => c.Tag == mine.Tag) is not { } theirs
                 || Srtp.FromCrypto(theirs) is not { } their) return null;
-            sendKey = localKey with { Suite = their.Suite };
+            sendKey = localKey;
             receiveKey = their;
         }
         // 届いた先 (相手の c= と m=) へ送り、コーデックとペイロード型は答えのもの
@@ -89,7 +89,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
             && Dtmf == o.Dtmf && Direction == o.Direction && SameKey(Send, o.Send) && SameKey(Receive, o.Receive);
 
         static bool SameKey(SrtpKey? a, SrtpKey? b) =>
-            a is null ? b is null : b is not null && a.Suite == b.Suite && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
+            a is null ? b is null : b is not null && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
     }
 
     /// <param name="direction">こちらから見た向き</param>

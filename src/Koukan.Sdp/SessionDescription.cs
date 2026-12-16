@@ -15,7 +15,7 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
 {
     /// <summary>
     /// 読む。読めなければ <see cref="FormatException"/>。行の終わりは CRLF でも LF でもよい。
-    /// 知らない行と属性は読み捨てる。a=rtpmap の無い動的なペイロード型は <see cref="MediaDescription.Formats"/> に入れない
+    /// 知らない行と属性は読み捨てる。a=rtpmap の無いペイロード型は (PCMU の 0 のほか) <see cref="MediaDescription.Formats"/> に入れない
     /// </summary>
     public static SessionDescription Parse(string text)
     {
@@ -162,17 +162,6 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
     /// <summary>m= 1 つ分の行を集めて <see cref="MediaDescription"/> にする</summary>
     sealed class MediaReader
     {
-        // RFC 3551 の静的なペイロード型 (a=rtpmap が無くてもよいもの) のうち、電話で見るもの
-        static readonly Dictionary<int, (string Name, int ClockRate)> Static = new()
-        {
-            [0] = ("PCMU", 8000),
-            [3] = ("GSM", 8000),
-            [4] = ("G723", 8000),
-            [8] = ("PCMA", 8000),
-            [9] = ("G722", 8000),
-            [18] = ("G729", 8000),
-        };
-
         readonly string kind;
         readonly int port;
         readonly string protocol;
@@ -194,7 +183,7 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
                 throw new FormatException($"SDP の m= が読めない: {value}");
             }
             kind = parts[0];
-            port = TryInt(parts[1].Split('/')[0], out var p) ? p : throw new FormatException($"SDP の m= が読めない: {value}");
+            port = TryInt(parts[1].Split('/')[0], out var p) && p <= ushort.MaxValue ? p : throw new FormatException($"SDP の m= が読めない: {value}");
             protocol = parts[2];
             tokens = parts[3..];
         }
@@ -261,9 +250,10 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
                 {
                     formats.Add(new PayloadFormat(pt, map.Name, map.ClockRate, map.Channels, fmtp));
                 }
-                else if (Static.TryGetValue(pt, out var known))
+                else if (pt == 0)
                 {
-                    formats.Add(new PayloadFormat(pt, known.Name, known.ClockRate, 1, fmtp));
+                    // RFC 3551 の静的なペイロード型 (a=rtpmap が無くてもよい) のうち、扱うのは PCMU だけ
+                    formats.Add(new PayloadFormat(pt, "PCMU", 8000, 1, fmtp));
                 }
             }
             return new MediaDescription(
