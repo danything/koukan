@@ -15,9 +15,13 @@ internal static class SipWire
     /// ストリーム (TLS) の先頭の 1 つの長さ。足りなければ 0。読めない (Content-Length が無い・大きすぎる) なら -1。
     /// 先頭の空行 (キープアライブの CRLF) は <paramref name="skip"/> に返し、長さに含めない
     /// </summary>
-    public static int FrameLength(ReadOnlySpan<byte> buffer, out int skip)
+    public static int FrameLength(ReadOnlySpan<byte> buffer, out int skip) => FrameLength(buffer, out skip, out _);
+
+    /// <param name="needed">頭は読めて本文が足りないとき、skip を含めて要るバイト数 (それまで読み直さなくてよい)。ほかは 0</param>
+    public static int FrameLength(ReadOnlySpan<byte> buffer, out int skip, out int needed)
     {
         skip = 0;
+        needed = 0;
         while (skip + 1 < buffer.Length && buffer[skip] == '\r' && buffer[skip + 1] == '\n') skip += 2;
         var data = buffer[skip..];
         var end = data.IndexOf(HeaderEnd);
@@ -26,7 +30,9 @@ internal static class SipWire
         if (head is null || head.Headers.Get("Content-Length") is not { } cl || !TryParseLength(cl, out var length) || length > MaxMessageSize) return -1;
         var total = end + HeaderEnd.Length + length;
         if (total > MaxMessageSize) return -1;
-        return data.Length >= total ? total : 0;
+        if (data.Length >= total) return total;
+        needed = skip + total;
+        return 0;
     }
 
     /// <summary>
