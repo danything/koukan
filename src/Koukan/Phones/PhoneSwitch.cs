@@ -68,7 +68,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
         catch (Exception ex)
         {
-            if (!ct.IsCancellationRequested) log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", dialog.CallId);
+            if (!ct.IsCancellationRequested) log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", LogText.Safe(dialog.CallId));
             // つなぐ前の失敗 (RTP のポートが尽きたなど)。487 は CANCEL への応答なので 503 で断る
             await RejectAsync(dialog, 503);
         }
@@ -164,7 +164,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // 内線の TLS のつながりが切れていた (登録の期限の前) など。ほかの登録先は呼ぶ
-                    log.LogInformation("{Target} へ INVITE を出せませんでした: {Message}", address, ex.Message);
+                    log.LogInformation("{Target} へ INVITE を出せませんでした: {Message}", LogText.Safe(address), LogText.Safe(ex.Message));
                 }
             }
             if (forks.Count == 0)
@@ -178,7 +178,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         catch (Exception ex)
         {
             // 途中で失敗した・止めるとき。両側を切る (答える前の着信は 503 で断る)
-            if (!ct.IsCancellationRequested) log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", caller.CallId);
+            if (!ct.IsCancellationRequested) log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", LogText.Safe(caller.CallId));
             if (answered.Value) await HangUpAsync(caller, CancellationToken.None);
             else await RejectAsync(caller, 503);
             foreach (var fork in forks.Keys) await HangUpAsync(fork, CancellationToken.None);
@@ -269,7 +269,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
                         Respond(() => caller.AcceptAsync(callerAnswer, ct).AsTask(), null, events.Writer, ct);
                         break;
                     case SipAnswered:
-                        log.LogWarning("{CallId}: 使えない答えの SDP です。切ります", from.CallId);
+                        log.LogWarning("{CallId}: 使えない答えの SDP です。切ります", LogText.Safe(from.CallId));
                         await HangUpAsync(from, ct);
                         break;
                     case SipEnded ended:
@@ -381,7 +381,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
-            log.LogInformation("{CallId} を断れませんでした: {Message}", dialog.CallId, ex.Message);
+            log.LogInformation("{CallId} を断れませんでした: {Message}", LogText.Safe(dialog.CallId), LogText.Safe(ex.Message));
         }
     }
 
@@ -393,7 +393,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
-            log.LogInformation("{CallId} を切れませんでした: {Message}", dialog.CallId, ex.Message);
+            log.LogInformation("{CallId} を切れませんでした: {Message}", LogText.Safe(dialog.CallId), LogText.Safe(ex.Message));
         }
     }
 }

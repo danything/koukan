@@ -62,7 +62,7 @@ public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, T
         File.Delete(tiff);
         var message = (await stderr).Trim();
         if (child.ExitCode == 2 && message != "") throw new FaxRenderException(message.Length > 300 ? message[..300] : message);
-        log.LogError("PDF を絵にする子が終了コード {ExitCode} で終わりました: {Stderr}", child.ExitCode, message);
+        log.LogError("PDF を絵にする子が終了コード {ExitCode} で終わりました: {Stderr}", child.ExitCode, LogText.Safe(message));
         throw new FaxRenderException(Failed);
     }
 

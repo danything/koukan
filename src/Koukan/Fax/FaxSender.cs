@@ -83,7 +83,7 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         }
         catch (InvalidDataException ex)
         {
-            log.LogInformation("JPEG を PDF に包めませんでした: {Message}", ex.Message);
+            log.LogInformation("JPEG を PDF に包めませんでした: {Message}", LogText.Safe(ex.Message));
             throw new FaxRenderException("画像を読めませんでした");
         }
     }

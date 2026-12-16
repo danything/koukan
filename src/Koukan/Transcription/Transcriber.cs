@@ -91,7 +91,7 @@ public sealed class Transcriber(CallLog calls, string spoolDir, string modelsDir
         }
         catch (TranscribeException ex)
         {
-            log.LogWarning("{Id} を文字にできませんでした: {Message}", call.Id, ex.Message);
+            log.LogWarning("{Id} を文字にできませんでした: {Message}", call.Id, LogText.Safe(ex.Message));
             transcript = "";
         }
         finally

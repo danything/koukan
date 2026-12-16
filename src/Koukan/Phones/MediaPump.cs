@@ -35,7 +35,7 @@ public static class MediaPump
                 catch (InvalidOperationException ex)
                 {
                     // 相手が telephone-event を持たない。ボタンは捨て、次も試す
-                    log.LogInformation("DTMF を渡せませんでした: {Message}", ex.Message);
+                    log.LogInformation("DTMF を渡せませんでした: {Message}", LogText.Safe(ex.Message));
                 }
             }
         }, stop.Token);

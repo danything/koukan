@@ -56,8 +56,8 @@ public sealed class HgwRegistration(SipUserAgent ua, PhoneConfig config, ILogger
         var registration = ua.Register(config.Hgw);
         registration.Changed += (ok, reason) =>
         {
-            if (ok) log.LogInformation("HGW に登録しました ({Reason})", reason);
-            else log.LogWarning("HGW に登録できません: {Reason}", reason);
+            if (ok) log.LogInformation("HGW に登録しました ({Reason})", LogText.Safe(reason));
+            else log.LogWarning("HGW に登録できません: {Reason}", LogText.Safe(reason));
         };
         return registration.RunAsync(ct);
     }
