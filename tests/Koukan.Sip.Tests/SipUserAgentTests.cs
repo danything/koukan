@@ -33,9 +33,9 @@ public sealed class SipUserAgentTests
         public async ValueTask DisposeAsync() => await Ua.DisposeAsync();
     }
 
-    const string Sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\n";
+    internal const string Sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\n";
 
-    static SipMessage Invite(string branch = "z9hG4bKa1", string? sdp = Sdp, string callId = "in-1", string uri = "sip:201@127.0.0.1:5070")
+    internal static SipMessage Invite(string branch = "z9hG4bKa1", string? sdp = Sdp, string callId = "in-1", string uri = "sip:201@127.0.0.1:5070")
     {
         var m = new SipMessage { Method = "INVITE", RequestUri = uri };
         m.Headers.Add("Via", $"SIP/2.0/UDP 192.0.2.10:5060;rport;branch={branch}");
