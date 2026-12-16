@@ -72,6 +72,8 @@ public sealed partial class PhoneSwitch
             // SDP の無い INVITE (遅い申し出) は受けない
             if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)
             {
+                // 断る前に外線を空ける (網が続けて送る INVITE を 486 にしない)
+                busy.Dispose();
                 await RejectAsync(hgw, 488, hgwMedia.Refusal);
                 return;
             }
