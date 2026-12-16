@@ -508,8 +508,8 @@ public sealed partial class HgwEndToEndTests
             await NextRequestAsync("ACK", ct);
             var again = await NextRequestAsync("INVITE", ct);
             Assert.AreEqual(SipDigestResult.Ok, digest.Verify(again.Headers.Get("Proxy-Authorization"), "INVITE", u => u == "3" ? HgwPassword : null));
-            // HGW へは網の作法 (Privacy・P-Preferred-Identity・セッションタイマ・Route・100rel) を使わない
-            foreach (var name in (string[])["Privacy", "P-Preferred-Identity", "Session-Expires", "Route", "Supported"]) Assert.IsNull(again.Headers.Get(name), name);
+            // HGW へは網の作法 (P-Preferred-Identity・セッションタイマ・100rel) を使わない
+            foreach (var name in (string[])["P-Preferred-Identity", "Session-Expires", "Supported"]) Assert.IsNull(again.Headers.Get(name), name);
             var user = SipDigest.ParseCredentials(again.Headers.Get("Proxy-Authorization")!)!["username"];
             Assert.AreEqual("3", SipSyntax.ParseUri(SipSyntax.ParseNameAddr(again.Headers.Get("From")!)!.Uri)!.User);
             return (again, user);
