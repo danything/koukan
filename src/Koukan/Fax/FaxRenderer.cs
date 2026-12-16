@@ -30,6 +30,8 @@ public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, T
     public async Task<int> RenderAsync(string pdf, string tiff, CancellationToken ct)
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        // 子は外から来たファイルを読むので、秘密 (OIDC_CLIENT_SECRET など) の入った環境変数を渡さない
+        start.Environment.Clear();
         foreach (var a in prefix.Append(pdf).Append(tiff)) start.ArgumentList.Add(a);
         using var child = Start(start);
         var stderr = child.StandardError.ReadToEndAsync(CancellationToken.None);

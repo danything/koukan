@@ -122,6 +122,8 @@ public sealed class TranscribeProcess(string fileName, IReadOnlyList<string> pre
     public async Task<List<string>> RunAsync(string kind, string file, string modelsDir, Action<string> onLine, CancellationToken ct)
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        // 子は外から来たファイルを読むので、秘密 (OIDC_CLIENT_SECRET など) の入った環境変数を渡さない
+        start.Environment.Clear();
         foreach (var a in prefix.Append(kind).Append(file).Append(modelsDir)) start.ArgumentList.Add(a);
         using var child = Process.Start(start)!;
         var stderr = child.StandardError.ReadToEndAsync(CancellationToken.None);
