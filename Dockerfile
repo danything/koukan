@@ -1,11 +1,16 @@
+# syntax=docker/dockerfile:1
 # koukan (.NET のアプリ、src/Koukan) のイメージ。Native AOT で 1 つの実行ファイルにする。
 #
 #   docker build -t koukan .
 #   docker build --target test .   (libopus と spandsp を使うテスト)
 
+# 土台のイメージは digest で固定する (Renovate が上げる)
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot@sha256:dcff5b9a2df3503e29e1c906b9ae75644083efc2d4ee723070320a59c7d153f9
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled@sha256:35afbb04b2c3bef1648e794eec329de7124c1bc492fcfd3e600dbd704e5e8f90
+
 # libopus (Opus)・spandsp (FAX) と、spandsp が要る libtiff をソースから組む。
 # 版を上げるときは、版と sha256 をまとめて直す (Renovate は上げない)
-FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS native
+FROM ${SDK_IMAGE} AS native
 RUN apt-get update \
  && apt-get install -y --no-install-recommends make autoconf automake libtool pkg-config xz-utils libjpeg-turbo8-dev \
  && rm -r /var/lib/apt/lists
@@ -56,8 +61,8 @@ RUN lib="/usr/lib/$(gcc -dumpmachine)" \
  && cp spandsp.tar.gz "/out/licenses/spandsp/spandsp-${SPANDSP_VERSION}.tar.gz"
 
 # 留守電と FAX を文字にする sherpa-onnx の C API と、中の ONNX Runtime 1.28 (docs/architecture.md の「文字起こし」)。
-# 組まずに配布物を版と sha256 で固定して取る。版を上げるときは、版と 2 つの sha256 と、Transcription/Sherpa.cs の構造体の位置を確かめる
-FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS sherpa
+# 組まずに配布物を版と sha256 で固定して取る。版を上げるときは、版と sha256 (ライセンスの ADD も) と、Transcription/Sherpa.cs の構造体の位置を確かめる
+FROM ${SDK_IMAGE} AS sherpa
 RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -r /var/lib/apt/lists
 ARG TARGETARCH
 ARG SHERPA_VERSION=2.0.4
@@ -73,10 +78,10 @@ RUN case "$TARGETARCH" in \
  && mkdir -p /out/sherpa/licenses/sherpa-onnx /out/sherpa/licenses/onnxruntime \
  && tar xjf /tmp/sherpa.tar.bz2 -C /tmp \
  && cp /tmp/sherpa-onnx-*/lib/libsherpa-onnx-c-api.so /tmp/sherpa-onnx-*/lib/libonnxruntime.so /out/sherpa/ \
- && strip --strip-unneeded /out/sherpa/*.so \
- && curl -fsSL -o /out/sherpa/licenses/sherpa-onnx/LICENSE "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VERSION}/LICENSE" \
- && curl -fsSL -o /out/sherpa/licenses/onnxruntime/LICENSE "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE" \
- && curl -fsSL -o /out/sherpa/licenses/onnxruntime/ThirdPartyNotices.txt "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt"
+ && strip --strip-unneeded /out/sherpa/*.so
+ADD --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VERSION}/LICENSE /out/sherpa/licenses/sherpa-onnx/
+ADD --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE /out/sherpa/licenses/onnxruntime/
+ADD --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2 https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt /out/sherpa/licenses/onnxruntime/
 
 # libopus と spandsp を使うテスト (Koukan.Codecs・Koukan.Fax・Koukan.Tests)。CI の check.yml が組む
 FROM native AS test
@@ -93,7 +98,7 @@ COPY tests/Koukan.Tests/ tests/Koukan.Tests/
 RUN dotnet run --project tests/Koukan.Tests
 
 # AOT の SDK (clang とリンカが入っている)。AOT は動かす CPU と同じ CPU で組む。CI は amd64 だけ
-FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS build
+FROM ${SDK_IMAGE} AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Koukan.slnx ./
 COPY src/Koukan/Koukan.csproj src/Koukan/
@@ -115,6 +120,16 @@ COPY src/ src/
 RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /rid)" -p:CopyOutputSymbolsToPublishDirectory=false -o /out/app
 # 配信用のイメージにはシェルが無いので、DB の置き場もここで作っておく
 RUN mkdir -p /out/data
+# 実行ファイルに入る .NET の実行環境と NuGet のパッケージ、隣の libe_sqlite3.so の表示 (licenses/dotnet/<パッケージ>/)。
+# nuspec と同梱のライセンスを写し、ライセンスの文を同梱しないもの (MIT・Apache-2.0 の式だけ) は文を取る
+RUN cd /root/.nuget/packages && for d in */*/; do \
+      p="/out/licenses/dotnet/${d%%/*}" && mkdir -p "$p" && cp "$d"*.nuspec "$p/" \
+      && find "$d" -maxdepth 1 -type f \( -iname 'license*' -o -iname '*notice*' \) -exec cp {} "$p/" \; ; \
+    done
+ADD --checksum=sha256:df1ead8112405db9f2abd4714c3cb90e4615246da5bb345431ed25c198647492 https://raw.githubusercontent.com/DamianEdwards/RazorSlices/v0.12.2/LICENSE /out/licenses/dotnet/razorslices/
+ADD --checksum=sha256:cba03f5387b05405e56b688376421acae396136af4b5116738dc6e5160f87ddd https://raw.githubusercontent.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/8.19.2/LICENSE.txt /out/licenses/dotnet/microsoft.identitymodel/
+ADD --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/v3.0.5/LICENSE.TXT /out/licenses/dotnet/sqlitepclraw/
+ADD --checksum=sha256:5a1ab2f670f86dd2f8d42e40a8459cc278ca6d5225a7e2a5fa3ea0184396a6d9 https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/v3.0.5/NOTICE.TXT /out/licenses/dotnet/sqlitepclraw/
 
 # FAX を送るときに PDF を絵にする PDFium (bblanchon/pdfium-binaries)。版を上げるときは、版と 2 つの sha256 をまとめて直す
 ARG PDFIUM_RELEASE=chromium/8206
@@ -142,7 +157,7 @@ RUN curl -fsSL -o /tmp/sounds.tgz "https://downloads.asterisk.org/pub/telephony/
  && tar xzf /tmp/sounds.tgz -C /out/licenses/asterisk-core-sounds-ja "LICENSE-asterisk-core-ja-${SOUNDS_VERSION}" "CREDITS-asterisk-core-ja-${SOUNDS_VERSION}"
 
 # 配信用はシェルもパッケージマネージャも無い chiseled。AOT の実行ファイルは .NET の実行環境が要らないので runtime-deps。uid 1000:1000 で動かす
-FROM mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled
+FROM ${RUNTIME_IMAGE}
 WORKDIR /usr/src/app
 EXPOSE 8080
 ENV PORT=8080
@@ -152,7 +167,7 @@ ENV DB_PATH=/usr/src/app/data/koukan.db
 COPY --from=build --chown=1000:1000 /out/data ./data
 # アプリは WORKDIR に直に置く (wwwroot と静的ファイルの目録を、起動したところから読む)
 COPY --from=build /out/app ./
-# 同梱する PDFium と、その中の部品のライセンス
+# .NET・NuGet のパッケージ・PDFium のライセンス
 COPY --from=build /out/licenses ./licenses
 # libopus・spandsp・libtiff と、その依存 (multiarch の場所)。ライセンスと spandsp のソース
 COPY --from=native /out/rootfs/ /
