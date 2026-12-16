@@ -101,7 +101,7 @@ public sealed class OutsideLine(PhoneConfig config)
             privacy = number[..3] == "184" ? "id" : "none";
             number = number[3..];
         }
-        return new SipInvite($"sip:{number}@{account.Host}", account.Peer, account.User, null, sdp, account, Registration?.ServiceRoute, privacy);
+        return new SipInvite($"sip:{number}@{account.Host}", account.Peer, account.User, null, sdp, account, config.Ngn ? Registration?.ServiceRoute : null, privacy);
     }
 
     sealed class Release(OutsideLine line) : IDisposable
