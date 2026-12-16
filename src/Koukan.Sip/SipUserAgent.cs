@@ -193,9 +193,23 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
             await tx.RespondAsync(SipBuild.Response(request, 400), ct);
             return;
         }
+        // 網は登録した Contact へ送ってくる。番号・住所・ポートが違えば断る (UNI 別表 1 の付表 ii-6 の 1)
+        if (tx.Peer.Transport == SipTransportKind.Udp && UdpAccount is { Domain: not null } account && !ToContact(request.RequestUri!, account.User))
+        {
+            await tx.RespondAsync(SipBuild.Response(request, 404), ct);
+            return;
+        }
         var dialog = SipDialog.Incoming(this, tx, extension);
         Add(dialog);
         if (!incoming.Writer.TryWrite(dialog)) await dialog.RejectAsync(503, ct);
+    }
+
+    /// <summary>Request-URI が登録の Contact (<see cref="ContactUri"/>) と同じユーザー・住所・ポート (無ければ 5060) か</summary>
+    bool ToContact(string requestUri, string user)
+    {
+        var t = layer.Transport(SipTransportKind.Udp);
+        return SipSyntax.ParseUri(requestUri) is { } u && u.User == user && string.Equals(u.Host, t.Host, StringComparison.OrdinalIgnoreCase)
+            && (u.Port ?? 5060) == t.LocalEndPoint.Port;
     }
 
     internal static bool IsSdp(SipMessage m) =>

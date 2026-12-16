@@ -15,7 +15,8 @@ public sealed partial record SessionDescription
 
     /// <summary>
     /// この申し出への答え (RFC 3264)。音声の m= 1 つに <paramref name="supported"/> の中から最初に合うもの (名前 (大文字と小文字は区別しない)・時計・音の数で比べ、
-    /// ペイロード型は申し出のもの、a=fmtp はこちらのもの) と、同じ時計 (無ければ 8000) の telephone-event (0-15) を選ぶ。ほかの m= は同じ書式のまま Port 0 で返す。
+    /// ペイロード型は申し出のもの、a=fmtp はこちらにあればこちらの、無ければ申し出のもの) と、同じ時計 (無ければ 8000) の telephone-event (申し出のまま) を選ぶ。
+    /// a=ptime も申し出のまま (無ければ 20)。ひかり電話の網は答えの値が申し出と同じことを求める (UNI 別表 1 の付表 ii-4 の 6・7)。ほかの m= は同じ書式のまま Port 0 で返す。
     /// 向きは逆にする (sendonly なら recvonly)。合うものが無ければ null (488 で断る)。
     /// o= の sess-id は新しく作る。同じ通話の 2 度目からは、呼ぶ側が前の SessionId と Version + 1 を with で入れる
     /// </summary>
@@ -90,13 +91,13 @@ public sealed partial record SessionDescription
             {
                 continue;
             }
-            List<PayloadFormat> formats = [codec with { Fmtp = s.Fmtp }];
-            // 同じ時計のものが無ければ 8000 (Opus でも 8000 しか持たない電話機がある)
+            List<PayloadFormat> formats = [codec with { Fmtp = s.Fmtp ?? codec.Fmtp }];
+            // 同じ時計のものが無ければ 8000 (Opus でも 8000 しか持たない電話機がある)。a=fmtp は申し出のまま
             var events = offer.Formats.Where(f => string.Equals(f.Name, TelephoneEvent, StringComparison.OrdinalIgnoreCase)).ToList();
             var dtmf = events.FirstOrDefault(f => f.ClockRate == codec.ClockRate) ?? events.FirstOrDefault(f => f.ClockRate == 8000);
             if (dtmf is not null)
             {
-                formats.Add(dtmf with { Fmtp = DtmfEvents });
+                formats.Add(dtmf);
             }
             return new MediaDescription(
                 "audio",
@@ -106,7 +107,7 @@ public sealed partial record SessionDescription
                 Tokens(formats),
                 Reverse(offer.Direction),
                 Crypto: answerCrypto is null ? null : [answerCrypto],
-                Ptime: FrameMilliseconds);
+                Ptime: offer.Ptime ?? FrameMilliseconds);
         }
         return null;
     }

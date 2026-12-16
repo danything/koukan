@@ -65,8 +65,13 @@ public sealed class HgwRegistration(SipUserAgent ua, PhoneConfig config, Outside
         var where = config.Ngn ? "網" : "HGW";
         registration.Changed += (ok, reason) =>
         {
-            if (ok) log.LogInformation("{Where}に登録しました ({Reason})", where, LogText.Safe(reason));
-            else log.LogWarning("{Where}に登録できません: {Reason}", where, LogText.Safe(reason));
+            if (!ok)
+            {
+                log.LogWarning("{Where}に登録できません: {Reason}", where, LogText.Safe(reason));
+                return;
+            }
+            log.LogInformation("{Where}に登録しました ({Reason})", where, LogText.Safe(reason));
+            if (!registration.OwnsNumber) log.LogWarning("網の P-Associated-URI に NGN_NUMBER がありません。番号の設定を確かめてください");
         };
         return registration.RunAsync(ct);
     }

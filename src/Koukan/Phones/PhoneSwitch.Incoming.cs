@@ -51,20 +51,12 @@ public sealed partial class PhoneSwitch
             await RejectAsync(hgw, 403);
             return;
         }
-        if (config.Ngn)
+        // キャッチホンは作らないので、網へ直接つなぐときは外線で話している間は話し中 (緊急通報の後は呼び返しかもしれないので鳴らす)。
+        // 登録した Contact でない着信は UA が断る
+        if (config.Ngn && Line.Busy && !emergencies.Recent())
         {
-            // 網は登録した番号へだけ送ってくる。違えば断る (UNI 別表 1 の付表 ii-6 の 1)
-            if (hgw.LocalUser != config.HgwUser)
-            {
-                await RejectAsync(hgw, 404);
-                return;
-            }
-            // キャッチホンは作らないので、外線で話している間は話し中 (緊急通報の後は呼び返しかもしれないので鳴らす)
-            if (Line.Busy && !emergencies.Recent())
-            {
-                await RejectAsync(hgw, 486);
-                return;
-            }
+            await RejectAsync(hgw, 486);
+            return;
         }
         var id = Guid.NewGuid().ToString("N");
         // 表示名と番号は外 (HGW) から来るので、区切りになる文字と制御文字を落とす
@@ -80,7 +72,7 @@ public sealed partial class PhoneSwitch
             // SDP の無い INVITE (遅い申し出) は受けない
             if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)
             {
-                await RejectAsync(hgw, 488);
+                await RejectAsync(hgw, 488, hgwMedia.Refusal);
                 return;
             }
             await hgw.RingAsync(null, ct);

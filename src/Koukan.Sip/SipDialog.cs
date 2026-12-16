@@ -130,6 +130,8 @@ internal sealed class SipDialog : ISipDialog
         m.Headers.Add("Allow", ua.Allows);
         if (ua.SessionTimers) SipSessionTimer.Offer(m, SipSessionTimer.DefaultInterval, withRefresher: false);
         if (ua.Prack && transport.Kind == SipTransportKind.Udp) m.Headers.Set("Supported", m.Headers.Get("Supported") is { } s ? s + ", 100rel" : "100rel");
+        // 網は P-Preferred-Identity の無い発信を 403 で断る (公開の実装 3 つで同じ)。名乗りは登録と同じ番号
+        if (i.Account?.Domain is { } domain) m.Headers.Add("P-Preferred-Identity", $"<sip:{i.FromUser}@{domain}>");
         if (i.Privacy is { } privacy) m.Headers.Add("Privacy", privacy);
         m.Headers.Add("Content-Type", "application/sdp");
         m.Body = SipUserAgent.Body(i.Sdp);
@@ -367,7 +369,9 @@ internal sealed class SipDialog : ISipDialog
         ackWait?.TrySetResult(true);
     }
 
-    public async ValueTask RejectAsync(int statusCode, CancellationToken ct)
+    public ValueTask RejectAsync(int statusCode, CancellationToken ct) => RejectAsync(statusCode, null, ct);
+
+    public async ValueTask RejectAsync(int statusCode, int? warning, CancellationToken ct)
     {
         var tx = IncomingTx();
         lock (gate)
@@ -377,7 +381,14 @@ internal sealed class SipDialog : ISipDialog
             state = State.Confirmed;
         }
         End(SipEndReason.LocalHangUp);
-        await tx.RespondAsync(InviteResponse(tx, statusCode), ct);
+        await tx.RespondAsync(Warn(InviteResponse(tx, statusCode), warning), ct);
+    }
+
+    /// <summary>Warning を付ける (warn-agent はこちらの住所)</summary>
+    SipMessage Warn(SipMessage m, int? warning)
+    {
+        if (warning is { } code) m.Headers.Add("Warning", string.Create(CultureInfo.InvariantCulture, $"{code} {transport.Host} \"{SipBuild.WarningText(code)}\""));
+        return m;
     }
 
     /// <summary>CANCEL が届いた (着信の INVITE か re-INVITE)</summary>
@@ -524,7 +535,9 @@ internal sealed class SipDialog : ISipDialog
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
 
-    public async ValueTask RejectReofferAsync(int statusCode, CancellationToken ct)
+    public ValueTask RejectReofferAsync(int statusCode, CancellationToken ct) => RejectReofferAsync(statusCode, null, ct);
+
+    public async ValueTask RejectReofferAsync(int statusCode, int? warning, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 300);
         SipServerTransaction tx;
@@ -535,7 +548,7 @@ internal sealed class SipDialog : ISipDialog
         }
         try
         {
-            await tx.RespondAsync(SipBuild.Response(tx.Request, statusCode), ct);
+            await tx.RespondAsync(Warn(SipBuild.Response(tx.Request, statusCode), warning), ct);
         }
         catch (IOException) when (tx.Peer.ConnectionId is not null)
         {
@@ -677,7 +690,7 @@ internal sealed class SipDialog : ISipDialog
             // 断られた INVITE の 1xx の tag は使わない
             remoteHeader = $"<{invite.RequestUri}>";
             var m = NewRequest("INVITE", ++localCseq);
-            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "Privacy", "Content-Type"])
+            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "P-Preferred-Identity", "Privacy", "Content-Type"])
                 if (invite.Headers.Get(name) is { } value) m.Headers.Add(name, value);
             m.Headers.Add(auth.Name, auth.Value);
             m.Body = invite.Body;

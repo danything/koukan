@@ -59,6 +59,16 @@ internal static class SipBuild
         _ => "Unknown",
     };
 
+    /// <summary>Warning の文 (RFC 3261 の 20.43)</summary>
+    public static string WarningText(int code) => code switch
+    {
+        300 => "Incompatible network protocol",
+        302 => "Incompatible transport protocol",
+        304 => "Media type not available",
+        305 => "Incompatible media format",
+        _ => "Miscellaneous warning",
+    };
+
     /// <summary>最初の Via (ほかの Via が同じ行にカンマで並んでいても)</summary>
     public static SipVia TopVia(SipMessage m) => SipSyntax.ParseVia(SipSyntax.SplitList(m.Headers.Get("Via")!)[0])!;
 

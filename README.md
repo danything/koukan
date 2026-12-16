@@ -17,7 +17,7 @@
 | `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
 | `HGW_USER` | (`HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
 | `LINE` | `hgw` | 外線の形。`ngn` はひかり電話の網に直接つなぐ (段階 5。適合検査の前に本物の網につながない)。そのときは `HGW_ADDRESS`・`HGW_USER` の代わりに下の 4 つが要る |
-| `NGN_ADDRESS` / `NGN_PROXY` / `NGN_NUMBER` / `NGN_DOMAIN` | (`LINE=ngn` なら必須) | ONU の側の自分の IP・網の SIP サーバの IP (DHCP の option 120)・契約の番号・SIP のドメイン。ホストの DHCP が受けた値を写す |
+| `NGN_ADDRESS` / `NGN_PROXY` / `NGN_NUMBER` / `NGN_DOMAIN` | (`LINE=ngn` なら必須) | ONU の側の自分の IP・網の SIP サーバの IP (DHCP の option 120)・契約の番号・SIP のドメイン。網からもらった値を渡す (koukan が DHCP をするまで) |
 | `EXTENSIONS` | `201,202,203,204` | 内線の番号 (2〜9 から始まる数字。着信で全部鳴らす) |
 | `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。空にするとどの内線も外へかけられない。緊急通報はどの内線からもかけられる |
 | `SIP_ADDRESS` | (`HGW_ADDRESS` があれば必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |

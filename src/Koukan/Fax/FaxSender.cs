@@ -186,7 +186,7 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
     async Task<(string Outcome, int? Pages, string? Error)> TransmitAsync(string id, ISipDialog dialog, MediaLeg media, CancellationToken ct)
     {
         using var hangup = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // 相手が切ったら止める (re-INVITE は受けない。T.38 への切り替えは段階 5)
+        // 相手が切ったら止める (re-INVITE は受けない。T.38 (m=image) への切り替えは 488 と Warning 304 で断る)
         var watch = Task.Run(async () =>
         {
             await foreach (var e in dialog.Events.ReadAllAsync(CancellationToken.None))
@@ -196,7 +196,7 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
                 if (e is SipReoffered)
                     try
                     {
-                        await dialog.RejectReofferAsync(488, CancellationToken.None);
+                        await dialog.RejectReofferAsync(488, 304, CancellationToken.None);
                     }
                     catch (Exception)
                     {
