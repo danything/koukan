@@ -47,7 +47,7 @@ HGW ──SIP/UDP・μ-law──▶ koukan (.NET) ◀──SIP/TLS・SRTP── 
 
 1. 着信に出て、HGW の側の RTP で案内 (`GREETING`) と「ピー」(1 kHz・0.5 秒。コードで作る) を送る
 2. 送り終えてから届く音を録る。μ-law を 16 bit の PCM に直し、`voicemail/<id>.wav` (8 kHz・mono) に書く
-3. 録り終えるのは、`VOICEMAIL_MAX_SECONDS`・無音 10 秒 (16 bit の値の絶対値の平均が 256 未満)・`#` (telephone-event)・相手が切ったとき。終えたら着信を切り、WAV の頭に大きさを書いて閉じる
+3. 録り終えるのは、`VOICEMAIL_MAX_SECONDS`・無音 10 秒 (16 bit の値の絶対値の平均が 256 未満。その 10 秒は残さない)・`#` (telephone-event)・相手が切ったとき。終えたら着信を切り、WAV の頭に大きさを書いて閉じる
 
 `GREETING` は 8 kHz の μ-law の生のファイル。既定はイメージに入れた `vm-intro.ulaw` (asterisk-core-sounds-ja。CC BY-SA 3.0 の表示もイメージに入れる)。
 

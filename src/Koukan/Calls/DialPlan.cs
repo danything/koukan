@@ -30,7 +30,8 @@ public static partial class DialPlan
     [GeneratedRegex(@"^(18[46])?11[089]\z")]
     private static partial Regex EmergencyNumber();
 
-    [GeneratedRegex("^(18[46])?(00|010|0570|0990)")]
+    // 184・186 を重ねても (1861840570 など) 断る
+    [GeneratedRegex("^(18[46])*(00|010|0570|0990)")]
     private static partial Regex Blocked();
 
     /// <summary>0 の次が 1〜9 で 4 桁以上か、1 から始まる 3 桁以上</summary>
@@ -66,13 +67,21 @@ public sealed class EmergencyLog(Db db, TimeProvider time)
             new { value = time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) });
     }
 
-    /// <summary>緊急通報の後 30 分の中か</summary>
+    /// <summary>緊急通報の後 30 分の中か。DB を読めなければ中とする (呼び返しを留守電に回さない)</summary>
     public bool Recent()
     {
-        using var c = db.Open();
-        var value = c.ExecuteScalar<string?>("SELECT value FROM setting WHERE key = 'emergency'");
-        // 読めない値は無いものとする (着信を落とさない)
+        string? value;
+        try
+        {
+            using var c = db.Open();
+            value = c.ExecuteScalar<string?>("SELECT value FROM setting WHERE key = 'emergency'");
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+        // 壊れた値は無いものとする。時計が進んでいた間に残した未来の時刻は、30 分を超えて効かせない
         return long.TryParse(value, out var at) && at >= 0 && at <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
-            && time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(at) < Window;
+            && (time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(at)).Duration() < Window;
     }
 }

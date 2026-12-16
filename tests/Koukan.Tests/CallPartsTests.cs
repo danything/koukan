@@ -32,6 +32,7 @@ public sealed class CallPartsTests
     [DataRow("0990123456", true, "403")]
     [DataRow("1860101234567", true, "403")]
     [DataRow("1840570123456", true, "403")]
+    [DataRow("1861840570123456", true, "403")]
     [DataRow("186001234", true, "403")]
     [DataRow("001234", true, "403")]
     [DataRow("203", true, "404")]
@@ -83,6 +84,11 @@ public sealed class CallPartsTests
         Assert.IsTrue(log.Recent());
         time.Now += TimeSpan.FromMinutes(2);
         Assert.IsFalse(log.Recent());
+        // 時計が進んでいた間に残した時刻は、戻った後も 30 分を超えて効かない
+        time.Now += TimeSpan.FromHours(2);
+        log.Mark();
+        time.Now -= TimeSpan.FromHours(2);
+        Assert.IsFalse(log.Recent());
     }
 
     /// <summary>決めた枚数目で CNG を聞いたことにする</summary>
@@ -125,10 +131,10 @@ public sealed class CallPartsTests
         Assert.IsTrue(sent.Skip(GreetingFrames).All(s => s == 0));
         // 無音 (100 は 256 未満) 200 ms = 10 枚で終える
         Assert.HasCount(GreetingFrames + 10, sent);
-        Assert.AreEqual(44 + 10 * 320, new FileInfo(wav).Length);
+        // 終わりの無音は残さない
         var bytes = await File.ReadAllBytesAsync(wav, Ct);
-        Assert.AreEqual(10 * 320, BitConverter.ToInt32(bytes, 40));
-        Assert.AreEqual(100, BitConverter.ToInt16(bytes, 44));
+        Assert.HasCount(44, bytes);
+        Assert.AreEqual(0, BitConverter.ToInt32(bytes, 40));
     }
 
     [TestMethod]
@@ -137,7 +143,10 @@ public sealed class CallPartsTests
         using var temp = new Temp();
         var loud = Rtp(1000);
         await Voicemail.RunAsync(loud, Greeting, temp.Path("a.wav"), 1, TimeSpan.FromSeconds(10), new FakeTone(), Ct);
-        Assert.AreEqual(44 + 8000 * 2, new FileInfo(temp.Path("a.wav")).Length);
+        var a = await File.ReadAllBytesAsync(temp.Path("a.wav"), Ct);
+        Assert.HasCount(44 + 8000 * 2, a);
+        Assert.AreEqual(8000 * 2, BitConverter.ToInt32(a, 40));
+        Assert.AreEqual(1000, BitConverter.ToInt16(a, 44));
 
         var pressed = Rtp(1000);
         pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
