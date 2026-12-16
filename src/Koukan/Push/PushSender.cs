@@ -28,7 +28,13 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
     public Task NotifyAsync(Call call, CancellationToken ct)
     {
         var who = Slices.Format.Who(call);
-        if (call.Transcript?.Split('\n')[0] is { Length: > 0 } line) who += "\n" + line[..Math.Min(line.Length, 60)];
+        if (call.Transcript?.Split('\n')[0] is { Length: > 0 } line)
+        {
+            // 60 字で切る。サロゲートペアの間では切らない
+            var n = Math.Min(line.Length, 60);
+            if (n < line.Length && char.IsHighSurrogate(line[n - 1])) n--;
+            who += "\n" + line[..n];
+        }
         return call.Outcome switch
         {
             Outcomes.Voicemail => SendAsync(new PushMessage("留守電", who, "/voicemail"), ct),

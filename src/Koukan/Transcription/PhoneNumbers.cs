@@ -11,7 +11,7 @@ public static class PhoneNumbers
 {
     const string Separators = "の、,・ー－-‐− 　";
 
-    /// <summary>数 1 つ (続いた数字・漢数字・位)。Text は元の字、Digits は数字にしたもの</summary>
+    /// <summary>数 1 つ (続いた数字・漢数字・位)。Start と End は元の字の範囲、Digits は数字にしたもの</summary>
     readonly record struct Number(int Start, int End, string Digits, bool Positional);
 
     public static string Normalize(string text)
