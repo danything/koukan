@@ -147,6 +147,7 @@ public sealed partial class PhoneSwitch
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 log.LogWarning("留守電の案内を読めません。切ります: {Message}", ex.Message);
+                // 断ると HGW の側の SipEnded が届き、ループを抜ける
                 await RejectAsync(hgw, 480);
                 return;
             }
@@ -258,7 +259,9 @@ public sealed partial class PhoneSwitch
                         await HangUpAsync(hgw, ct);
                         return;
                     case SipEnded when from is not null && phase == Phase.Ringing:
+                        // 終わった相手はすぐ閉じる (緊急通報の後の呼び直しで溜めない)
                         forks.Remove(from);
+                        await from.DisposeAsync();
                         if (forks.Count == 0) await NobodyAsync();
                         break;
                     case SipEnded when from is null:
