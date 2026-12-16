@@ -161,9 +161,9 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         }
     }
 
-    static SipMessage WithAllow(SipMessage m)
+    SipMessage WithAllow(SipMessage m)
     {
-        m.Headers.Add("Allow", Allow);
+        m.Headers.Add("Allow", Allows);
         return m;
     }
 
@@ -249,6 +249,15 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
 
     /// <summary>セッションタイマ (RFC 4028) を使うか。ひかり電話の網へは使う (UNI 別表 1 の付表 ii-6・ii-10〜12)</summary>
     public bool SessionTimers { get; init; }
+
+    /// <summary>
+    /// UDP で送る INVITE に Supported: 100rel を書き、信頼できる 1xx (RFC 3262) に PRACK を返すか。ひかり電話の網へは使う (付表 ii-6 の 3・4)。
+    /// こちらの 1xx は信頼できるものにしない
+    /// </summary>
+    public bool Prack { get; init; }
+
+    /// <summary>Allow に書くもの (<see cref="Prack"/> なら PRACK も)</summary>
+    internal string Allows => Prack ? Allow + ", PRACK" : Allow;
 
     /// <summary>セッションタイマの 1 秒 (テストでは縮める)</summary>
     internal TimeSpan SessionTimerUnit { get; init; } = TimeSpan.FromSeconds(1);

@@ -47,6 +47,10 @@ internal sealed class SipDialog : ISipDialog
     bool cancelRequested;
     bool cancelSent;
     SipMessage? ack2xx;
+    /// <summary>最後に PRACK を返した信頼できる 1xx の RSeq (RFC 3262)</summary>
+    uint? rseq;
+    /// <summary>信頼できる 1xx の SDP で申し出に答えてもらった (2xx の SDP は見ない。早期の UPDATE を受ける)</summary>
+    bool earlyAnswered;
 
     /// <summary>セッションタイマ (更新を送るか、来なければ切る)。張り直すたびに前のものを止める</summary>
     CancellationTokenSource? sessionTimer;
@@ -123,8 +127,9 @@ internal sealed class SipDialog : ISipDialog
         };
         var m = d.NewRequest("INVITE", 1);
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
-        m.Headers.Add("Allow", SipUserAgent.Allow);
+        m.Headers.Add("Allow", ua.Allows);
         if (ua.SessionTimers) SipSessionTimer.Offer(m, SipSessionTimer.DefaultInterval, withRefresher: false);
+        if (ua.Prack && transport.Kind == SipTransportKind.Udp) m.Headers.Set("Supported", m.Headers.Get("Supported") is { } s ? s + ", 100rel" : "100rel");
         if (i.Privacy is { } privacy) m.Headers.Add("Privacy", privacy);
         m.Headers.Add("Content-Type", "application/sdp");
         m.Body = SipUserAgent.Body(i.Sdp);
@@ -256,7 +261,7 @@ internal sealed class SipDialog : ISipDialog
         }
         if (sdp is not null)
         {
-            m.Headers.Add("Allow", SipUserAgent.Allow);
+            m.Headers.Add("Allow", ua.Allows);
             m.Headers.Add("Content-Type", "application/sdp");
             m.Body = SipUserAgent.Body(sdp);
         }
@@ -422,9 +427,13 @@ internal sealed class SipDialog : ISipDialog
             case "UPDATE":
                 await OnReInviteAsync(tx, ct);
                 break;
+            case "PRACK":
+                // こちらの 1xx は信頼できるものにしないので、合う 1xx は無い (RFC 3262 の 3 章)
+                await tx.RespondAsync(SipBuild.Response(r, 481), ct);
+                break;
             case "OPTIONS":
                 var ok = SipBuild.Response(r, 200);
-                ok.Headers.Add("Allow", SipUserAgent.Allow);
+                ok.Headers.Add("Allow", ua.Allows);
                 await tx.RespondAsync(ok, ct);
                 break;
             default:
@@ -462,8 +471,9 @@ internal sealed class SipDialog : ISipDialog
         int? refuse = null;
         lock (gate)
         {
-            // UPDATE は ACK が無いので、2xx への ACK を待っていても受ける
-            if (state != State.Confirmed || reoffer is not null || (!update && ackWait is { Task.IsCompleted: false })) refuse = update ? 500 : 491;
+            // UPDATE は ACK が無いので、2xx への ACK を待っていても受ける。信頼できる 1xx で答えが済んだ発信なら、出る前の UPDATE (網のトーキ) も受ける (RFC 3311 の 5.1)
+            var open = state == State.Confirmed || (update && state == State.Early && earlyAnswered);
+            if (!open || reoffer is not null || (!update && ackWait is { Task.IsCompleted: false })) refuse = update ? 500 : 491;
             else if (!SipUserAgent.IsSdp(r)) refuse = 488;
             else
             {
@@ -486,11 +496,13 @@ internal sealed class SipDialog : ISipDialog
     {
         SipServerTransaction tx;
         TaskCompletionSource<bool>? wait = null;
+        bool confirmed;
         lock (gate)
         {
             tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
             reoffer = null;
             if (reofferTarget is { } target) remoteTarget = target;
+            confirmed = state == State.Confirmed;
             if (tx.Request.Method == "INVITE")
             {
                 ackCseq = SipBuild.CSeq(tx.Request).Number;
@@ -498,7 +510,8 @@ internal sealed class SipDialog : ISipDialog
             }
         }
         var ok = InviteResponse(tx, 200, sdp);
-        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok) : null;
+        // 出る前の UPDATE ではセッションタイマを張らない (張るのは 2xx から)
+        var timer = ua.SessionTimers && confirmed ? SipSessionTimer.Answer(tx.Request, ok) : null;
         if (wait is null)
         {
             // UPDATE には ACK が来ない
@@ -559,14 +572,23 @@ internal sealed class SipDialog : ISipDialog
         if (code < 200)
         {
             bool cancel;
+            SipMessage? prack = null;
             lock (gate)
             {
+                // 信頼できる 1xx の再送と、飛ばした RSeq のものは捨てる (RFC 3262 の 4 章)
+                if (code > 100 && Reliable(r) is { } n)
+                {
+                    if (rseq is { } last && n != last + 1) return;
+                    rseq = n;
+                    prack = Prack(r, n);
+                }
                 // 100 でも CANCEL を送ってよい (RFC 3261 の 9.1)
                 provisional = true;
                 if (code > 100 && SipSyntax.ParseNameAddr(r.Headers.Get("To")!)!.Tag is not null) remoteHeader = r.Headers.Get("To")!;
                 cancel = cancelRequested && !cancelSent;
                 cancelSent |= cancel;
             }
+            if (prack is not null) layer.Send(prack, Peer, _ => { }, () => { });
             if (cancel) SendCancel();
             if (code > 100) Emit(new SipProvisional(code, SipUserAgent.IsSdp(r) ? Encoding.UTF8.GetString(r.Body.Span) : null));
             return;
@@ -612,8 +634,29 @@ internal sealed class SipDialog : ISipDialog
         else if (first)
         {
             if (ua.SessionTimers && SipSessionTimer.FromAnswer(r) is { } t) StartSessionTimer(t.Interval, t.LocalRefresh);
-            Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span)));
+            bool early;
+            lock (gate) early = earlyAnswered;
+            Emit(new SipAnswered(Encoding.UTF8.GetString(r.Body.Span), early));
         }
+    }
+
+    /// <summary>100rel を求めた 1xx の RSeq。100rel を使わない・求めていない・RSeq が読めないなら null</summary>
+    uint? Reliable(SipMessage r) =>
+        ua.Prack && transport.Kind == SipTransportKind.Udp
+        && r.Headers.GetAll("Require").SelectMany(SipSyntax.SplitList).Any(v => v.Equals("100rel", StringComparison.OrdinalIgnoreCase))
+        && uint.TryParse(r.Headers.Get("RSeq"), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
+
+    /// <summary>
+    /// 信頼できる 1xx への PRACK (早期のダイアログの中。宛先は 1xx の Contact、Route は 1xx の Record-Route)。SDP があれば答えは済む。gate の中で呼ぶ
+    /// </summary>
+    SipMessage Prack(SipMessage r, uint n)
+    {
+        if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+        if (r.Headers.GetAll("Record-Route").Any()) routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
+        earlyAnswered |= SipUserAgent.IsSdp(r);
+        var m = NewRequest("PRACK", ++localCseq, r.Headers.Get("To"));
+        m.Headers.Add("RAck", string.Create(CultureInfo.InvariantCulture, $"{n} {SipBuild.CSeq(invite!).Number} INVITE"));
+        return m;
     }
 
     /// <summary>401・407 に 1 回だけ答えて INVITE を送り直す (同じ Call-ID と From の tag、CSeq は次)。答えられない・もう答えた・切ったなら false</summary>
@@ -626,6 +669,8 @@ internal sealed class SipDialog : ISipDialog
             if (authorized || cancelRequested || state != State.Early) return false;
             authorized = true;
             provisional = false;
+            rseq = null;
+            earlyAnswered = false;
             // 断られた INVITE の 1xx の tag は使わない
             remoteHeader = $"<{invite.RequestUri}>";
             var m = NewRequest("INVITE", ++localCseq);
