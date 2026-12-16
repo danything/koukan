@@ -6,6 +6,19 @@
     <!-- PDFium の LibraryImport (FAX を送る) が作るコードに要る -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <!--
+    AOT の実行ファイルを小さくする (dotnet publish のときだけ)。
+    スタックトレースのフレームはアドレスだけになる。EventSource・Meter・デバッガ・HTTP の trace の伝播は使わない。
+    UseSystemResourceKeys は例外の文がキーになるので使わない
+  -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <EventSourceSupport>false</EventSourceSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <DebuggerSupport>false</DebuggerSupport>
+    <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!--

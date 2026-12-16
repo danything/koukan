@@ -73,6 +73,7 @@ RUN case "$TARGETARCH" in \
  && mkdir -p /out/sherpa/licenses/sherpa-onnx /out/sherpa/licenses/onnxruntime \
  && tar xjf /tmp/sherpa.tar.bz2 -C /tmp \
  && cp /tmp/sherpa-onnx-*/lib/libsherpa-onnx-c-api.so /tmp/sherpa-onnx-*/lib/libonnxruntime.so /out/sherpa/ \
+ && strip --strip-unneeded /out/sherpa/*.so \
  && curl -fsSL -o /out/sherpa/licenses/sherpa-onnx/LICENSE "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v${SHERPA_VERSION}/LICENSE" \
  && curl -fsSL -o /out/sherpa/licenses/onnxruntime/LICENSE "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/LICENSE" \
  && curl -fsSL -o /out/sherpa/licenses/onnxruntime/ThirdPartyNotices.txt "https://raw.githubusercontent.com/microsoft/onnxruntime/v${ONNXRUNTIME_VERSION}/ThirdPartyNotices.txt"
@@ -128,6 +129,7 @@ RUN case "$TARGETARCH" in \
  && mkdir -p /tmp/pdfium /out/licenses/pdfium \
  && tar xzf /tmp/pdfium.tgz -C /tmp/pdfium \
  && cp /tmp/pdfium/lib/libpdfium.so /out/app/ \
+ && strip --strip-unneeded /out/app/libpdfium.so \
  && cp -r /tmp/pdfium/LICENSE /tmp/pdfium/licenses/. /out/licenses/pdfium/
 
 # 留守電の案内 (GREETING の既定)。core-sounds-ja (CC BY-SA 3.0)
