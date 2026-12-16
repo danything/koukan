@@ -14,17 +14,17 @@
 | `OIDC_ROLE` | `user` | 通すアプリのロール (ID トークンの `roles`) |
 | `PORT` / `HOST` | `8080` / `0.0.0.0` | 待ち受け |
 | `DB_PATH` | `data/koukan.db` | SQLite のファイル。同じフォルダの `keys/` にログインの鍵を置く |
-| `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
-| `HGW_USER` | (`HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
-| `LINE` | `hgw` | 外線の形。`ngn` はひかり電話の網に直接つなぐ (段階 5。適合検査の前に本物の網につながない)。そのときは `HGW_ADDRESS`・`HGW_USER` の代わりに下の 4 つが要る |
+| `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ (`LINE=hgw` のとき) 通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
+| `HGW_USER` | (`LINE=hgw` で `HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
+| `LINE` | `hgw` | 外線の形。`ngn` はひかり電話の網に直接つなぐ (段階 5。適合検査の前に本物の網につながない)。そのときは `HGW_ADDRESS`・`HGW_USER` は要らず、下の 4 つが要る |
 | `NGN_LEASE_FILE` | (`Koukan dhcp` なら必須) | `LINE=ngn` で、網から DHCP で受けた値 (下の 4 つ) を読むファイル。`Koukan dhcp` が書く。できるまで待って起き、変われば止まる |
 | `NGN_ADDRESS` / `NGN_PROXY` / `NGN_NUMBER` / `NGN_DOMAIN` | (`LINE=ngn` なら、`NGN_LEASE_FILE` に無ければ必須) | ONU の側の自分の IP・網の SIP サーバの IP (DHCP の option 120)・契約の番号・SIP のドメイン。あれば `NGN_LEASE_FILE` の値より勝つ |
 | `NGN_INTERFACE` | (`Koukan dhcp` なら必須) | `Koukan dhcp` が DHCP をする ONU の側の NIC のカーネルの名前 (Talos の別名は使えない) |
 | `EXTENSIONS` | `201,202,203,204` | 内線の番号 (2〜9 から始まる数字。着信で全部鳴らす) |
 | `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。空にするとどの内線も外へかけられない。緊急通報はどの内線からもかけられる |
-| `SIP_ADDRESS` | (`HGW_ADDRESS` があれば必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |
+| `SIP_ADDRESS` | (`HGW_ADDRESS` があるか `LINE=ngn` なら必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |
 | `SIP_EXTERNAL_ADDRESS` | (無し) | 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
-| `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 内線の TLS の証明書 (`tls.crt`・`tls.key`)、クライアント証明書を出す CA (`client-ca.crt`)、内線ごとの証明書 (`cert-<内線>.crt`。指紋で引き、起動のときに読む)、パスワード (`password-<内線>`)、HGW のパスワード (`hgw-password`。登録のたびに読む) |
+| `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 証明書・鍵・パスワードのファイルの置き場。中身は [chart の README](charts/koukan/README.md) の Secret の表の `koukan-sip` と `koukan-sip-tls` |
 | `RTP_PORTS` | `10000-10039` | RTP のポート (1 つの通話で内線の側と HGW の側の 2 つ。内線の側は HGW で開ける) |
 | `RING_SECONDS` | `20` | 留守電に回すまで |
 | `GREETING` | `sounds/vm-intro.ulaw` | 留守電の案内。8 kHz の μ-law の生のファイル (イメージに日本語の案内が入っている) |
@@ -44,7 +44,7 @@
 ```sh
 docker build --target test .   # libopus と spandsp を読むテスト
 docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot \
-  sh -ec 'dotnet build Koukan.slnx && for p in Sip Sdp Media.Rtp; do dotnet run --project tests/Koukan.$p.Tests --no-build; done'
+  sh -ec 'dotnet build Koukan.slnx && for p in Sip Sdp Media.Rtp Dhcp; do dotnet run --project tests/Koukan.$p.Tests --no-build; done'
 ```
 
 - 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
