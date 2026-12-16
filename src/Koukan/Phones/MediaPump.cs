@@ -1,3 +1,4 @@
+using Koukan.Calls;
 using Koukan.Codecs;
 using Koukan.Fax;
 using Koukan.Media.Rtp;
@@ -21,7 +22,8 @@ public enum PumpEnd
 public static class MediaPump
 {
     /// <param name="tone">渡した音を聞かせ、CNG を聞いたら <see cref="PumpEnd.Fax"/> で止める (HGW から内線へ)。null なら聞かない</param>
-    public static async Task<PumpEnd> RunAsync(IRtpSession from, IRtpSession to, ILogger log, CancellationToken ct, IFaxToneDetector? tone = null)
+    /// <param name="held"><paramref name="from"/> の相手が保留にしている間 true。その間は受けた音の代わりに保留音を送る (みなし保留)。null なら見ない</param>
+    public static async Task<PumpEnd> RunAsync(IRtpSession from, IRtpSession to, ILogger log, CancellationToken ct, IFaxToneDetector? tone = null, Func<bool>? held = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var dtmf = Task.Run(async () =>
@@ -43,6 +45,7 @@ public static class MediaPump
         try
         {
             var frame = new short[AudioFrame.Samples];
+            var hold = new HoldTone();
             while (!stop.IsCancellationRequested)
             {
                 await from.ReadAsync(frame, stop.Token);
@@ -51,6 +54,7 @@ public static class MediaPump
                     end = PumpEnd.Fax;
                     break;
                 }
+                if (held?.Invoke() == true) hold.Next(frame);
                 to.Send(frame);
             }
         }
