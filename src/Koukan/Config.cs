@@ -54,8 +54,6 @@ public sealed record Config
         if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https") || publicUrl.AbsolutePath != "/")
             throw new InvalidOperationException($"PUBLIC_URL が http(s) の origin (パスなし) ではありません: {Get("PUBLIC_URL")}");
         var extensions = (Get("EXTENSIONS") ?? "201,202,203,204").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
-            throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
         AriConfig? ari = null;
         PhoneConfig? phones = null;
         if (Get("ARI_URL") is { } ariUrl)
@@ -68,7 +66,12 @@ public sealed record Config
                 || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 1)
                 throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
             if (Address("SIP_ADDRESS") is { } sip)
+            {
+                // 内線を受けるときは、番号をファイル名と SIP の宛先に使うので数字だけ
+                if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
+                    throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
                 phones = new PhoneConfig(extensions, sip, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip", (lo, hi));
+            }
         }
         return new Config
         {

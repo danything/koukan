@@ -123,11 +123,11 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             await caller.RejectAsync(488, ct);
             return;
         }
-        // 通話が終われば、ダイアログの見張りと音を止める (音を先に)
-        using var call = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        using var media = CancellationTokenSource.CreateLinkedTokenSource(call.Token);
+        // 見張りは止めるときも、切った相手の終わりを受けるまで回す。音は通話が終わるか止めるときに止める
+        using var watch = new CancellationTokenSource();
+        using var media = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var events = Channel.CreateUnbounded<(ISipDialog? From, SipDialogEvent Event)>();
-        _ = WatchAsync(caller, events.Writer, call.Token);
+        _ = WatchAsync(caller, events.Writer, watch.Token);
         // 呼んだ相手と、その相手に見せた住所。open はまだ終わっていない相手
         var forks = new Dictionary<ISipDialog, string>();
         var open = new HashSet<ISipDialog>();
@@ -142,7 +142,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                     var fork = await ua.InviteAsync(invite(calleeMedia.Offer()), ct);
                     forks[fork] = address;
                     open.Add(fork);
-                    _ = WatchAsync(fork, events.Writer, call.Token);
+                    _ = WatchAsync(fork, events.Writer, watch.Token);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -155,11 +155,12 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                 await caller.RejectAsync(480, ct);
                 return;
             }
-            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, open, pumps, events, call.Token, media.Token);
+            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, open, pumps, events, ct, media.Token);
         }
         catch
         {
-            // 途中で失敗した・止めるとき。相手の側も切る (着信の側は呼んだ元が切る)
+            // 途中で失敗した・止めるとき。両側を切る (答える前の着信は断る)
+            await HangUpAsync(caller, CancellationToken.None);
             foreach (var fork in forks.Keys) await HangUpAsync(fork, CancellationToken.None);
             throw;
         }
@@ -169,7 +170,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             await media.CancelAsync();
             await Task.WhenAll(pumps);
             await DrainAsync(open, events.Reader);
-            await call.CancelAsync();
+            await watch.CancelAsync();
             foreach (var fork in forks.Keys) await fork.DisposeAsync();
         }
     }

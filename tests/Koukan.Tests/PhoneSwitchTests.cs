@@ -148,6 +148,25 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task 止めるときはつながった通話の両側を切る()
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7")];
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (invite, phone) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        phone.Raise(new SipAnswered(PhoneAnswer(invite.Sdp)));
+        Assert.AreEqual("accept", (await trunk.NextAsync(Ct)).Action);
+
+        var stop = rig.Switch.StopAsync(Ct);
+        Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
+        Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
+        // 切った相手の終わりを受けて、待たずに止まる
+        await stop.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+    }
+
+    [TestMethod]
     public async Task 登録が無ければ480()
     {
         await using var rig = new Rig();
