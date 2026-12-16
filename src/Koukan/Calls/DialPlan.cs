@@ -39,8 +39,8 @@ public static partial class DialPlan
 
     public static bool IsEmergency(string number) => EmergencyNumber().IsMatch(number);
 
-    /// <param name="outbound">かけた内線に外線を許しているか (FAX を送るときは true)</param>
     /// <summary>緊急通報を内線より先に見る (内線の番号の設定で緊急通報を吸わない)</summary>
+    /// <param name="outbound">かけた内線に外線を許しているか (FAX を送るときは true)</param>
     public static DialRoute Route(string number, IReadOnlyCollection<string> extensions, bool outbound)
     {
         if (IsEmergency(number)) return new ToHgw(number, Emergency: true);
@@ -71,6 +71,8 @@ public sealed class EmergencyLog(Db db, TimeProvider time)
     {
         using var c = db.Open();
         var value = c.ExecuteScalar<string?>("SELECT value FROM setting WHERE key = 'emergency'");
-        return long.TryParse(value, out var at) && time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(at) < Window;
+        // 読めない値は無いものとする (着信を落とさない)
+        return long.TryParse(value, out var at) && at >= 0 && at <= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            && time.GetUtcNow() - DateTimeOffset.FromUnixTimeSeconds(at) < Window;
     }
 }
