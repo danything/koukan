@@ -49,7 +49,7 @@ public sealed class LinuxEndToEndTests
     {
         if (Mode != "client") Assert.Inconclusive("KOUKAN_DHCP_E2E=client のときだけ");
         using var transport = new LinuxDhcpTransport("eth0");
-        using var host = new NetlinkHost(transport.InterfaceIndex);
+        using var host = new NetlinkHost("eth0", transport.InterfaceIndex);
         var client = new DhcpClient(transport, host, transport.Mac, TimeProvider.System);
         var bound = new TaskCompletionSource<DhcpLease>(TaskCreationOptions.RunContinuationsAsynchronously);
         client.Bound += l => bound.TrySetResult(l);
@@ -60,8 +60,8 @@ public sealed class LinuxEndToEndTests
         Assert.AreEqual(FakeDhcpServer.Number, lease.Number);
         Assert.AreEqual(FakeDhcpServer.Domain, lease.Domain);
         Assert.Contains(Leased, Addresses());
-        // 経路は koukan の表に、サブネットと 121 の 198.51.100.0/24 の 2 つ
-        Assert.HasCount(2, host.OwnedRoutes());
+        // 経路は koukan の表に、サブネットと 121 の 198.51.100.0/24 と、届かない既定経路の 3 つ
+        Assert.HasCount(3, host.OwnedRoutes());
         await stop.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() => running);
         Assert.DoesNotContain(Leased, Addresses());

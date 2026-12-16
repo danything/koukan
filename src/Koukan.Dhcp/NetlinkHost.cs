@@ -5,13 +5,13 @@ namespace Koukan.Dhcp;
 
 /// <summary>
 /// 受けた住所と経路を rtnetlink で NIC に付ける (CAP_NET_ADMIN が要る)。住所の寿命は期限にする (koukan が落ちても、期限で消える)。
-/// 経路はノードの main の表に入れず、koukan の表 (<see cref="Table"/>) に入れ、受けた住所から出るものだけをその表で引く (規則を 1 つ足す)。
-/// 住所にも接続の経路を作らせない (IFA_F_NOPREFIXROUTE。サブネットの経路も koukan の表に入れる)。網が何を渡しても、ノードのほかの通信の行き先は変わらない。
+/// 経路はノードの main の表に入れず、koukan の表 (<see cref="Table"/>) に入れ、受けた住所から出るものと、この NIC に縛ったもの (DHCP のユニキャスト) だけをその表で引く (規則を 2 つ足す)。
+/// 表に無い宛先は届かないことにする (網の住所のパケットを LAN へ出さない)。住所にも接続の経路を作らせない (IFA_F_NOPREFIXROUTE。サブネットの経路も koukan の表に入れる)。網が何を渡しても、ノードのほかの通信の行き先は変わらない。
 /// 既定経路は作らない (option 121 に 0.0.0.0/0 があっても外す)。121 が無ければ、SIP サーバへの /32 を option 3 のルーター経由で作る
 /// </summary>
 public sealed class NetlinkHost : IDhcpHost, IDisposable
 {
-    /// <summary>koukan の経路の表と、それを引く規則の優先度 (local の 0 と Cilium の 100 の後、main の 32766 の前)</summary>
+    /// <summary>koukan の経路の表と、それを引く規則の優先度 (local と Cilium の規則の後、main の 32766 の前)</summary>
     public const byte Table = 231;
     const uint RulePriority = 1000;
 
@@ -21,16 +21,18 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
     const ushort NlmFRequest = 1, NlmFAck = 4, NlmFDump = 0x300, NlmFReplace = 0x100, NlmFExcl = 0x200, NlmFCreate = 0x400;
     const ushort IfaAddress = 1, IfaLocal = 2, IfaBroadcast = 4, IfaCacheinfo = 6, IfaFlags = 8;
     const uint IfaFNoPrefixRoute = 0x200;
-    const ushort RtaDst = 1, RtaOif = 4, RtaGateway = 5, FraSrc = 2, FraPriority = 6;
-    const byte RtprotDhcp = 16, RtScopeUniverse = 0, RtScopeLink = 253, RtnUnicast = 1, FrActToTbl = 1;
+    const ushort RtaDst = 1, RtaOif = 4, RtaGateway = 5, FraSrc = 2, FraPriority = 6, FraOifname = 17;
+    const byte RtprotDhcp = 16, RtScopeUniverse = 0, RtScopeLink = 253, RtnUnicast = 1, RtnUnreachable = 7, FrActToTbl = 1;
     const int Esrch = 3, Eaddrnotavail = 99, Enoent = 2, Eexist = 17;
 
     readonly int fd;
+    readonly string name;
     readonly int index;
     uint seq;
 
-    public NetlinkHost(int interfaceIndex)
+    public NetlinkHost(string interfaceName, int interfaceIndex)
     {
+        name = interfaceName;
         index = interfaceIndex;
         fd = Libc.Socket(Libc.AfNetlink, Libc.SockRaw | Libc.SockCloexec, 0);
         if (fd < 0) throw Libc.Error("netlink のソケットを開くの");
@@ -48,7 +50,9 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
     public ValueTask ApplyAsync(DhcpLease? previous, DhcpLease lease, CancellationToken ct)
     {
         Run(RtmNewAddr, NlmFCreate | NlmFReplace, AddressMessage(lease, (uint)Math.Min(lease.LeaseTime.TotalSeconds, uint.MaxValue - 1)));
-        Add(RtmNewRule, RuleMessage(lease.Address));
+        Add(RtmNewRule, RuleMessage(FraSrc, lease.Address.GetAddressBytes(), 32));
+        Add(RtmNewRule, RuleMessage(FraOifname, [.. System.Text.Encoding.ASCII.GetBytes(name), 0], 0));
+        Add(RtmNewRoute, UnreachableMessage());
         var routes = Routes(lease);
         if (previous is not null)
             foreach (var old in Routes(previous).Except(routes)) Delete(RtmDelRoute, RouteMessage(old));
@@ -116,13 +120,22 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
         return w.ToArray();
     }
 
-    /// <summary>fib_rule_hdr と属性。受けた住所から出るものは koukan の表を引く</summary>
-    static byte[] RuleMessage(IPAddress address)
+    /// <summary>koukan の表の既定経路 (届かない)</summary>
+    static byte[] UnreachableMessage()
     {
         var w = new Writer();
-        w.Bytes([Libc.AfInet, 0, 32, 0, Table, 0, 0, FrActToTbl]);
+        w.Bytes([Libc.AfInet, 0, 0, 0, Table, RtprotDhcp, RtScopeUniverse, RtnUnreachable]);
         w.Int(0);
-        w.Attr(FraSrc, address.GetAddressBytes());
+        return w.ToArray();
+    }
+
+    /// <summary>fib_rule_hdr と属性 (送り元か出る NIC の 1 つ)。当たれば koukan の表を引く</summary>
+    static byte[] RuleMessage(ushort match, byte[] value, byte sourceLength)
+    {
+        var w = new Writer();
+        w.Bytes([Libc.AfInet, 0, sourceLength, 0, Table, 0, 0, FrActToTbl]);
+        w.Int(0);
+        w.Attr(match, value);
         w.Attr(FraPriority, U32(RulePriority));
         return w.ToArray();
     }

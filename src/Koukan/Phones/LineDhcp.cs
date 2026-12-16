@@ -34,7 +34,7 @@ public static class LineDhcp
         try
         {
             using var transport = new LinuxDhcpTransport(name);
-            using var host = new NetlinkHost(transport.InterfaceIndex);
+            using var host = new NetlinkHost(name, transport.InterfaceIndex);
             var client = new DhcpClient(transport, host, transport.Mac, TimeProvider.System);
             client.Log += m => log.LogInformation("{Message}", m);
             client.Bound += lease =>
