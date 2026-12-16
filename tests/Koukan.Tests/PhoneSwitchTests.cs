@@ -264,11 +264,16 @@ public sealed class PhoneSwitchTests
         Assert.AreEqual("RTP/AVP", offer.Media[0].Protocol);
         Assert.AreEqual("PCMU", offer.Media[0].Formats[0].Name);
 
-        trunk.Raise(new SipProvisional(183, null));
-        Assert.AreEqual("ring", (await phone.NextAsync(Ct)).Action);
+        // 早期のメディア (183 と SDP) は内線にも 183 と答えで返し、出る前から音を渡す
+        trunk.Raise(new SipProvisional(183, AsteriskOffer));
+        var (progress, early) = await phone.NextAsync(Ct);
+        Assert.AreEqual("progress", progress);
+        var trunkRtp = rig.Opened(IPAddress.Loopback);
+        Assert.AreEqual(trunkRtp.Level, await rig.Opened(IPAddress.Any).Sent.Reader.ReadAsync(Ct));
         trunk.Raise(new SipAnswered(AsteriskOffer));
         var (action, answer) = await phone.NextAsync(Ct);
         Assert.AreEqual("accept", action);
+        Assert.AreEqual(early, answer);
         var a = SessionDescription.Parse(answer!);
         Assert.AreEqual("opus", a.Media[0].Formats[0].Name);
         Assert.AreEqual(106, a.Media[0].Formats[0].PayloadType);
@@ -286,6 +291,12 @@ public sealed class PhoneSwitchTests
         var (reanswer, sdp) = await phone.NextAsync(Ct);
         Assert.AreEqual("reanswer", reanswer);
         Assert.AreEqual(MediaDirection.RecvOnly, SessionDescription.Parse(sdp!).Media[0].Direction);
+        // 保留の間は内線へ送らない
+        Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.RecvOnly, phoneRtp.Parameters!.Direction);
+
+        // 合わない re-INVITE (SRTP でない) は 488 で断り、通話は続ける
+        phone.Raise(new SipReoffered(PhoneOffer("RTP/AVP")));
+        Assert.AreEqual("rejectreoffer 488", (await phone.NextAsync(Ct)).Action);
 
         // 取り消された re-INVITE (住所の変わり) は、前の送り先に戻して続ける
         phone.ReofferCancelled = true;

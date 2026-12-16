@@ -182,6 +182,12 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         ISipDialog? callee = null;
         var rang = false;
         int? status = null;
+        void Pump()
+        {
+            if (pumps.Count > 0) return;
+            pumps.Add(PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, events.Writer, mediaCt));
+            pumps.Add(PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, events.Writer, mediaCt));
+        }
         await foreach (var (from, e) in events.Reader.ReadAllAsync(ct))
         {
             if (from is null)
@@ -198,10 +204,9 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                     case SipEnded:
                         foreach (var d in callee is null ? ringing : [callee]) await HangUpAsync(d, ct);
                         return;
-                    case SipReoffered r when !Reanswer(caller, callerMedia, r.Sdp, events.Writer, ct):
-                        await HangUpAsync(caller, ct);
-                        foreach (var d in callee is null ? ringing : [callee]) await HangUpAsync(d, ct);
-                        return;
+                    case SipReoffered r:
+                        Reanswer(caller, callerMedia, r.Sdp, events.Writer, ct);
+                        break;
                 }
                 continue;
             }
@@ -209,9 +214,14 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             {
                 switch (e)
                 {
+                    case SipProvisional { Sdp: { } early } when calleeMedia.ApplyAnswer(early):
+                        // 早期のメディア (話し中や案内の音)。かけた側にも 183 と答えを返し、音を流し始める
+                        Pump();
+                        await caller.RingAsync(callerAnswer, ct);
+                        break;
                     case SipProvisional when !rang:
                         rang = true;
-                        await caller.RingAsync(ct);
+                        await caller.RingAsync(null, ct);
                         break;
                     case SipAnswered a when calleeMedia.ApplyAnswer(a.Sdp):
                         callee = from;
@@ -220,8 +230,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         foreach (var other in ringing.Where(d => d != from)) await HangUpAsync(other, ct);
                         answered.Value = true;
                         // 音を先に流し、ACK を待つ間も事件を読む
-                        pumps.Add(PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, events.Writer, mediaCt));
-                        pumps.Add(PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, events.Writer, mediaCt));
+                        Pump();
                         Respond(() => caller.AcceptAsync(callerAnswer, ct).AsTask(), null, events.Writer, ct);
                         break;
                     case SipAnswered:
@@ -247,21 +256,19 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                     case SipEnded:
                         await HangUpAsync(caller, ct);
                         return;
-                    case SipReoffered r when !Reanswer(callee, calleeMedia, r.Sdp, events.Writer, ct):
-                        await HangUpAsync(callee, ct);
-                        await HangUpAsync(caller, ct);
-                        return;
+                    case SipReoffered r:
+                        Reanswer(callee, calleeMedia, r.Sdp, events.Writer, ct);
+                        break;
                 }
             }
         }
     }
 
-    /// <summary>re-INVITE (保留・住所の変わり) に答える。合うものが無ければ false (切る)</summary>
-    bool Reanswer(ISipDialog dialog, MediaLeg leg, string sdp, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    /// <summary>re-INVITE (保留・住所の変わり) に答える。合うものが無ければ 488 で断り、前の設定のまま続ける</summary>
+    void Reanswer(ISipDialog dialog, MediaLeg leg, string sdp, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
-        if (leg.Answer(sdp) is not { } answer) return false;
-        Respond(() => dialog.AnswerReofferAsync(answer, ct).AsTask(), leg.Revert, writer, ct);
-        return true;
+        if (leg.Answer(sdp) is { } answer) Respond(() => dialog.AnswerReofferAsync(answer, ct).AsTask(), leg.Revert, writer, ct);
+        else Respond(() => dialog.RejectReofferAsync(488, ct).AsTask(), null, writer, ct);
     }
 
     /// <summary>

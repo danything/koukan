@@ -79,6 +79,21 @@ public sealed class RtpSessionTests
     public Task SRTPで音が届く() => Talk(Key(1), Key(1), "1 2 3");
 
     [TestMethod]
+    public async Task 保留の向きでは送らず戻せばまた送る()
+    {
+        await using var a = await Open();
+        await using var b = await Open();
+        var codec = new TestCodec();
+        a.Configure(Parameters(b.LocalEndPoint, codec) with { Direction = RtpDirection.RecvOnly });
+        b.Configure(Parameters(a.LocalEndPoint));
+        a.Send(Frame(1));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await a.SendDtmfAsync('1', TestContext.CancellationToken));
+        a.Configure(Parameters(b.LocalEndPoint, codec));
+        a.Send(Frame(2));
+        Assert.AreEqual("2", string.Join(" ", await ReadSound(b, 1)));
+    }
+
+    [TestMethod]
     public Task 鍵が違えば届かない() => Talk(Key(1), Key(2), "");
 
     [TestMethod]

@@ -39,7 +39,21 @@ public interface IRtpSession : IAsyncDisposable
 /// <param name="DtmfPayloadType">telephone-event のペイロード型 (時計は音と同じもので申し出る)。相手が持たなければ null</param>
 /// <param name="SendKey">送る SRTP の鍵 (こちらの a=crypto)。RTP/AVP なら null</param>
 /// <param name="ReceiveKey">受ける SRTP の鍵 (相手の a=crypto)。RTP/AVP なら null</param>
-public sealed record RtpParameters(IPEndPoint Remote, int PayloadType, IAudioCodec Codec, int? DtmfPayloadType, SrtpKey? SendKey, SrtpKey? ReceiveKey);
+/// <param name="Direction">こちらから見た向き (SDP の a=sendonly など)。RecvOnly と Inactive (保留) なら音も DTMF も送らない</param>
+public sealed record RtpParameters(IPEndPoint Remote, int PayloadType, IAudioCodec Codec, int? DtmfPayloadType, SrtpKey? SendKey, SrtpKey? ReceiveKey,
+    RtpDirection Direction = RtpDirection.SendRecv)
+{
+    internal bool Sends => Direction is RtpDirection.SendRecv or RtpDirection.SendOnly;
+}
+
+/// <summary>こちらから見た向き</summary>
+public enum RtpDirection
+{
+    SendRecv,
+    SendOnly,
+    RecvOnly,
+    Inactive,
+}
 
 /// <summary>SDES (RFC 4568) で渡す SRTP の主鍵 (16 バイト) と塩 (14 バイト)</summary>
 public sealed record SrtpKey(SrtpSuite Suite, byte[] MasterKey, byte[] MasterSalt);

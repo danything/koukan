@@ -112,7 +112,7 @@ internal sealed class RtpSession : IRtpSession
             if (_parameters is not { } p || _disposed) return;
             var timestamp = _timestamp;
             _timestamp += (uint)p.Codec.Info.TimestampStep;
-            if (_sendingDtmf) return;
+            if (_sendingDtmf || !p.Sends) return;
             var length = RtpPacket.HeaderLength + p.Codec.Encode(frame, packet[RtpPacket.HeaderLength..]);
             SendPacket(packet, length, p.PayloadType, _marker, timestamp);
             _marker = false;
@@ -128,6 +128,7 @@ internal sealed class RtpSession : IRtpSession
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_parameters is not { DtmfPayloadType: { } pt } p) throw new InvalidOperationException("相手が telephone-event を持たない");
+            if (!p.Sends) throw new InvalidOperationException("保留で送らない");
             if (_sendingDtmf) throw new InvalidOperationException("DTMF を送っている途中");
             _sendingDtmf = true;
             payloadType = pt;

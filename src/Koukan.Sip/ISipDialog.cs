@@ -42,8 +42,8 @@ public interface ISipDialog : IAsyncDisposable
 
     ChannelReader<SipDialogEvent> Events { get; }
 
-    /// <summary>着信: 180 を返す</summary>
-    ValueTask RingAsync(CancellationToken ct);
+    /// <summary>着信: 180 を返す。<paramref name="sdp"/> があれば 183 と答えの SDP (早期のメディア。200 にも同じ SDP を付ける)</summary>
+    ValueTask RingAsync(string? sdp, CancellationToken ct);
 
     /// <summary>着信: 200 と答えの SDP を返し、ACK を待つ</summary>
     ValueTask AcceptAsync(string sdp, CancellationToken ct);
@@ -53,6 +53,9 @@ public interface ISipDialog : IAsyncDisposable
 
     /// <summary>re-INVITE (<see cref="SipReoffered"/>) に 200 と答えの SDP を返す</summary>
     ValueTask AnswerReofferAsync(string sdp, CancellationToken ct);
+
+    /// <summary>re-INVITE (<see cref="SipReoffered"/>) を断る (488 など)。通話は前の SDP のまま続く</summary>
+    ValueTask RejectReofferAsync(int statusCode, CancellationToken ct);
 
     /// <summary>切る。つながる前なら CANCEL (発信) か 487 (着信)、つながった後は BYE。<see cref="SipEnded"/> はすぐ出し、相手の応答は待たない</summary>
     ValueTask HangUpAsync(CancellationToken ct);
@@ -66,7 +69,7 @@ public sealed record SipProvisional(int StatusCode, string? Sdp) : SipDialogEven
 /// <summary>発信: 200 (ACK は送ってある)</summary>
 public sealed record SipAnswered(string Sdp) : SipDialogEvent;
 
-/// <summary>相手の re-INVITE (保留・住所の変わり)。<see cref="ISipDialog.AnswerReofferAsync"/> で答える</summary>
+/// <summary>相手の re-INVITE (保留・住所の変わり)。<see cref="ISipDialog.AnswerReofferAsync"/> か <see cref="ISipDialog.RejectReofferAsync"/> で答える</summary>
 public sealed record SipReoffered(string Sdp) : SipDialogEvent;
 
 /// <param name="StatusCode">断られたときの応答 (486 など)。BYE・CANCEL なら null</param>
