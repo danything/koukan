@@ -71,6 +71,13 @@ public sealed class AriClient(HttpClient http, AriConfig config)
         return res.StatusCode != HttpStatusCode.NotFound;
     }
 
+    /// <summary>アプリにいる channel。アプリがまだ無い (404) なら空</summary>
+    public async Task<IReadOnlyList<string>> AppChannelsAsync(CancellationToken ct)
+    {
+        using var res = await Send(HttpMethod.Get, $"applications/{Id(config.App)}", ct, allowNotFound: true);
+        return res.StatusCode == HttpStatusCode.NotFound ? [] : (await res.Content.ReadFromJsonAsync(AriJson.Default.Application, ct))?.ChannelIds ?? [];
+    }
+
     public async Task<Bridge> CreateBridgeAsync(CancellationToken ct)
     {
         using var res = await Send(HttpMethod.Post, "bridges" + Q(("type", "mixing")), ct);

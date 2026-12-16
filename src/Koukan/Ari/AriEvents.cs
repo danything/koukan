@@ -10,9 +10,11 @@ namespace Koukan.Ari;
 /// ARI のイベントの WebSocket (/ari/events?app=koukan) につなぎ続け、届いたイベントを <see cref="FaxSender"/> (送る FAX のもの) か <see cref="CallFlow"/> に渡す。
 /// 切れたらつなぎ直す (1 秒から倍々に 30 秒まで待つ。つながったら 1 秒に戻す)
 /// </summary>
-public sealed class AriEvents(AriConfig config, CallFlow flow, FaxSender faxes, ILogger<AriEvents> log) : BackgroundService
+public sealed class AriEvents(AriConfig config, AriClient ari, CallFlow flow, FaxSender faxes, ILogger<AriEvents> log) : BackgroundService
 {
     static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
+
+    bool swept;
 
     public Uri EventsUri
     {
@@ -31,14 +33,28 @@ public sealed class AriEvents(AriConfig config, CallFlow flow, FaxSender faxes, 
         {
             try
             {
+                if (!swept)
+                {
+                    // 起動して最初の 1 回だけ。前の koukan が残した channel (鳴らし続けている着信など) は誰も扱わないので切る。
+                    // イベントを受け始める前に見るので、これから来る着信は切らない
+                    swept = true;
+                    foreach (var id in await ari.AppChannelsAsync(stoppingToken)) await ari.HangupAsync(id, stoppingToken);
+                }
                 using var ws = new ClientWebSocket();
                 ws.Options.SetRequestHeader("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{config.User}:{config.Password}")));
                 await ws.ConnectAsync(EventsUri, stoppingToken);
                 log.LogInformation("ARI につながりました");
                 backoff = TimeSpan.FromSeconds(1);
-                // 切れている間に終わった着信を片付ける
+                // 切れている間に終わった着信を片付ける。ARI の失敗ではつなぎ直さない
                 await flow.ResyncAsync(stoppingToken);
-                await faxes.ResyncAsync(stoppingToken);
+                try
+                {
+                    await faxes.ResyncAsync(stoppingToken);
+                }
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+                {
+                    log.LogWarning("送る FAX を確かめ直せませんでした: {Message}", ex.Message);
+                }
                 await ReadAsync(ws, stoppingToken);
                 log.LogWarning("ARI の WebSocket が閉じました");
             }
