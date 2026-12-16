@@ -30,6 +30,8 @@ internal sealed class FakeAri : IAsyncDisposable
     public string[] AppChannels { get; set; } = [];
     /// <summary>GET /channels/<id> で返す state (無ければ空)</summary>
     public ConcurrentDictionary<string, string> States { get; } = new();
+    /// <summary>GET /channels/<id> で返す dialplan の exten (無ければ s)</summary>
+    public ConcurrentDictionary<string, string> Extens { get; } = new();
     /// <summary>500 を返す要求 ("POST /channels/in1/ring" など、前方一致)</summary>
     public ConcurrentDictionary<string, bool> Failing { get; } = new();
     /// <summary>外部メディアの WebSocket に koukan が送った音 (μ-law) と知らせ</summary>
@@ -120,7 +122,7 @@ internal sealed class FakeAri : IAsyncDisposable
             if (http.Request.Method == "POST" && path == "bridges") return Results.Json(new { id = "b1" });
             if (http.Request.Method == "GET" && path == "applications/koukan") return Results.Json(new { name = "koukan", channel_ids = AppChannels });
             if (http.Request.Method == "GET" && path.StartsWith("channels/", StringComparison.Ordinal))
-                return Gone.ContainsKey(path["channels/".Length..]) ? Results.NotFound() : Results.Json(new { id = path["channels/".Length..], state = States.GetValueOrDefault(path["channels/".Length..], "") });
+                return Gone.ContainsKey(path["channels/".Length..]) ? Results.NotFound() : Results.Json(new { id = path["channels/".Length..], state = States.GetValueOrDefault(path["channels/".Length..], ""), dialplan = new { context = "from-hgw", exten = Extens.GetValueOrDefault(path["channels/".Length..], "s") } });
             return Results.NoContent();
         });
     }
