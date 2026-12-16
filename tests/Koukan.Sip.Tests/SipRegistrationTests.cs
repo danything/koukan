@@ -189,13 +189,19 @@ public sealed class SipRegistrationTests
     }
 
     [TestMethod]
-    public async Task HGWからの着信の番号はPAssertedIdentityから取る()
+    [DataRow("<sip:0312345678@192.0.2.1>", null, "0312345678", "Taro")]
+    [DataRow("<sip:0312345678@192.0.2.1>", "id", "", null)]
+    [DataRow("<sip:0312345678@192.0.2.1>", "header;user", "", null)]
+    [DataRow("<sip:0312345678@192.0.2.1>", "none", "0312345678", "Taro")]
+    [DataRow("\"Anonymous\" <sip:anonymous@anonymous.invalid>", null, "", null)]
+    public async Task HGWからの着信の番号はPAssertedIdentityから取り非通知なら隠す(string from, string? privacy, string number, string? name)
     {
         await using var h = new Harness();
         var m = new SipMessage { Method = "INVITE", RequestUri = "sip:3@127.0.0.1:5070" };
         m.Headers.Add("Via", "SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKp1");
-        m.Headers.Add("From", "<sip:anonymous@192.0.2.1>;tag=h1");
+        m.Headers.Add("From", from + ";tag=h1");
         m.Headers.Add("To", "<sip:3@127.0.0.1>");
+        if (privacy is not null) m.Headers.Add("Privacy", privacy);
         m.Headers.Add("P-Asserted-Identity", "\"Taro\" <tel:0312345678;phone-context=example>");
         m.Headers.Add("Contact", "<sip:hgw@192.0.2.1:5060>");
         m.Headers.Add("Call-ID", "pai-1");
@@ -206,8 +212,8 @@ public sealed class SipRegistrationTests
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
         cts.CancelAfter(3000);
         var d = await h.Ua.Incoming.ReadAsync(cts.Token);
-        Assert.AreEqual("0312345678", d.RemoteUser);
-        Assert.AreEqual("Taro", d.RemoteDisplayName);
+        Assert.AreEqual(number, d.RemoteUser);
+        Assert.AreEqual(name, d.RemoteDisplayName);
     }
 
     [TestMethod]

@@ -171,6 +171,24 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task 非通知の着信は内線にanonymousと見せ履歴に番号を残さない()
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7")];
+        await rig.StartAsync(Ct);
+        // SIP の層が非通知を空の番号にする (Koukan.Sip.Tests)
+        var hgw = new FakeDialog(Hgw, "", "3", HgwOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(hgw, Ct);
+        var (invite, _) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        Assert.AreEqual("anonymous", invite.FromUser);
+        Assert.IsNull(invite.FromDisplayName);
+        hgw.Raise(new SipEnded(SipEndReason.RemoteHangUp));
+        var call = await rig.CompletedAsync(Ct);
+        Assert.AreEqual("", call.Number);
+        Assert.AreEqual("番号非通知", Koukan.Slices.Format.Who(call));
+    }
+
+    [TestMethod]
     public async Task HGWでない住所からのUDPの着信は断る()
     {
         await using var rig = new Rig();
