@@ -13,6 +13,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 - **namespace の PSA は `privileged`。** Pod は `hostNetwork` (SIP と RTP を NAT させない) で、baseline に通らない
 - ノードで待つポート: `port` (既定 8080。平文の HTTP なので、使うのは Gateway の HTTPS から)・5060/UDP (HGW の SIP。LAN だけ)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP。内線の側と HGW の側)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([設計](../../docs/architecture.md#外からの接続))
 - HGW の内線の設定に koukan を足しておく (`hgw.user` とパスワード。[HGW](../../docs/hgw.md))
+- `line: ngn` なら、ノード (Talos) で ONU の側の NIC を DHCP も住所も無しで上げておく。IPv4 の住所は `line-dhcp` が付け外しし、始めるときに残りを消す。ほかの機械にこの NIC で DHCP をさせない
 - Secret は chart の外で作る:
 
 | Secret (values) | キー |
@@ -26,7 +27,9 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | 名前 | 中身 |
 |---|---|
 | `publicUrl`・`oidc.issuer`・`oidc.clientId` | 必須 ([README](../../README.md#環境変数)) |
-| `hgw.address`・`hgw.user` | 必須。HGW の LAN の住所と、HGW に設定した koukan の内線の番号 |
+| `line` | `hgw` (既定) か `ngn` (段階 5。適合検査に合格するまで使わない) |
+| `hgw.address`・`hgw.user` | `line: hgw` なら必須。HGW の LAN の住所と、HGW に設定した koukan の内線の番号 |
+| `ngn.interface` | `line: ngn` なら必須。ONU の側の NIC。Pod に sidecar の `line-dhcp` (root と NET_ADMIN・NET_RAW) が付き、この NIC に網の住所を付ける |
 | `extraEnv` | koukan に足す環境変数 (`EXTENSIONS`・`RING_SECONDS` など) |
 | `tls.certificate` | SIP の TLS の証明書を cert-manager で取る。`dnsNames` は外から内線が引く名前 |
 | `sip.externalAddress` | 外の内線に SDP で見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |

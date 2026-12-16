@@ -42,12 +42,16 @@ jobs:
             --set tls.certificate.enabled=true --set 'tls.certificate.dnsNames[0]=sip.example' \
             --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gw' > out/full.yaml
           helm template koukan charts/koukan -n koukan $req --set transcription.enabled=false > out/nomodels.yaml
+          # 網に直接 (line-dhcp の sidecar と、HGW の値が要らないこと)
+          helm template koukan charts/koukan -n koukan $req --set line=ngn --set ngn.interface=enp2s0 --set hgw.address= > out/ngn.yaml
+          grep -q line-dhcp out/ngn.yaml
           if grep -q koukan-models out/nomodels.yaml; then exit 1; fi
           # 要る値が無ければ描かずに止まる
           if helm template koukan charts/koukan >/dev/null 2>&1; then exit 1; fi
           if helm template koukan charts/koukan $req --set hgw.address= >/dev/null 2>&1; then exit 1; fi
           if helm template koukan charts/koukan $req --set httpRoute.enabled=true >/dev/null 2>&1; then exit 1; fi
           if helm template koukan charts/koukan $req --set tls.certificate.enabled=true >/dev/null 2>&1; then exit 1; fi
+          if helm template koukan charts/koukan $req --set line=ngn >/dev/null 2>&1; then exit 1; fi
 
       - uses: docker://ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
         with:
@@ -55,7 +59,7 @@ jobs:
             -strict -summary
             -schema-location default
             -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-            out/min.yaml out/full.yaml out/nomodels.yaml
+            out/min.yaml out/full.yaml out/nomodels.yaml out/ngn.yaml
 
   chart-publish:
     # 手で回すのは main だけ。workflow_run は main への push でイメージを出し終えたときだけ

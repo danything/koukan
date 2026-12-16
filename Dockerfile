@@ -107,6 +107,7 @@ COPY src/Koukan.Sdp/Koukan.Sdp.csproj src/Koukan.Sdp/
 COPY src/Koukan.Sip/Koukan.Sip.csproj src/Koukan.Sip/
 COPY src/Koukan.Media.Rtp/Koukan.Media.Rtp.csproj src/Koukan.Media.Rtp/
 COPY src/Koukan.Fax/Koukan.Fax.csproj src/Koukan.Fax/
+COPY src/Koukan.Dhcp/Koukan.Dhcp.csproj src/Koukan.Dhcp/
 # 実行イメージの CPU に合う RID だけで restore と publish をする (RID を付けないと SQLite の e_sqlite3 が全 RID 分入る)
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \

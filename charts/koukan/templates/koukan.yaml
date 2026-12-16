@@ -32,6 +32,40 @@ spec:
       securityContext:
         fsGroup: {{ .Values.fsGroup }}
         fsGroupChangePolicy: OnRootMismatch
+      {{- if eq .Values.line "ngn" }}
+      # 網の DHCP (段階 5)。ONU の側の NIC に住所と経路を付けるので root と NET_ADMIN・NET_RAW で動かし、受けた値をファイルで koukan に渡す。
+      # sidecar (restartPolicy: Always) なので koukan より先に起き、後に止まる (止めるときに RELEASE を送って住所を外す)
+      initContainers:
+        - name: line-dhcp
+          image: {{ include "koukan.image" .Values.image.koukan | quote }}
+          restartPolicy: Always
+          args: [dhcp]
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN, NET_RAW]
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: NGN_INTERFACE
+              value: {{ required "ngn.interface が要ります" .Values.ngn.interface | quote }}
+            - name: NGN_LEASE_FILE
+              value: /run/koukan-line/lease
+          resources:
+            requests:
+              cpu: 1m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: line
+              mountPath: /run/koukan-line
+      {{- end }}
       containers:
         - name: koukan
           image: {{ include "koukan.image" .Values.image.koukan | quote }}
@@ -64,11 +98,19 @@ spec:
               value: {{ .Values.oidc.role | quote }}
             - name: SPOOL_DIR
               value: /var/spool/koukan
+            {{- if eq .Values.line "ngn" }}
+            # 網の住所・SIP サーバ・番号・ドメインは line-dhcp が書くファイルから (extraEnv の NGN_* が勝つ)
+            - name: LINE
+              value: ngn
+            - name: NGN_LEASE_FILE
+              value: /run/koukan-line/lease
+            {{- else }}
             # HGW の SIP は UDP の 5060 (ノードの住所)
             - name: HGW_ADDRESS
               value: {{ required "hgw.address が要ります" .Values.hgw.address | quote }}
             - name: HGW_USER
               value: {{ required "hgw.user が要ります" .Values.hgw.user | quote }}
+            {{- end }}
             # LAN の内線と HGW に見せる住所はノードの住所 (hostNetwork)
             - name: SIP_ADDRESS
               valueFrom:
@@ -107,6 +149,11 @@ spec:
               mountPath: /models
               readOnly: true
             {{- end }}
+            {{- if eq .Values.line "ngn" }}
+            - name: line
+              mountPath: /run/koukan-line
+              readOnly: true
+            {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -116,6 +163,13 @@ spec:
             claimName: {{ .Release.Name }}-spool
         - name: tmp
           emptyDir: {}
+        {{- if eq .Values.line "ngn" }}
+        # line-dhcp が網から受けた値
+        - name: line
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        {{- end }}
         # 内線と HGW のパスワード、クライアント証明書の CA、SIP の TLS の証明書
         - name: sip
           projected:
