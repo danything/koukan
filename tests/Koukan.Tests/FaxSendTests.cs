@@ -213,8 +213,10 @@ public sealed class FaxSendTests
             return await res.Content.ReadAsStringAsync(Ct);
         }
 
-        using (var broken = new HttpRequestMessage(HttpMethod.Post, "/fax/send") { Content = new StringContent("--x\r\nbroken") })
+        // 壊れたヘッダと、閉じの区切りが無い本文
+        foreach (var body in new[] { "--x\r\nbroken", "--x\r\nContent-Disposition: form-data; name=\"number\"\r\n\r\n031" })
         {
+            using var broken = new HttpRequestMessage(HttpMethod.Post, "/fax/send") { Content = new StringContent(body) };
             broken.Content.Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
             broken.Headers.Add("Origin", rig.Host.Url);
             using var res = await rig.Host.Http.SendAsync(broken, Ct);

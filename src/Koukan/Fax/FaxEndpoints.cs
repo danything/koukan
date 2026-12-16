@@ -21,7 +21,8 @@ public static class FaxEndpoints
             {
                 return Results.Text("ファイルが大きすぎます (20 MB まで)", statusCode: 413);
             }
-            catch (Exception ex) when (ex is BadHttpRequestException or InvalidDataException)
+            // 途中で切れた multipart は IOException (BadHttpRequestException もその仲間)
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
                 return Results.Text("フォームを読めませんでした", statusCode: 400);
             }

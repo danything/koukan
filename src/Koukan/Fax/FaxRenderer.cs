@@ -53,6 +53,7 @@ public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, T
             child.WaitForExit();
             File.Delete(tiff);
             if (ct.IsCancellationRequested) throw;
+            log.LogWarning("PDF を絵にする子が {Page} ページ目で時間切れになったので殺しました", pages + 1);
             throw new FaxRenderException($"PDF を絵にするのに時間がかかりすぎました ({pages + 1} ページ目)");
         }
         if (child.ExitCode == 0) return pages;
