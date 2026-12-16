@@ -11,7 +11,7 @@ namespace Koukan.Phones;
 /// <param name="LocalAddress">LAN の中の内線に SDP で見せる住所 (ノードの住所)</param>
 /// <param name="ExternalAddress">外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。無ければ LAN の住所</param>
 /// <param name="SecretsDir">TLS の証明書と鍵 (<c>tls.crt</c>・<c>tls.key</c>)、内線の証明書を出す CA (<c>client-ca.crt</c>)、内線のクライアント証明書 (<c>cert-&lt;内線&gt;.crt</c>)、パスワード (<c>password-&lt;内線&gt;</c>)</param>
-/// <param name="RtpPorts">RTP のポートの範囲 (HGW で開ける。Asterisk の rtp.conf と重ねない)。Asterisk の側は同じ範囲を 127.0.0.1 で使う</param>
+/// <param name="RtpPorts">RTP のポートの範囲 (HGW で開ける。Asterisk の rtp.conf と重ねない)。Asterisk の側 (127.0.0.1) はこの範囲を使わない</param>
 public sealed record PhoneConfig(IReadOnlyList<string> Extensions, IPAddress LocalAddress, IPAddress? ExternalAddress, string SecretsDir, (int Min, int Max) RtpPorts)
 {
     /// <summary>内線の SIP の TLS</summary>
