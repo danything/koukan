@@ -785,11 +785,25 @@ public sealed partial class HgwEndToEndTests
 
         public Task AckAsync(SipMessage invite, SipMessage ok, CancellationToken ct) => SendAsync(InDialog(invite, ok, "ACK", SipBuild.CSeq(invite).Number), ct);
 
-        public async Task ByeAsync(SipMessage invite, SipMessage ok, CancellationToken ct)
+        public async Task ByeAsync(SipMessage invite, SipMessage ok, CancellationToken ct, uint? number = null)
         {
-            var bye = InDialog(invite, ok, "BYE", SipBuild.CSeq(invite).Number + 1);
+            var bye = InDialog(invite, ok, "BYE", number ?? SipBuild.CSeq(invite).Number + 1);
             await SendAsync(bye, ct);
             Assert.AreEqual(200, (await ResponseAsync(bye, ct)).StatusCode);
+        }
+
+        /// <summary>かけた通話の中で re-INVITE (保留と戻し) を送り、200 に ACK を返す。答えを返す</summary>
+        public async Task<SipMessage> ReInviteAsync(SipMessage invite, SipMessage ok, string sdp, uint number, CancellationToken ct)
+        {
+            var m = InDialog(invite, ok, "INVITE", number);
+            m.Headers.Add("Contact", ContactHeader);
+            m.Headers.Add("Content-Type", "application/sdp");
+            m.Body = Encoding.UTF8.GetBytes(sdp);
+            await SendAsync(m, ct);
+            var answer = await ResponseAsync(m, ct);
+            Assert.AreEqual(200, answer.StatusCode);
+            await SendAsync(InDialog(invite, ok, "ACK", number), ct);
+            return answer;
         }
 
         /// <summary>着信に 180 と 200 で出て、ACK を待つ。BYE には 200 を返す</summary>

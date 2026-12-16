@@ -72,6 +72,8 @@ public sealed partial class PhoneSwitch
             // SDP の無い INVITE (遅い申し出) は受けない
             if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)
             {
+                // 断る前に外線を空ける (網が続けて送る INVITE を 486 にしない)
+                busy.Dispose();
                 await RejectAsync(hgw, 488, hgwMedia.Refusal);
                 return;
             }
@@ -250,9 +252,9 @@ public sealed partial class PhoneSwitch
                         var token = media!.Token;
                         work.Add(Task.Run(async () =>
                         {
-                            // HGW から内線へは CNG を聞きながら渡す。どちらかが止まったら知らせる
-                            var toPhone = MediaPump.RunAsync(hgwMedia.Rtp, phoneMedia.Rtp, log, token, tone);
-                            var toHgw = MediaPump.RunAsync(phoneMedia.Rtp, hgwMedia.Rtp, log, token);
+                            // HGW から内線へは CNG を聞きながら渡す。保留にした側の相手へは保留音。どちらかが止まったら知らせる
+                            var toPhone = MediaPump.RunAsync(hgwMedia.Rtp, phoneMedia.Rtp, log, token, tone, () => hgwMedia.Held);
+                            var toHgw = MediaPump.RunAsync(phoneMedia.Rtp, hgwMedia.Rtp, log, token, held: () => phoneMedia.Held);
                             var first = await Task.WhenAny(toPhone, toHgw);
                             if (!token.IsCancellationRequested) events.Writer.TryWrite((null, new MediaEnded(await first == PumpEnd.Fax)));
                             // 替えるときに古い音を送らないよう、もう片方も止まるまで (media を止めるまで) 待つ
