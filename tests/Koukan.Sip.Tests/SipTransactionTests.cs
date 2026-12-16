@@ -10,6 +10,9 @@ public sealed class SipTransactionTests
 
     internal static readonly SipTimers Fast = new(TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(50));
 
+    /// <summary>64*T1 (12.8 秒) の間に CI が遅れても切れない</summary>
+    static readonly SipTimers Slow = new(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(800), TimeSpan.FromMilliseconds(500));
+
     sealed class User : ISipTransactionUser
     {
         public Channel<SipServerTransaction> Requests { get; } = Channel.CreateUnbounded<SipServerTransaction>();
@@ -73,7 +76,7 @@ public sealed class SipTransactionTests
     [TestMethod]
     public async Task 断りの応答はACKまで再送しACKは上へ渡さない()
     {
-        var (layer, t, user) = Start();
+        var (layer, t, user) = Start(timers: Slow);
         await using var owned = layer;
         t.Deliver(Request("INVITE", "z9hG4bK2"));
         var tx = await Read(user.Requests);
@@ -92,8 +95,7 @@ public sealed class SipTransactionTests
     [TestMethod]
     public async Task 二百の後のINVITEの再送は吸いACKは上へ渡す()
     {
-        // タイマー L (64*T1) が CI の遅れで切れないよう、T1 を大きくする
-        var (layer, t, user) = Start(timers: Fast with { T1 = TimeSpan.FromMilliseconds(200) });
+        var (layer, t, user) = Start(timers: Slow);
         await using var owned = layer;
         t.Deliver(Request("INVITE", "z9hG4bK3"));
         var tx = await Read(user.Requests);
@@ -127,7 +129,7 @@ public sealed class SipTransactionTests
         var tx = await Read(user.Requests);
         await tx.RespondAsync(SipBuild.Response(tx.Request, 200), default);
         // 投げた 1 つ目には 500 を返し、どちらもタイマー J (64*T1) の後に消える
-        await Task.Delay(Fast.Timeout * 2, TestContext.CancellationToken);
+        for (var i = 0; i < 100 && layer.Count > 0; i++) await Task.Delay(100, TestContext.CancellationToken);
         Assert.AreEqual(0, layer.Count);
     }
 
@@ -211,7 +213,7 @@ public sealed class SipTransactionTests
     [TestMethod]
     public async Task TLS_では再送せず二百の再送も上へ渡す()
     {
-        var (layer, t, user) = Start(SipTransportKind.Tls);
+        var (layer, t, user) = Start(SipTransportKind.Tls, Slow);
         await using var owned = layer;
         var responses = Channel.CreateUnbounded<SipMessage>();
         var invite = Outgoing("INVITE");

@@ -72,9 +72,9 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
                 {
                     Dispatch(r);
                 }
-                catch (Exception e) when (!stop.IsCancellationRequested)
+                catch (Exception e)
                 {
-                    Report(e);
+                    if (!stop.IsCancellationRequested) Report(e);
                 }
             }
         }
@@ -111,6 +111,8 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             lock (gate)
             {
                 // 別々の branch を流し込まれても溜めすぎない (トランザクションを作らずに 503 を返す)
+                // いっぱいなら、答え終えて再送を吸うだけのものを 1 つ空ける
+                if (servers.Count >= MaxServerTransactions && servers.FirstOrDefault(p => p.Value.IsFinal).Key is { } done) servers.Remove(done);
                 if (servers.Count >= MaxServerTransactions) tx = null;
                 else servers[key] = tx = new SipServerTransaction(this, key, r.Message, r.From);
             }
@@ -209,7 +211,17 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
     /// <summary>上 (UA) のコールバックやタイマーの中で出た例外 (ログに書く)</summary>
     public event Action<Exception>? Error;
 
-    internal void Report(Exception e) => Error?.Invoke(e);
+    internal void Report(Exception e)
+    {
+        try
+        {
+            Error?.Invoke(e);
+        }
+        catch
+        {
+            // ログの失敗で受け取りやタイマーを止めない
+        }
+    }
 
     internal int Count
     {
@@ -309,7 +321,15 @@ internal sealed class SipServerTransaction
     /// <summary>INVITE にはすぐ 100 を返す (相手の再送を止める)</summary>
     internal void Begin()
     {
-        if (!IsInvite) return;
+        // INVITE 以外に UA が答えないまま 64*T1 経ったら消す (相手の時間切れと同じ)
+        if (!IsInvite)
+        {
+            _ = layer.AfterAsync(layer.Timers.Timeout, timersToken, () =>
+            {
+                if (!IsFinal) Terminate();
+            });
+            return;
+        }
         var trying = SipBuild.Response(Request, 100);
         lock (gate)
         {
@@ -424,6 +444,7 @@ internal sealed class SipClientTransaction
     readonly CancellationTokenSource timers;
     readonly CancellationToken timersToken;
     State state = State.Calling;
+    bool abandoned;
     SipMessage? ack;
 
     internal SipClientTransaction(SipTransactionLayer layer, string key, SipMessage request, SipPeer peer, Action<SipMessage> onResponse, Action onFailed)
@@ -455,17 +476,19 @@ internal sealed class SipClientTransaction
         lock (gate)
         {
             if (state is not (State.Calling or State.Proceeding)) return;
-            state = State.Terminated;
+            abandoned = true;
         }
         StopTimers();
-        layer.Remove(key, this);
-        timers.Dispose();
+        // 遅れて来た最終の応答に ACK を返せるよう、64*T1 は残す
+        _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, Terminate);
     }
 
+    /// <summary>送る。コールバックは <see cref="SipTransactionLayer.Send"/> が返る前に呼ばれることもある</summary>
     internal void Begin() => _ = RunAsync();
 
     async Task RunAsync()
     {
+        await Task.Yield();
         try
         {
             await layer.SendAsync(Request, Peer, layer.Stopping);
@@ -512,6 +535,14 @@ internal sealed class SipClientTransaction
     internal void OnResponse(SipMessage response)
     {
         var code = response.StatusCode;
+        bool gaveUp;
+        lock (gate) gaveUp = abandoned;
+        if (gaveUp)
+        {
+            // 上へは渡さず、INVITE の 3xx〜6xx には ACK だけ返す
+            if (IsInvite && code >= 300) _ = layer.SendQuietlyAsync(AckFor(response), Peer);
+            return;
+        }
         var t = layer.Timers;
         var pass = false;
         TimeSpan? terminateIn = null;
