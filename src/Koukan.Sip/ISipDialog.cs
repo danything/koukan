@@ -83,6 +83,6 @@ public enum SipEndReason
     /// <summary>発信を相手が断った (4xx〜6xx)</summary>
     Rejected,
 
-    /// <summary>応答か ACK が来なかった (タイマー B・H)、つながりが切れた</summary>
+    /// <summary>応答が来なかった (タイマー B)、2xx への ACK が 64*T1 来なかった、つながりが切れた</summary>
     Failed,
 }
