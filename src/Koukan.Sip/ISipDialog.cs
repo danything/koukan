@@ -21,7 +21,8 @@ public interface ISipUserAgent
 /// <param name="FromDisplayName">From の表示名。無ければ null</param>
 /// <param name="Sdp">申し出</param>
 /// <param name="Account">401・407 に答える資格 (HGW へ)。無ければ 401・407 は断られたものとして終える</param>
-public sealed record SipInvite(string RequestUri, SipPeer To, string FromUser, string? FromDisplayName, string Sdp, SipAccount? Account = null);
+/// <param name="Route">前もって入れる Route (登録の Service-Route)。無ければ null</param>
+public sealed record SipInvite(string RequestUri, SipPeer To, string FromUser, string? FromDisplayName, string Sdp, SipAccount? Account = null, IReadOnlyList<string>? Route = null);
 
 /// <summary>1 つの通話の SIP の側。終わったら <see cref="Events"/> に <see cref="SipEnded"/> を出して閉じる</summary>
 public interface ISipDialog : IAsyncDisposable

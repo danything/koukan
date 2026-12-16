@@ -111,6 +111,8 @@ internal sealed class SipDialog : ISipDialog
             RemoteUser = SipSyntax.ParseUri(i.RequestUri)?.User ?? "",
             LocalUser = i.FromUser,
             account = i.Account,
+            // 2xx の Record-Route が来たらそちらにする (RFC 3608 の 6 章)
+            routeSet = [.. i.Route ?? []],
         };
         var m = d.NewRequest("INVITE", 1);
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
@@ -173,7 +175,7 @@ internal sealed class SipDialog : ISipDialog
     SipMessage NewRequest(string method, uint cseq, string? to = null)
     {
         var m = new SipMessage { Method = method, RequestUri = remoteTarget };
-        m.Headers.Add("Via", SipUserAgent.Via(transport));
+        m.Headers.Add("Via", ua.Via(transport));
         m.Headers.Add("Max-Forwards", "70");
         foreach (var route in routeSet) m.Headers.Add("Route", route);
         m.Headers.Add("From", localHeader);

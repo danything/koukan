@@ -14,11 +14,13 @@ public sealed class UdpSipTransport : ISipTransport
     readonly IPAddress? from;
 
     /// <param name="bind">待ち受ける住所とポート。ポート 0 なら空いているもの</param>
-    /// <param name="from">受ける送り主の住所 (HGW)。null なら誰からでも。ほかは読まずに捨てる</param>
-    public UdpSipTransport(IPEndPoint bind, IPAddress? from = null)
+    /// <param name="from">受ける送り主の住所 (HGW か網の SIP サーバ)。null なら誰からでも。ほかは読まずに捨てる</param>
+    /// <param name="dscp">IP の頭に付ける DSCP (ひかり電話の網へは最優先クラスの 46)。0 なら付けない</param>
+    public UdpSipTransport(IPEndPoint bind, IPAddress? from = null, int dscp = 0)
     {
         socket = new Socket(bind.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
         socket.Bind(bind);
+        if (dscp != 0 && bind.AddressFamily == AddressFamily.InterNetwork) socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.TypeOfService, dscp << 2);
         this.from = from;
         LocalEndPoint = (IPEndPoint)socket.LocalEndPoint!;
         Host = LocalEndPoint.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{LocalEndPoint.Address}]" : LocalEndPoint.Address.ToString();

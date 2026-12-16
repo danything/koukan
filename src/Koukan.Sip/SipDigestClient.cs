@@ -6,15 +6,16 @@ namespace Koukan.Sip;
 /// <param name="Server">登録先の住所とポート</param>
 /// <param name="User">内線番号。認証のユーザー名と、REGISTER の From・To・Contact のユーザー (INVITE の From は呼ぶ側が FromUser で渡す)</param>
 /// <param name="Password">パスワード。認証のたびに受け取りの中で呼ぶので軽く (小さなファイルを読むだけ。秘密を替えれば起動し直さずに効く)。無ければ null</param>
-public sealed record SipAccount(System.Net.IPEndPoint Server, string User, Func<string?> Password)
+/// <param name="Domain">URI に書くドメイン (ひかり電話の網)。無ければ登録先の住所</param>
+public sealed record SipAccount(System.Net.IPEndPoint Server, string User, Func<string?> Password, string? Domain = null)
 {
     /// <summary>INVITE と REGISTER の送り先</summary>
     public SipPeer Peer => new(SipTransportKind.Udp, Server);
 
-    /// <summary>Request-URI と To に書く住所 (5060 ならポートを書かない)</summary>
-    public string Host => Server.Port == 5060
+    /// <summary>Request-URI と To に書く住所かドメイン (5060 ならポートを書かない)</summary>
+    public string Host => Domain ?? (Server.Port == 5060
         ? Server.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? $"[{Server.Address}]" : Server.Address.ToString()
-        : Server.ToString();
+        : Server.ToString());
 }
 
 /// <summary>ダイジェスト認証の答える側 (RFC 3261 の 22 章、RFC 2617 の MD5。qop は auth か無し)</summary>

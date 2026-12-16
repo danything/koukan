@@ -27,6 +27,9 @@ public sealed class SipRegistration
     readonly string tag = SipBuild.NewTag();
     uint cseq;
 
+    /// <summary>求める期限。423 の Min-Expires で延ばす (RFC 3261 の 10.2.8)</summary>
+    int requested = RequestedExpires;
+
     internal SipRegistration(SipUserAgent ua, SipAccount account, SipRegistrationTimers timers)
     {
         this.ua = ua;
@@ -40,6 +43,9 @@ public sealed class SipRegistration
     /// <summary>登録できているか</summary>
     public bool Registered { get; private set; }
 
+    /// <summary>最後の 200 の Service-Route (RFC 3608)。発信の INVITE の Route にする。無ければ空</summary>
+    public IReadOnlyList<string> ServiceRoute { get; private set; } = [];
+
     bool everRegistered;
 
     /// <summary>止めるまで登録し続ける。止めると (一度でも登録できていれば) 登録を消すので、UA を閉じる前にこれの終わりを待つ</summary>
@@ -50,7 +56,7 @@ public sealed class SipRegistration
         {
             while (true)
             {
-                var (expires, retryAfter, reason) = await RegisterAsync(RequestedExpires, ct);
+                var (expires, retryAfter, reason) = await RegisterAsync(requested, ct);
                 TimeSpan wait;
                 // 期限 0 の 200 は登録できていない (すぐ送り直さない)
                 if (expires is { } granted && granted > 0)
@@ -58,7 +64,7 @@ public sealed class SipRegistration
                     failures = 0;
                     Set(true, $"期限 {granted} 秒");
                     // 登録先は求めた期限を延ばせない (RFC 3261 の 10.3)
-                    var half = TimeSpan.FromSeconds(Math.Min(granted, RequestedExpires) / 2.0);
+                    var half = TimeSpan.FromSeconds(Math.Min(granted, requested) / 2.0);
                     // 短い期限でも決めた待ち時間より詰めない。ただし期限が切れる前 (8 割) には送る
                     var floor = TimeSpan.FromSeconds(granted * 0.8) < timers.RetryBase ? TimeSpan.FromSeconds(granted * 0.8) : timers.RetryBase;
                     wait = half > floor ? half : floor;
@@ -120,13 +126,27 @@ public sealed class SipRegistration
     async Task<(int? Expires, TimeSpan? RetryAfter, string Reason)> RegisterAsync(int expires, CancellationToken ct)
     {
         (string Name, string Value)? auth = null;
+        var lengthened = false;
         while (true)
         {
             var request = Request(expires, auth);
             var response = await SendAsync(request, ct);
             if (response is null) return (null, null, "応答がありません");
             var code = response.StatusCode;
-            if (code is >= 200 and < 300) return (Granted(response, request) ?? expires, null, "200 で期限が 0");
+            if (code is >= 200 and < 300)
+            {
+                if (expires > 0) ServiceRoute = [.. response.Headers.GetAll("Service-Route").SelectMany(SipSyntax.SplitList)];
+                return (Granted(response, request) ?? expires, null, "200 で期限が 0");
+            }
+            // 期限が短すぎる (423) なら、Min-Expires で 1 回だけ送り直し、次からもそれを求める
+            if (code == 423 && !lengthened && expires > 0
+                && int.TryParse(response.Headers.Get("Min-Expires"), NumberStyles.None, CultureInfo.InvariantCulture, out var min) && min > expires && min <= 86_400)
+            {
+                lengthened = true;
+                expires = requested = min;
+                auth = null;
+                continue;
+            }
             // 問いには 1 回だけ答える (答えてもまた来たらパスワードが違う)
             if (code is 401 or 407 && auth is null && SipDigestClient.Authorize(response, "REGISTER", request.RequestUri!, account) is { } a)
             {
@@ -145,7 +165,7 @@ public sealed class SipRegistration
         var transport = ua.Layer.Transport(SipTransportKind.Udp);
         var aor = $"<sip:{account.User}@{account.Host}>";
         var m = new SipMessage { Method = "REGISTER", RequestUri = $"sip:{account.Host}" };
-        m.Headers.Add("Via", SipUserAgent.Via(transport));
+        m.Headers.Add("Via", ua.Via(transport));
         m.Headers.Add("Max-Forwards", "70");
         m.Headers.Add("From", $"{aor};tag={tag}");
         m.Headers.Add("To", aor);
@@ -153,6 +173,12 @@ public sealed class SipRegistration
         m.Headers.Add("CSeq", $"{Interlocked.Increment(ref cseq)} REGISTER");
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, account.User)}>");
         m.Headers.Add("Expires", expires.ToString(CultureInfo.InvariantCulture));
+        // ひかり電話の網へは Supported の path と Allow を書く (UNI 別表 1 の付表 ii-5 の 6・7)
+        if (account.Domain is not null)
+        {
+            m.Headers.Add("Supported", "path");
+            m.Headers.Add("Allow", SipUserAgent.Allow);
+        }
         if (auth is { } a) m.Headers.Add(a.Name, a.Value);
         return m;
     }
