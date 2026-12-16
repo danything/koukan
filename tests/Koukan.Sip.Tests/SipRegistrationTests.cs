@@ -77,6 +77,10 @@ public sealed class SipRegistrationTests
         Assert.AreEqual("<sip:3@127.0.0.1:5070>", first.Headers.Get("Contact"));
         Assert.AreEqual("3600", first.Headers.Get("Expires"));
         Assert.AreEqual(SipDigestResult.Missing, Verify(first));
+        // HGW へは今までどおり (rport を付け、Supported と Allow は書かない)
+        Assert.Contains(";rport", first.Headers.Get("Via")!);
+        Assert.IsNull(first.Headers.Get("Supported"));
+        Assert.IsNull(first.Headers.Get("Allow"));
         h.Udp.Deliver(Challenge(first));
 
         var authorized = await NextRequestAsync(h.Udp);

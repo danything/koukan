@@ -96,6 +96,7 @@ public sealed class SipRegistration
             {
             }
             Registered = false;
+            ServiceRoute = [];
         }
     }
 
@@ -110,6 +111,8 @@ public sealed class SipRegistration
         var changed = registered != Registered;
         Registered = registered;
         everRegistered |= registered;
+        // 登録できていない間の Route で発信しない
+        if (!registered) ServiceRoute = [];
         // 続けて登録できている間は知らせない (登録し直すたびにログを出さない)
         if (!changed && registered) return;
         try
