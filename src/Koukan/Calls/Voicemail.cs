@@ -25,7 +25,7 @@ public static class Voicemail
 
     /// <param name="greeting">案内 (8 kHz の μ-law の生のファイル)</param>
     /// <param name="fax">届いた音を渡し、CNG を聞いたら録った WAV を消して <see cref="VoicemailEnd.Fax"/> で返す</param>
-    /// <param name="ct">相手が切ったら止める。WAV は閉じてから返る</param>
+    /// <param name="ct">相手が切ったら止める。WAV は閉じてから返る (RTP が閉じた・書けなくなったときも、そこまでで Done)</param>
     public static async Task<VoicemailEnd> RunAsync(IRtpSession rtp, byte[] greeting, string wavPath, int maxSeconds, TimeSpan silence, IFaxToneDetector fax, CancellationToken ct)
     {
         var play = new List<byte>(greeting);
@@ -82,21 +82,35 @@ public static class Voicemail
                 if (written >= maxSamples || silent >= silenceSamples) return VoicemailEnd.Done;
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        // 相手が切った・RTP が閉じた・書けなくなった (ディスクが満杯など)。そこまでで録り終える
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException || (ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             return VoicemailEnd.Done;
         }
         finally
         {
-            // 頭に大きさを書いて閉じる (書けなくても閉じる)
-            if (wav is not null)
-                await using (wav)
-                {
-                    wav.Position = 0;
-                    await wav.WriteAsync(VoicemailAudio.WavHeader(written * 2), CancellationToken.None);
-                }
-            // FAX だった。CNG の音だけの WAV を留守電として残さない
-            if (faxed && wav is not null) File.Delete(wavPath);
+            if (wav is not null) await CloseAsync(wav, faxed ? null : written * 2, wavPath);
+        }
+    }
+
+    /// <summary>頭に大きさを書いて閉じる。FAX だったなら (<paramref name="bytes"/> が null) 消す (CNG の音だけの WAV を留守電として残さない)。書けなくても投げない</summary>
+    static async Task CloseAsync(FileStream wav, int? bytes, string path)
+    {
+        try
+        {
+            await using (wav)
+            {
+                if (bytes is not { } n) return;
+                wav.Position = 0;
+                await wav.WriteAsync(VoicemailAudio.WavHeader(n), CancellationToken.None);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        finally
+        {
+            if (bytes is null) File.Delete(path);
         }
     }
 }

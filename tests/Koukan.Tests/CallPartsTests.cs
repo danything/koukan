@@ -140,8 +140,12 @@ public sealed class CallPartsTests
         var pressed = Rtp(1000);
         pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
         var run = Voicemail.RunAsync(pressed, Greeting, temp.Path("b.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), Ct);
+        // 案内の間に押したものも数えない
+        for (var i = 0; i < 3; i++) await pressed.Sent.Reader.ReadAsync(Ct);
+        pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
         // 案内の後に押す
         await AfterGreetingAsync(pressed);
+        await Task.Delay(100, Ct);
         Assert.IsFalse(run.IsCompleted);
         pressed.DtmfIn.Writer.TryWrite(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)));
         Assert.AreEqual(VoicemailEnd.Done, await run.WaitAsync(TimeSpan.FromSeconds(5), Ct));
@@ -165,6 +169,27 @@ public sealed class CallPartsTests
         await AfterGreetingAsync(rtp);
         await hangup.CancelAsync();
         Assert.AreEqual(VoicemailEnd.Done, await run);
+        var bytes = await File.ReadAllBytesAsync(temp.Path("b.wav"), Ct);
+        Assert.AreEqual(bytes.Length - 44, BitConverter.ToInt32(bytes, 40));
+    }
+
+    [TestMethod]
+    public async Task 案内の間に切れたらWAVを残さず受けられなくなったらそこまでで終える()
+    {
+        using var temp = new Temp();
+        using var hangup = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var rtp = Rtp(1000);
+        var run = Voicemail.RunAsync(rtp, Greeting, temp.Path("a.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), hangup.Token);
+        await rtp.Sent.Reader.ReadAsync(Ct);
+        await hangup.CancelAsync();
+        Assert.AreEqual(VoicemailEnd.Done, await run);
+        Assert.IsFalse(File.Exists(temp.Path("a.wav")));
+
+        var broken = Rtp(1000);
+        run = Voicemail.RunAsync(broken, Greeting, temp.Path("b.wav"), 180, TimeSpan.FromSeconds(10), new FakeTone(), Ct);
+        await AfterGreetingAsync(broken);
+        broken.ReadFails = true;
+        Assert.AreEqual(VoicemailEnd.Done, await run.WaitAsync(TimeSpan.FromSeconds(5), Ct));
         var bytes = await File.ReadAllBytesAsync(temp.Path("b.wav"), Ct);
         Assert.AreEqual(bytes.Length - 44, BitConverter.ToInt32(bytes, 40));
     }
