@@ -93,6 +93,8 @@ internal sealed class RtpSession : IRtpSession
                     _pcmCount = 0;
                 }
                 if (old is not null && !ReferenceEquals(old.Codec, parameters.Codec)) old.Codec.Dispose();
+                // 保留から戻った最初のパケットは話し始め (RFC 3551 の 4.1)
+                if (old is { Sends: false } && parameters.Sends) _marker = true;
                 _remote = parameters.Remote;
                 _parameters = parameters;
             }

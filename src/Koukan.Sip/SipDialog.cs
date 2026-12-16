@@ -33,6 +33,9 @@ internal sealed class SipDialog : ISipDialog
     uint ackCseq;
     SipServerTransaction? reoffer;
 
+    /// <summary>答えていない re-INVITE の Contact。200 で答えたときだけ remoteTarget にする (断ったら変えない、RFC 6141 の 4 章)</summary>
+    string? reofferTarget;
+
     // 発信
     SipMessage? invite;
     SipClientTransaction? inviteTx;
@@ -394,7 +397,7 @@ internal sealed class SipDialog : ISipDialog
             else
             {
                 reoffer = tx;
-                if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+                reofferTarget = r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact ? contact.Uri : null;
             }
         }
         if (refuse is { } code)
@@ -413,6 +416,7 @@ internal sealed class SipDialog : ISipDialog
         {
             tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
             reoffer = null;
+            if (reofferTarget is { } target) remoteTarget = target;
             ackCseq = SipBuild.CSeq(tx.Request).Number;
             ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -423,6 +427,7 @@ internal sealed class SipDialog : ISipDialog
 
     public async ValueTask RejectReofferAsync(int statusCode, CancellationToken ct)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 300);
         SipServerTransaction tx;
         lock (gate)
         {

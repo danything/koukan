@@ -49,7 +49,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         var their = secure ? media.Crypto?.Where(c => c.Tag == 1).Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null && k.Suite == localKey!.Suite) : null;
         if (secure && their is null) return false;
         // 答えの向きは相手から見たもの
-        return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their, Reverse(media.Direction));
+        return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their, SessionDescription.Reverse(media.Direction));
     }
 
     /// <summary>相手の申し出 (着信・re-INVITE) に答え、RTP を設定する。合うものが無ければ null (488 で断る)</summary>
@@ -141,13 +141,6 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         current = settings;
         return true;
     }
-
-    static MediaDirection Reverse(MediaDirection d) => d switch
-    {
-        MediaDirection.SendOnly => MediaDirection.RecvOnly,
-        MediaDirection.RecvOnly => MediaDirection.SendOnly,
-        _ => d,
-    };
 
     static bool IsTelephoneEvent(PayloadFormat f) => f.Name.Equals(TelephoneEvent, StringComparison.OrdinalIgnoreCase);
 

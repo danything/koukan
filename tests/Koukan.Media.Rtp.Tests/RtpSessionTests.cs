@@ -89,8 +89,8 @@ public sealed class RtpSessionTests
         a.Send(Frame(1));
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () => await a.SendDtmfAsync('1', TestContext.CancellationToken));
         a.Configure(Parameters(b.LocalEndPoint, codec));
-        a.Send(Frame(2));
-        Assert.AreEqual("2", string.Join(" ", await ReadSound(b, 1)));
+        for (short i = 2; i <= 4; i++) a.Send(Frame(i));
+        Assert.AreEqual("2 3 4", string.Join(" ", await ReadSound(b, 3)));
     }
 
     [TestMethod]

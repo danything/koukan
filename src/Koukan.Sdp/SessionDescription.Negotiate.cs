@@ -112,7 +112,8 @@ public sealed partial record SessionDescription
         return null;
     }
 
-    static MediaDirection Reverse(MediaDirection direction) => direction switch
+    /// <summary>相手から見た向きをこちらから見た向きにする (sendonly と recvonly を入れ替える)</summary>
+    public static MediaDirection Reverse(MediaDirection direction) => direction switch
     {
         MediaDirection.SendOnly => MediaDirection.RecvOnly,
         MediaDirection.RecvOnly => MediaDirection.SendOnly,

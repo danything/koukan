@@ -194,7 +194,9 @@ public sealed class SipUserAgentTests
         h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 103));
         Assert.AreEqual(488, (await ResponseToAsync(h.Trunk, 103)).StatusCode);
         // 合わない申し出は呼ぶ側が断り、通話は続く
-        h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 104, "v=0\r\n"));
+        var rejected = InDialog(invite, ok, "INVITE", 104, "v=0\r\n");
+        rejected.Headers.Add("Contact", "<sip:moved@192.0.2.99:5060>");
+        h.Trunk.Deliver(rejected);
         await NextEventAsync(d);
         await d.RejectReofferAsync(488, default);
         Assert.AreEqual(488, (await ResponseToAsync(h.Trunk, 104)).StatusCode);
@@ -207,6 +209,11 @@ public sealed class SipUserAgentTests
         // 古い CSeq は 500
         h.Trunk.Deliver(InDialog(invite, ok, "BYE", 105));
         Assert.AreEqual(500, (await ResponseToAsync(h.Trunk, 105, "BYE")).StatusCode);
+        // 断った re-INVITE の Contact には送らない
+        await d.HangUpAsync(default);
+        SipMessage bye;
+        do bye = await h.Trunk.NextAsync(); while (bye.Method != "BYE");
+        Assert.AreEqual("sip:asterisk@192.0.2.10:5060", bye.RequestUri);
     }
 
     /// <summary>その CSeq への最終の応答 (前の 2xx の再送などは読み飛ばす)</summary>

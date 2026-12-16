@@ -311,6 +311,40 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task 早期のメディアの後に断られたら内線にも断る()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        trunk.Raise(new SipProvisional(183, AsteriskOffer));
+        Assert.AreEqual("progress", (await phone.NextAsync(Ct)).Action);
+        trunk.Raise(new SipEnded(SipEndReason.Rejected, 486));
+        Assert.AreEqual("reject 486", (await phone.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task 答えの向きは逆にし古い書き方の保留では送り先を変えず送らない()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("198.51.100.7"), 40000), "c1"), "201", "0312345678", PhoneOffer());
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        // Asterisk が recvonly で答えたら、こちらは送るだけ
+        trunk.Raise(new SipAnswered(AsteriskOffer.Replace("a=sendrecv", "a=recvonly", StringComparison.Ordinal)));
+        Assert.AreEqual("accept", (await phone.NextAsync(Ct)).Action);
+        Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.SendOnly, rig.Opened(IPAddress.Loopback).Parameters!.Direction);
+
+        phone.Raise(new SipReoffered(PhoneOffer().Replace("c=IN IP4 198.51.100.7", "c=IN IP4 0.0.0.0", StringComparison.Ordinal)));
+        Assert.AreEqual("reanswer", (await phone.NextAsync(Ct)).Action);
+        var phoneRtp = rig.Opened(IPAddress.Any);
+        Assert.AreEqual(new IPEndPoint(IPAddress.Parse("198.51.100.7"), 4000), phoneRtp.Parameters!.Remote);
+        Assert.AreEqual(Koukan.Media.Rtp.RtpDirection.RecvOnly, phoneRtp.Parameters.Direction);
+    }
+
+    [TestMethod]
     public async Task 内線のSRTPでない呼びは488()
     {
         await using var rig = new Rig();

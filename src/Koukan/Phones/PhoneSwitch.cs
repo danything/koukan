@@ -193,8 +193,15 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             if (from is null)
             {
                 // 音を渡せなくなった
+                if (callee is null)
+                {
+                    // 早期のメディアの途中。答える前の着信は 503 で断る
+                    await RejectAsync(caller, 503);
+                    foreach (var d in ringing) await HangUpAsync(d, ct);
+                    return;
+                }
                 await HangUpAsync(caller, ct);
-                if (callee is not null) await HangUpAsync(callee, ct);
+                await HangUpAsync(callee, ct);
                 return;
             }
             if (from == caller)
@@ -214,8 +221,9 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
             {
                 switch (e)
                 {
-                    case SipProvisional { Sdp: { } early } when calleeMedia.ApplyAnswer(early):
-                        // 早期のメディア (話し中や案内の音)。かけた側にも 183 と答えを返し、音を流し始める
+                    case SipProvisional { Sdp: { } early } when forks.Count == 1 && calleeMedia.ApplyAnswer(early):
+                        // 早期のメディア (話し中や案内の音)。かけた側にも 183 と答えを返し、音を流し始める。
+                        // 複数の登録先を同時に鳴らすときは、どれの音か決まらないので使わない (180 として扱う)
                         Pump();
                         await caller.RingAsync(callerAnswer, ct);
                         break;
@@ -272,7 +280,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     }
 
     /// <summary>
-    /// 200 を返す。ACK が来るまで返らない (長くて 32 秒) ので、事件を読む繰り返しを止めないよう別に回す。
+    /// 最終の応答を返す。200 は ACK が来るまで返らない (長くて 32 秒) ので、事件を読む繰り返しを止めないよう別に回す。
     /// 送れなければ両側を切る (null で知らせる)
     /// </summary>
     void Respond(Func<Task> send, Action? cancelled, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct) => _ = Task.Run(async () =>
