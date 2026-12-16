@@ -149,6 +149,15 @@ internal sealed class SipDialog : ISipDialog
         lock (gate) return SipUserAgent.SameSender(peer, p);
     }
 
+    /// <summary>2xx への ACK。INVITE と同じ CSeq の番号と資格 (RFC 3261 の 13.2.2.4)</summary>
+    SipMessage Ack(string? to)
+    {
+        var m = NewRequest("ACK", SipBuild.CSeq(invite!).Number, to);
+        foreach (var name in (string[])["Authorization", "Proxy-Authorization"])
+            if (invite!.Headers.Get(name) is { } credentials) m.Headers.Add(name, credentials);
+        return m;
+    }
+
     SipMessage NewRequest(string method, uint cseq, string? to = null)
     {
         var m = new SipMessage { Method = method, RequestUri = remoteTarget };
@@ -517,7 +526,7 @@ internal sealed class SipDialog : ISipDialog
                 routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
                 // 内線がつなぎ直して別のつながりで答えたら、そちらへ送る
                 if (SipUserAgent.SameSender(peer, received.From)) peer = received.From;
-                ack = ack2xx = NewRequest("ACK", SipBuild.CSeq(invite!).Number);
+                ack = ack2xx = Ack(null);
                 first = true;
                 // 切った後に届いた 2xx は ACK してから BYE で切る
                 hangUp = state == State.Ended;
@@ -526,7 +535,7 @@ internal sealed class SipDialog : ISipDialog
             else if (toTag != SipSyntax.ParseNameAddr(remoteHeader)!.Tag)
             {
                 // 分かれた先 (フォーク) からの 2 つ目の 2xx は、その tag で ACK して BYE で切る
-                ack = NewRequest("ACK", SipBuild.CSeq(invite!).Number, toHeader);
+                ack = Ack(toHeader);
                 forkedBye = NewRequest("BYE", ++localCseq, toHeader);
             }
             else ack = ack2xx;

@@ -12,7 +12,9 @@ public sealed record SipAccount(System.Net.IPEndPoint Server, string User, Func<
     public SipPeer Peer => new(SipTransportKind.Udp, Server);
 
     /// <summary>Request-URI と To に書く住所 (5060 ならポートを書かない)</summary>
-    public string Host => Server.Port == 5060 ? Server.Address.ToString() : Server.ToString();
+    public string Host => Server.Port == 5060
+        ? Server.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? $"[{Server.Address}]" : Server.Address.ToString()
+        : Server.ToString();
 }
 
 /// <summary>ダイジェスト認証の答える側 (RFC 3261 の 22 章、RFC 2617 の MD5。qop は auth か無し)</summary>
@@ -46,8 +48,17 @@ internal static class SipDigestClient
     public static (string Name, string Value)? Authorize(SipMessage response, string method, string uri, SipAccount account)
     {
         var proxy = response.StatusCode == 407;
+        string? password;
+        try
+        {
+            password = account.Password();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 秘密のファイルが読めない。答えられないものとして扱う (登録は後で試し直す)
+            return null;
+        }
         // 問いが並んでいれば (SHA-256 と MD5 など)、答えられる最初のもの
-        var password = account.Password();
         return response.Headers.GetAll(proxy ? "Proxy-Authenticate" : "WWW-Authenticate")
             .Select(challenge => Answer(challenge, method, uri, account.User, password)).FirstOrDefault(v => v is not null) is { } value
             ? (proxy ? "Proxy-Authorization" : "Authorization", value) : null;

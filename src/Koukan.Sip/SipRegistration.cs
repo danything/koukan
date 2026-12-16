@@ -12,7 +12,7 @@ internal sealed record SipRegistrationTimers(TimeSpan RetryBase, TimeSpan RetryM
 
 /// <summary>
 /// 登録先 (HGW) へ内線として登録する (UAC の REGISTER。RFC 3261 の 10.2)。401・407 にダイジェストで答え、期限の半分で登録し直す。
-/// 失敗したら Retry-After か、決めた待ち時間 (30 秒から倍にして 10 分まで) の後に登録し直す (端末設備等規則 32 条の 4)。
+/// 失敗したら、Retry-After と決めた待ち時間 (30 秒から倍にして 10 分まで) の長いほうの後に登録し直す (端末設備等規則 32 条の 4)。
 /// <see cref="RunAsync"/> を止めると登録を消す (Expires: 0)
 /// </summary>
 public sealed class SipRegistration
@@ -39,6 +39,8 @@ public sealed class SipRegistration
 
     /// <summary>登録できているか</summary>
     public bool Registered { get; private set; }
+
+    bool everRegistered;
 
     /// <summary>止めるまで登録し続ける。止めると登録を消すので、UA を閉じる前にこれの終わりを待つ</summary>
     public async Task RunAsync(CancellationToken ct)
@@ -71,7 +73,8 @@ public sealed class SipRegistration
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
-        if (Registered)
+        // 一度でも登録できたら消しに行く (登録し直しに失敗していても、HGW には前の登録が残っている)
+        if (everRegistered)
         {
             // 消す応答は長く待たない (止める途中なので)
             using var cts = new CancellationTokenSource(ua.Layer.Timers.T2);
@@ -96,8 +99,17 @@ public sealed class SipRegistration
     {
         var changed = registered != Registered;
         Registered = registered;
+        everRegistered |= registered;
         // 続けて登録できている間は知らせない (登録し直すたびにログを出さない)
-        if (changed || !registered) Changed?.Invoke(registered, reason);
+        if (!changed && registered) return;
+        try
+        {
+            Changed?.Invoke(registered, reason);
+        }
+        catch (Exception)
+        {
+            // 知らせる側の失敗で登録を止めない
+        }
     }
 
     /// <summary>1 回登録する (問いに答えて送り直すのも含む)。できたら認められた期限、できなければ Retry-After と理由</summary>

@@ -166,6 +166,7 @@ public sealed class SipRegistrationTests
         Assert.IsInstanceOfType<SipAnswered>(await d.Events.ReadAsync(cts.Token));
         var ack2 = await NextRequestAsync(h.Udp);
         Assert.AreEqual((2u, "ACK"), SipBuild.CSeq(ack2));
+        Assert.AreEqual(again.Headers.Get("Proxy-Authorization"), ack2.Headers.Get("Proxy-Authorization"));
 
         // BYE も同じ CSeq の数え方
         await d.HangUpAsync(default);
@@ -174,10 +175,13 @@ public sealed class SipRegistrationTests
     }
 
     [TestMethod]
-    public async Task 資格の無いINVITEの401は断られたとして終える()
+    [DataRow(false, DisplayName = "資格が無い")]
+    [DataRow(true, DisplayName = "パスワードを読めない")]
+    public async Task 答えられないINVITEの401は断られたとして終える(bool unreadable)
     {
         await using var h = new Harness();
-        var d = await h.Ua.InviteAsync(new SipInvite("sip:0312345678@192.0.2.1", new SipPeer(SipTransportKind.Udp, HgwAddress), "3", null, "v=0\r\n"), default);
+        SipAccount? account = unreadable ? new(HgwAddress, "3", () => throw new IOException("読めない")) : null;
+        var d = await h.Ua.InviteAsync(new SipInvite("sip:0312345678@192.0.2.1", new SipPeer(SipTransportKind.Udp, HgwAddress), "3", null, "v=0\r\n", account), default);
         h.Udp.Deliver(Challenge(await NextRequestAsync(h.Udp)));
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
         cts.CancelAfter(3000);
