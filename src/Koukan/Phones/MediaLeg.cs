@@ -117,6 +117,15 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         }
     }
 
+    /// <summary>相手が保留にしている (こちらから送らない: 相手の sendonly・inactive・c=0.0.0.0)</summary>
+    public bool Held
+    {
+        get
+        {
+            lock (gate) return current?.Direction is RtpDirection.RecvOnly or RtpDirection.Inactive;
+        }
+    }
+
     /// <summary>直前の答え (re-INVITE) が取り消されたので、その前の設定に戻す</summary>
     public void Revert()
     {

@@ -258,9 +258,9 @@ public sealed partial class PhoneSwitch
                         var token = media!.Token;
                         work.Add(Task.Run(async () =>
                         {
-                            // HGW から内線へは CNG を聞きながら渡す。どちらかが止まったら知らせる
-                            var toPhone = MediaPump.RunAsync(hgwMedia.Rtp, phoneMedia.Rtp, log, token, tone);
-                            var toHgw = MediaPump.RunAsync(phoneMedia.Rtp, hgwMedia.Rtp, log, token);
+                            // HGW から内線へは CNG を聞きながら渡す。保留にした側の相手へは保留音。どちらかが止まったら知らせる
+                            var toPhone = MediaPump.RunAsync(hgwMedia.Rtp, phoneMedia.Rtp, log, token, tone, () => hgwMedia.Held);
+                            var toHgw = MediaPump.RunAsync(phoneMedia.Rtp, hgwMedia.Rtp, log, token, held: () => phoneMedia.Held);
                             var first = await Task.WhenAny(toPhone, toHgw);
                             if (!token.IsCancellationRequested) events.Writer.TryWrite((null, new MediaEnded(await first == PumpEnd.Fax)));
                             // 替えるときに古い音を送らないよう、もう片方も止まるまで (media を止めるまで) 待つ

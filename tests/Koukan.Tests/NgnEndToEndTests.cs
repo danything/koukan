@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Koukan.Calls;
@@ -138,6 +139,32 @@ public sealed partial class HgwEndToEndTests
             await rig.Ngn.NextRequestAsync("BYE", Ct);
         }
 
+        // 網へは無音でも RTP を送り続け、内線が保留にしたら保留音を送る (みなし保留)
+        await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
+        await using (var probe = new RtpProbe())
+        {
+            var outgoing = await phone.InviteAuthorizedAsync("0451234568", callerMedia.Offer(), Ct);
+            await rig.Ngn.AnswerAsync(await rig.Ngn.NextInviteAsync(Ct), probe.Answer, Ct);
+            var answer = await phone.FinalAsync(outgoing, Ct);
+            Assert.IsTrue(callerMedia.ApplyAnswer(Encoding.UTF8.GetString(answer.Body.Span)));
+            await phone.AckAsync(outgoing, answer, Ct);
+            // 内線は何も送らない。網へは無音が続く
+            var talking = await probe.NextAsync(50, Ct);
+            Assert.IsTrue(talking.All(p => p.Silent), "内線が黙っている間は無音");
+            var number = SipBuild.CSeq(outgoing).Number;
+            await phone.ReInviteAsync(outgoing, answer, callerMedia.Offer().Replace("a=sendrecv", "a=sendonly", StringComparison.Ordinal), ++number, Ct);
+            // 保留音は 1 周 125 枚 (2.5 秒) なので、どこから数えても鳴る枚がある
+            var held = await probe.NextAsync(125, Ct);
+            Assert.IsGreaterThan(10, held.Count(p => !p.Silent), "保留の間は保留音");
+            await phone.ReInviteAsync(outgoing, answer, callerMedia.Offer(), ++number, Ct);
+            // 戻した後の数枚は、行き違いの保留音かもしれない
+            var back = await probe.NextAsync(50, Ct);
+            Assert.IsTrue(back.Skip(10).All(p => p.Silent), "保留を戻したら内線の音 (無音)");
+            await phone.ByeAsync(outgoing, answer, Ct, ++number);
+            await rig.Ngn.NextRequestAsync("BYE", Ct);
+            probe.AssertContinuous();
+        }
+
         // FAX を受ける: 内線が断り、留守電に出たところで送り手が CNG を出す
         var tiff = Path.Combine(rig.Dir, "in.tif");
         TestTiff.Write(tiff, pages: 1);
@@ -191,6 +218,74 @@ public sealed partial class HgwEndToEndTests
         }
 
         lock (rig.Ngn.Problems) Assert.IsEmpty(rig.Ngn.Problems, string.Join("\n", rig.Ngn.Problems));
+    }
+
+    /// <summary>網の側の RTP を生のまま受ける (127.0.5.2:20140)。送り続けているか (seq に抜けが無く、間が空かない) と、無音かを見る</summary>
+    sealed class RtpProbe : IAsyncDisposable
+    {
+        const int Port = 20140;
+        readonly UdpClient udp = new(new IPEndPoint(NgnNet.Hgw, Port));
+        readonly List<(long At, ushort Seq, bool Silent)> packets = [];
+        readonly CancellationTokenSource stop = new();
+        readonly Task loop;
+
+        public RtpProbe() => loop = Task.Run(LoopAsync);
+
+        /// <summary>このポートへ μ-law で答える SDP</summary>
+        public string Answer => $"v=0\r\no=- 2 1 IN IP4 {NgnNet.Hgw}\r\ns=-\r\nc=IN IP4 {NgnNet.Hgw}\r\nt=0 0\r\nm=audio {Port} RTP/AVP 0 101\r\n"
+            + "a=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-15\r\na=ptime:20\r\na=sendrecv\r\n";
+
+        async Task LoopAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    var r = await udp.ReceiveAsync(stop.Token);
+                    var b = r.Buffer;
+                    // μ-law (0) だけ数える。頭は 12 バイト (koukan は CSRC も拡張も付けない)
+                    if (b.Length <= 12 || (b[1] & 0x7f) != 0) continue;
+                    var silent = b.AsSpan(12).IndexOfAnyExcept(Ulaw.Silence) < 0;
+                    lock (packets) packets.Add((System.Diagnostics.Stopwatch.GetTimestamp(), System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(2)), silent));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
+        /// <summary>これから届く <paramref name="count"/> 枚</summary>
+        public async Task<List<(long At, ushort Seq, bool Silent)>> NextAsync(int count, CancellationToken ct)
+        {
+            int start;
+            lock (packets) start = packets.Count;
+            for (var i = 0; i < 400; i++)
+            {
+                lock (packets)
+                    if (packets.Count >= start + count) return packets.GetRange(start, count);
+                await Task.Delay(25, ct);
+            }
+            throw new AssertFailedException("網へ RTP が届きませんでした");
+        }
+
+        /// <summary>出てから切るまで、seq に抜けが無く、実時間で 1 秒 (時計を速めているので 5 秒) より空かない (並べて走らせても揺れない長さ)</summary>
+        public void AssertContinuous()
+        {
+            lock (packets)
+                for (var i = 1; i < packets.Count; i++)
+                {
+                    Assert.AreEqual((ushort)(packets[i - 1].Seq + 1), packets[i].Seq, $"{i} 枚目の前に抜けがある");
+                    Assert.IsLessThan(TimeSpan.FromSeconds(1), System.Diagnostics.Stopwatch.GetElapsedTime(packets[i - 1].At, packets[i].At), $"{i} 枚目の前が空いた");
+                }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await stop.CancelAsync();
+            await loop;
+            udp.Dispose();
+            stop.Dispose();
+        }
     }
 
     /// <summary>
