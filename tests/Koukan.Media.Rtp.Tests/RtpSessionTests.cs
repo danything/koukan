@@ -1,0 +1,176 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using Koukan.Codecs;
+
+namespace Koukan.Media.Rtp.Tests;
+
+[TestClass]
+public sealed class RtpSessionTests
+{
+    const int PayloadType = 96;
+    const int DtmfPayloadType = 101;
+
+    static readonly RtpSessionFactory Factory = new(21000, 21999);
+
+    public TestContext TestContext { get; set; } = null!;
+
+    /// <summary>標本をそのまま 2 バイトずつにするコーデック。奇数の長さは読めない。埋めた枚は -1</summary>
+    sealed class TestCodec : IAudioCodec
+    {
+        public int Disposed;
+
+        public CodecInfo Info { get; } = new("TEST", 8000, 1, null, null);
+
+        public int Encode(ReadOnlySpan<short> frame, Span<byte> payload)
+        {
+            for (var i = 0; i < frame.Length; i++) BinaryPrimitives.WriteInt16BigEndian(payload[(i * 2)..], frame[i]);
+            return frame.Length * 2;
+        }
+
+        public int Decode(ReadOnlySpan<byte> payload, Span<short> pcm)
+        {
+            if (payload.Length % 2 != 0) throw new InvalidDataException();
+            for (var i = 0; i < payload.Length / 2; i++) pcm[i] = BinaryPrimitives.ReadInt16BigEndian(payload[(i * 2)..]);
+            return payload.Length / 2;
+        }
+
+        public void Conceal(ReadOnlySpan<byte> next, Span<short> frame) => frame.Fill(-1);
+
+        public void Dispose() => Disposed++;
+    }
+
+    static SrtpKey Key(byte seed) => new(SrtpSuite.AesCm128HmacSha1_80, Enumerable.Repeat(seed, 16).ToArray(), Enumerable.Repeat(seed, 14).ToArray());
+
+    static Task<IRtpSession> Open() => Factory.OpenAsync(IPAddress.Loopback, CancellationToken.None).AsTask();
+
+    static RtpParameters Parameters(IPEndPoint remote, IAudioCodec? codec = null, SrtpKey? send = null, SrtpKey? receive = null) =>
+        new(remote, PayloadType, codec ?? new TestCodec(), DtmfPayloadType, send, receive);
+
+    static short[] Frame(short value) => Enumerable.Repeat(value, AudioFrame.Samples).ToArray();
+
+    /// <summary>無音でない枚が出るまで読み、そこから <paramref name="count"/> 枚の頭の標本を返す</summary>
+    async Task<List<short>> ReadSound(IRtpSession session, int count)
+    {
+        var frame = new short[AudioFrame.Samples];
+        var values = new List<short>();
+        for (var i = 0; i < 50 && values.Count < count; i++)
+        {
+            await session.ReadAsync(frame, TestContext.CancellationToken);
+            if (values.Count > 0 || frame[0] != 0) values.Add(frame[0]);
+        }
+        return values;
+    }
+
+    async Task Talk(SrtpKey? send, SrtpKey? receive, string expected)
+    {
+        await using var a = await Open();
+        await using var b = await Open();
+        a.Configure(Parameters(b.LocalEndPoint, send: send));
+        b.Configure(Parameters(a.LocalEndPoint, receive: receive));
+        for (short i = 1; i <= 3; i++) a.Send(Frame(i));
+        Assert.AreEqual(expected, string.Join(" ", await ReadSound(b, 3)));
+    }
+
+    [TestMethod]
+    public Task RTPで音が届く() => Talk(null, null, "1 2 3");
+
+    [TestMethod]
+    public Task SRTPで音が届く() => Talk(Key(1), Key(1), "1 2 3");
+
+    [TestMethod]
+    public Task 鍵が違えば届かない() => Talk(Key(1), Key(2), "");
+
+    [TestMethod]
+    [DataRow(true, "7 8 9")]
+    [DataRow(false, "")]
+    public async Task SRTPなら届いた住所に送り返す(bool srtp, string expected)
+    {
+        await using var a = await Open();
+        await using var b = await Open();
+        SrtpKey? key = srtp ? Key(4) : null;
+        a.Configure(Parameters(b.LocalEndPoint, send: key, receive: key));
+        // b は相手の住所を知らない (届かない先)。SRTP で a から届けば a へ返す。平文は SDP の住所のまま
+        b.Configure(Parameters(new IPEndPoint(IPAddress.Loopback, 9), send: key, receive: key));
+        for (short i = 1; i <= 3; i++) a.Send(Frame(i));
+        Assert.AreEqual("1", string.Join(" ", await ReadSound(b, 1)));
+        for (short i = 7; i <= 9; i++) b.Send(Frame(i));
+        Assert.AreEqual(expected, string.Join(" ", await ReadSound(a, 3)));
+    }
+
+    [TestMethod]
+    public async Task DTMFは押し終わりに一度だけ届く()
+    {
+        await using var a = await Open();
+        await using var b = await Open();
+        a.Configure(Parameters(b.LocalEndPoint, send: Key(3)));
+        b.Configure(Parameters(a.LocalEndPoint, receive: Key(3)));
+        await a.SendDtmfAsync('#', TestContext.CancellationToken);
+        await a.SendDtmfAsync('5', TestContext.CancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(new DtmfEvent('#', TimeSpan.FromMilliseconds(100)), await b.Dtmf.ReadAsync(timeout.Token));
+        Assert.AreEqual(new DtmfEvent('5', TimeSpan.FromMilliseconds(100)), await b.Dtmf.ReadAsync(timeout.Token));
+        await Task.Delay(100, TestContext.CancellationToken);
+        Assert.IsFalse(b.Dtmf.TryRead(out _));
+    }
+
+    [TestMethod]
+    public async Task 読めないパケットは埋めて続ける()
+    {
+        await using var b = await Open();
+        using var a = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        a.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        b.Configure(Parameters((IPEndPoint)a.LocalEndPoint!));
+        void SendRaw(ushort seq, byte[] payload)
+        {
+            var packet = new byte[RtpPacket.HeaderLength + payload.Length];
+            RtpPacket.Write(packet, new RtpHeader(false, PayloadType, seq, seq * 160u, 1));
+            payload.CopyTo(packet, RtpPacket.HeaderLength);
+            a.SendTo(packet, b.LocalEndPoint);
+        }
+        SendRaw(1, [0, 1]);
+        SendRaw(2, [0, 2, 0]);
+        SendRaw(3, [0, 3]);
+        Assert.AreEqual("1 -1 3", string.Join(" ", await ReadSound(b, 3)));
+    }
+
+    [TestMethod]
+    public async Task コーデックを替えたら前のものを捨てる()
+    {
+        var first = new TestCodec();
+        var second = new TestCodec();
+        var session = await Open();
+        var remote = new IPEndPoint(IPAddress.Loopback, 9);
+        session.Configure(Parameters(remote, first));
+        session.Configure(Parameters(remote, first));
+        Assert.AreEqual(0, first.Disposed);
+        session.Configure(Parameters(remote, second));
+        Assert.AreEqual(1, first.Disposed);
+        await session.DisposeAsync();
+        Assert.AreEqual(1, second.Disposed);
+    }
+
+    [TestMethod]
+    public async Task 鍵が壊れていれば前の設定のまま()
+    {
+        var first = new TestCodec();
+        await using var session = await Open();
+        var remote = new IPEndPoint(IPAddress.Loopback, 9);
+        session.Configure(Parameters(remote, first, send: Key(1)));
+        var broken = new SrtpKey(SrtpSuite.AesCm128HmacSha1_80, new byte[15], new byte[14]);
+        Assert.ThrowsExactly<ArgumentException>(() => session.Configure(Parameters(remote, new TestCodec(), send: Key(2), receive: broken)));
+        Assert.AreEqual(0, first.Disposed);
+        session.Send(Frame(1));
+    }
+
+    [TestMethod]
+    public async Task 範囲の偶数のポートを使い_無くなれば断る()
+    {
+        var factory = new RtpSessionFactory(20011, 20014);
+        await using var a = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
+        await using var b = await factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken);
+        Assert.AreSequenceEqual(new[] { 20012, 20014 }, new[] { a.LocalEndPoint.Port, b.LocalEndPoint.Port }.Order());
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => factory.OpenAsync(IPAddress.Loopback, TestContext.CancellationToken).AsTask());
+    }
+}

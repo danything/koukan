@@ -6,7 +6,7 @@ namespace Koukan.Media.Rtp;
 
 /// <summary>
 /// 1 つの通話の RTP (と SRTP)。UDP のポートを 1 つ持ち、揺らぎを吸収し、DTMF (RFC 4733) を送り受けする。
-/// 届いた住所に送り返す (symmetric RTP。NAT の内側の内線と SIPIS のため)
+/// SRTP なら、確かめて届いた住所に送り返す (symmetric RTP。NAT の内側の内線と SIPIS のため)。平文は SDP の相手からだけ受ける
 /// </summary>
 public interface IRtpSession : IAsyncDisposable
 {
@@ -33,7 +33,7 @@ public interface IRtpSession : IAsyncDisposable
 }
 
 /// <summary>SDP の申し出と答えから通話の制御が作る</summary>
-/// <param name="Remote">相手の住所とポート (届いたら届いた住所に替える)</param>
+/// <param name="Remote">相手の住所とポート (SRTP なら、確かめて届いた住所に替える)</param>
 /// <param name="PayloadType">音のペイロード型</param>
 /// <param name="Codec">音のコーデック (セッションが持ち、違うものに替えたら前のものを Dispose する)</param>
 /// <param name="DtmfPayloadType">telephone-event のペイロード型 (時計は音と同じもので申し出る)。相手が持たなければ null</param>
