@@ -12,7 +12,7 @@ namespace Koukan.Phones;
 /// <param name="OutboundExtensions">外線へかけてよい内線 (緊急通報は無くてもかけられる)</param>
 /// <param name="LocalAddress">LAN の住所 (ノードの住所)。HGW の SIP (UDP) をここで待ち、LAN の相手には SDP でこれを見せる</param>
 /// <param name="ExternalAddress">外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。無ければ LAN の住所</param>
-/// <param name="SecretsDir">TLS の証明書と鍵 (<c>tls.crt</c>・<c>tls.key</c>)、内線の証明書を出す CA (<c>client-ca.crt</c>)、内線のクライアント証明書 (<c>cert-&lt;内線&gt;.crt</c>)、パスワード (<c>password-&lt;内線&gt;</c>)、HGW のパスワード (<c>hgw-password</c>)</param>
+/// <param name="SecretsDir">証明書・鍵・パスワードのファイルの置き場 (charts/koukan/README.md の Secret の表の <c>koukan-sip</c> と <c>koukan-sip-tls</c>)</param>
 /// <param name="RtpPorts">RTP のポートの範囲 (HGW で開ける)。HGW の側も同じ範囲から取る</param>
 /// <param name="HgwAddress">HGW の住所 (SIP は 5060/UDP)。網に直接つなぐなら網の SIP サーバ</param>
 /// <param name="HgwUser">HGW で作った内線番号。網に直接つなぐなら契約の番号</param>
@@ -40,11 +40,14 @@ public sealed record PhoneConfig(IReadOnlyList<string> Extensions, IReadOnlyList
     public IPAddress LineBind => NgnAddress ?? IPAddress.Any;
 
     /// <summary>HGW (か網) への登録と INVITE の資格。パスワードは <c>hgw-password</c> を毎回読む (網は問わない前提で、無くてよい)</summary>
-    public SipAccount Hgw => new(new IPEndPoint(HgwAddress, SipPort), HgwUser, () =>
+    public SipAccount Hgw => new(new IPEndPoint(HgwAddress, SipPort), HgwUser, () => ReadSecret(SecretsDir, "hgw-password"), NgnDomain);
+
+    /// <summary>秘密のファイルの中身。無いか空なら null</summary>
+    internal static string? ReadSecret(string dir, string name)
     {
-        var path = Path.Combine(SecretsDir, "hgw-password");
-        return File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } password ? password : null;
-    }, NgnDomain);
+        var path = Path.Combine(dir, name);
+        return File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } secret ? secret : null;
+    }
 
     /// <summary>内線の SDP に書くこちらの住所。LAN の中の相手には LAN の住所、外 (SIPIS) からは外から見た住所</summary>
     public string AddressFor(SipPeer peer) =>
@@ -98,12 +101,8 @@ public sealed class PhoneCredentials : ISipCredentials
         }
     }
 
-    public string? Password(string extension)
-    {
-        if (!config.Extensions.Contains(extension)) return null;
-        var path = Path.Combine(config.SecretsDir, $"password-{extension}");
-        return File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } password ? password : null;
-    }
+    public string? Password(string extension) =>
+        config.Extensions.Contains(extension) ? PhoneConfig.ReadSecret(config.SecretsDir, $"password-{extension}") : null;
 
     public string? ExtensionOf(X509Certificate2 certificate) => certificates.GetValueOrDefault(Thumbprint(certificate));
 

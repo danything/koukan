@@ -31,8 +31,6 @@ public sealed record Config
 
     public string Origin => PublicUrl.GetLeftPart(UriPartial.Authority);
 
-    public static Config FromEnvironment() => From(Environment.GetEnvironmentVariable);
-
     public static Config From(Func<string, string?> env)
     {
         string? Get(string name) => env(name) is { Length: > 0 } v ? v : null;
