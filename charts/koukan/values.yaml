@@ -23,7 +23,7 @@ oidc:
 secrets:
   koukan: koukan
   asterisk: koukan-asterisk
-  # 内線のパスワード (password-201 など) とクライアント証明書を出す CA (client-ca.crt)
+  # 内線のパスワード (password-201 など)・クライアント証明書 (cert-201.crt など) と、それを出す CA (client-ca.crt)
   sip: koukan-sip
 
 # 内線の SIP の TLS (koukan の 5061) の証明書の Secret (kubernetes.io/tls)。無いと koukan は起動しない

@@ -11,8 +11,6 @@ public static class PhoneServices
 {
     public static void AddPhones(this IServiceCollection services, PhoneConfig config)
     {
-        // 切った相手の終わり (長くて 32 秒) を待ってから止まる
-        services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(40));
         services.AddSingleton(config);
         services.AddSingleton<ISipCredentials, PhoneCredentials>();
         services.AddSingleton(_ => new SipBans());

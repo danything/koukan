@@ -19,7 +19,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 |---|---|
 | `secrets.koukan` (`koukan`) | `oidc-client-secret`・`ari-password` (`ari.conf` の password と同じ値) |
 | `secrets.asterisk` (`koukan-asterisk`) | `pjsip.conf`・`ari.conf` ([例](../../asterisk/config/secrets.example/))。Asterisk の `/run/secrets/koukan/` に出る |
-| `secrets.sip` (`koukan-sip`) | `password-201` など内線ごとのパスワード (長いランダム)・`client-ca.crt` (内線のクライアント証明書を出す自前の CA。証明書の CN は内線の番号) |
+| `secrets.sip` (`koukan-sip`) | `password-201` など内線ごとのパスワード (長いランダム)・`client-ca.crt` (内線のクライアント証明書を出す自前の CA)・`cert-201.crt` など内線ごとのクライアント証明書 (端末ごとに並べる) |
 | `tls.secretName` (`koukan-sip-tls`) | `tls.crt`・`tls.key` (内線の TLS。無いと koukan は起動しない)。`tls.certificate.enabled` なら cert-manager が作る |
 
 ## values
@@ -33,6 +33,6 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | `httpRoute` | 画面を Gateway API で出す |
 | `persistence` | `data` (DB とログインの鍵) と `spool` (留守電・FAX)。どちらも Helm と Argo CD に消させない。`dataSourceRef` で VolSync から戻せる |
 | `fsGroup` | 両方の Pod の fsGroup (`fax/` を両方が書く) |
-| `deploymentAnnotations` | 証明書や Secret が変わったら入れ替える注釈 (Reloader など)。koukan は証明書を起動のときにしか読まない |
+| `deploymentAnnotations` | 証明書や Secret が変わったら入れ替える注釈 (Reloader など)。koukan は内線のクライアント証明書を起動のときにしか読まない (TLS の証明書は替われば読み直す) |
 
 ほかは [values.yaml](values.yaml)。
