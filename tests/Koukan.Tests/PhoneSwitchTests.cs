@@ -269,6 +269,14 @@ public sealed class PhoneSwitchTests
         Assert.AreEqual("reanswer", reanswer);
         Assert.AreEqual(MediaDirection.RecvOnly, SessionDescription.Parse(sdp!).Media[0].Direction);
 
+        // 取り消された re-INVITE (住所の変わり) は、前の送り先に戻して続ける
+        phone.ReofferCancelled = true;
+        phone.Raise(new SipReoffered(PhoneOffer().Replace("m=audio 4000", "m=audio 4100", StringComparison.Ordinal)));
+        Assert.AreEqual("reanswer", (await phone.NextAsync(Ct)).Action);
+        var before = new IPEndPoint(IPAddress.Parse("198.51.100.7"), 4000);
+        for (var i = 0; i < 50 && !before.Equals(phoneRtp.Parameters!.Remote); i++) await Task.Delay(20, Ct);
+        Assert.AreEqual(before, phoneRtp.Parameters!.Remote);
+
         phone.Raise(new SipEnded(SipEndReason.RemoteHangUp));
         Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
     }

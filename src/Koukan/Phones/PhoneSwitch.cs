@@ -222,7 +222,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         // 音を先に流し、ACK を待つ間も事件を読む
                         pumps.Add(PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, events.Writer, mediaCt));
                         pumps.Add(PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, events.Writer, mediaCt));
-                        Respond(() => caller.AcceptAsync(callerAnswer, ct).AsTask(), events.Writer, ct);
+                        Respond(() => caller.AcceptAsync(callerAnswer, ct).AsTask(), null, events.Writer, ct);
                         break;
                     case SipAnswered:
                         log.LogWarning("{CallId}: 使えない答えの SDP です。切ります", from.CallId);
@@ -230,8 +230,8 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                         break;
                     case SipEnded ended:
                         ringing.Remove(from);
-                        // 話し中・断ったを先に。認証を求める応答は相手に返さない
-                        if (ended.StatusCode is { } code and not (401 or 407) && (status is null || Busy.Contains(code))) status = code;
+                        // 話し中・断ったを先に。転送 (3xx) と認証を求める応答は相手に返さない
+                        if (ended.StatusCode is { } code and >= 400 and not (401 or 407) && (status is null || Busy.Contains(code))) status = code;
                         if (ringing.Count == 0)
                         {
                             await RejectAsync(caller, status ?? 480);
@@ -260,7 +260,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     bool Reanswer(ISipDialog dialog, MediaLeg leg, string sdp, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
         if (leg.Answer(sdp) is not { } answer) return false;
-        Respond(() => dialog.AnswerReofferAsync(answer, ct).AsTask(), writer, ct);
+        Respond(() => dialog.AnswerReofferAsync(answer, ct).AsTask(), leg.Revert, writer, ct);
         return true;
     }
 
@@ -268,7 +268,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     /// 200 を返す。ACK が来るまで返らない (長くて 32 秒) ので、事件を読む繰り返しを止めないよう別に回す。
     /// 送れなければ両側を切る (null で知らせる)
     /// </summary>
-    void Respond(Func<Task> send, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct) => _ = Task.Run(async () =>
+    void Respond(Func<Task> send, Action? cancelled, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct) => _ = Task.Run(async () =>
     {
         try
         {
@@ -276,7 +276,11 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
         catch (InvalidOperationException)
         {
-            // 相手が取り消した (CANCEL)。終わりは相手の事件で届く
+            // 相手が取り消した (CANCEL)。着信なら終わりは相手の事件で届く。re-INVITE なら前の設定に戻して続ける
+            cancelled?.Invoke();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

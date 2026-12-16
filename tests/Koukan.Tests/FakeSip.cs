@@ -52,7 +52,14 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
     public ValueTask RingAsync(CancellationToken ct) => Act("ring");
     public ValueTask AcceptAsync(string sdp, CancellationToken ct) => Act("accept", sdp);
     public ValueTask RejectAsync(int statusCode, CancellationToken ct) => End($"reject {statusCode}");
-    public ValueTask AnswerReofferAsync(string sdp, CancellationToken ct) => Act("reanswer", sdp);
+    /// <summary>相手が re-INVITE を取り消した (答えるときに InvalidOperationException)</summary>
+    public bool ReofferCancelled { get; set; }
+
+    public ValueTask AnswerReofferAsync(string sdp, CancellationToken ct)
+    {
+        Actions.Writer.TryWrite(("reanswer", sdp));
+        return ReofferCancelled ? ValueTask.FromException(new InvalidOperationException("re-INVITE が無い")) : ValueTask.CompletedTask;
+    }
     public ValueTask HangUpAsync(CancellationToken ct) => End("hangup");
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
