@@ -13,7 +13,7 @@ public sealed class SipUserAgentTests
         public Harness(SipTimers? timers = null)
         {
             Registrar = new SipRegistrar(new TestCredentials(), new SipBans(), "koukan");
-            Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Fast);
+            Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Slow);
         }
 
         /// <summary>Asterisk (UDP)</summary>
@@ -261,7 +261,7 @@ public sealed class SipUserAgentTests
     [TestMethod]
     public async Task ACKが来なければBYEで切りFailedにする()
     {
-        await using var h = new Harness();
+        await using var h = new Harness(SipTransactionTests.Fast);
         h.Trunk.Deliver(Invite());
         var d = await NextIncomingAsync(h);
         await d.AcceptAsync(Sdp, default);
@@ -340,8 +340,7 @@ public sealed class SipUserAgentTests
     [TestMethod]
     public async Task 一xxの前に切ると届いてからCANCELを送る()
     {
-        // タイマー B (64*T1) より先に 180 を届ける
-        await using var h = new Harness(SipTransactionTests.Slow);
+        await using var h = new Harness();
         var (_, d, invite) = await CallPhoneAsync(h);
         await d.HangUpAsync(default);
         Assert.IsNull(await h.Phone.NothingAsync());

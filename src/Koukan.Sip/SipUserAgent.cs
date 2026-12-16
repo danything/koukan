@@ -13,6 +13,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
 
     readonly SipTransactionLayer layer;
     readonly SipRegistrar registrar;
+    readonly List<TlsSipTransport> tlsTransports;
     readonly Channel<ISipDialog> incoming = Channel.CreateUnbounded<ISipDialog>();
     readonly Dictionary<string, SipDialog> dialogs = [];
     readonly Lock gate = new();
@@ -27,7 +28,8 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         this.registrar = registrar;
         layer = new SipTransactionLayer(transports, timers);
         layer.Error += e => Error?.Invoke(e);
-        foreach (var tls in transports.OfType<TlsSipTransport>()) tls.ConnectionClosed += OnConnectionClosed;
+        tlsTransports = [.. transports.OfType<TlsSipTransport>()];
+        foreach (var tls in tlsTransports) tls.ConnectionClosed += OnConnectionClosed;
         registrar.Registered += OnRegistered;
         layer.Start(this);
     }
@@ -188,8 +190,8 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         await tx.RespondAsync(SipBuild.Response(tx.Request, 200, SipBuild.NewTag()), ct);
         SipDialog? dialog;
         lock (gate) dialog = dialogs.Values.FirstOrDefault(d => d.InviteTransaction == invite || d.Reoffer == invite);
-        if (dialog is not null) dialog.OnCancel(invite);
-        else await SipTransactionLayer.RespondQuietlyAsync(invite, 487);
+        // 見つからなければ、もう答えたか答えている (re-INVITE の 200 と行き違った)
+        dialog?.OnCancel(invite);
     }
 
     async Task InDialogAsync(SipServerTransaction tx, CancellationToken ct)
@@ -230,6 +232,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     public async ValueTask DisposeAsync()
     {
         registrar.Registered -= OnRegistered;
+        foreach (var tls in tlsTransports) tls.ConnectionClosed -= OnConnectionClosed;
         List<SipDialog> open;
         lock (gate) open = [.. dialogs.Values];
         foreach (var d in open) d.Abort();

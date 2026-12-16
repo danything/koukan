@@ -180,6 +180,12 @@ internal sealed class SipDialog : ISipDialog
         return was;
     }
 
+    /// <summary>相手の側で終わった。鳴らしている発信は INVITE のトランザクションも捨てる (1xx の後は時間切れが無い)</summary>
+    void EndRemotely(SipEndReason reason)
+    {
+        if (End(reason) == State.Early) inviteTx?.Abandon();
+    }
+
     async Task RespondQuietlyAsync(SipServerTransaction tx, int code)
     {
         try
@@ -221,9 +227,9 @@ internal sealed class SipDialog : ISipDialog
         {
             await tx.RespondAsync(InviteResponse(tx, 180), ct);
         }
-        catch (InvalidOperationException)
+        catch (Exception e) when (e is InvalidOperationException or IOException)
         {
-            // CANCEL か AcceptAsync と行き違って、もう最終の応答を返した
+            // CANCEL か AcceptAsync と行き違ってもう最終の応答を返した、かつながりが切れた (180 は捨ててよい)
         }
     }
 
@@ -251,10 +257,13 @@ internal sealed class SipDialog : ISipDialog
         {
             await tx.RespondAsync(ok, layer.Stopping);
         }
-        catch
+        catch when (Peer.ConnectionId == tx.Peer.ConnectionId)
         {
+            // 内線がつなぎ直した後なら、WaitAckAsync が新しいつながりへ送り直す
             wait.TrySetResult(false);
             End(SipEndReason.Failed);
+            // 送る間に切られていたら End は消さないので、ここで消す
+            ua.Remove(this);
             throw;
         }
     }
@@ -352,7 +361,7 @@ internal sealed class SipDialog : ISipDialog
         switch (r.Method)
         {
             case "BYE":
-                End(SipEndReason.RemoteHangUp);
+                EndRemotely(SipEndReason.RemoteHangUp);
                 await tx.RespondAsync(SipBuild.Response(r, 200), ct);
                 break;
             case "INVITE":
@@ -418,7 +427,7 @@ internal sealed class SipDialog : ISipDialog
     internal void OnConnectionClosed(string connectionId) =>
         _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, () =>
         {
-            if (Peer.ConnectionId == connectionId) End(SipEndReason.Failed);
+            if (Peer.ConnectionId == connectionId) EndRemotely(SipEndReason.Failed);
         });
 
     // ---- 発信 (UAC) ----
