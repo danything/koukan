@@ -11,7 +11,7 @@
 
 ## ひかり電話のホームゲートウェイとの接続
 
-外線は NTT のホームゲートウェイ (HGW) だけ。NTT の網に直接はつながない。動かし始めるのは、回線が開通して HGW が来てから。
+段階 4 まで、外線は NTT のホームゲートウェイ (HGW) だけ。動かし始めるのは、回線が開通して HGW が来てから。
 
 - PBX は HGW の **内線の IP 電話** として登録する。HGW が SIP の登録先で、PBX は HGW から見ると電話機の 1 台
 - HGW は LAN の中からしか登録を受けない。**PBX は HGW と同じ LAN に置く**
@@ -167,24 +167,24 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 
 ### 段階 5: ひかり電話に直接つなぐ
 
-段階 4 の SIP の UA を、HGW ではなく NTT の網に登録する。`LINE=ngn` で切り替える (既定は `hgw`)。網との約束は NTT 東の技術参考資料の 2 つで、下では [資料] と [UNI] と書く。
+段階 4 の SIP の UA を、HGW ではなく NTT の網に登録する。適合検査に通って HGW を外すまでは `LINE` (`hgw` か `ngn`) で切り替え、外したら hgw の道を消す。網との約束は NTT 東の技術参考資料の 2 つで、下では [資料] と [UNI] と書く。
 
 - [資料]: [ひかり電話のインタフェース 9.2 版](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf)
-- [UNI]: [NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf) の本編と別表 1。別表 1 の付属資料 A は、TTC TR-9024 の選べる作法のうち網が選んだもの (表の網掛け)。下の「付表 ii-6 の 3」はその表と項番
+- [UNI]: [NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf) の本編と別表 1。別表 1 の付属資料 A は、TTC TR-9024 の選べる作法のうち本仕様が選んだもの (網掛け)。下の「付表 ii-6 の 3」はその表と項番
 
 段階 4 から変えること:
 
 | 項目 | koukan | 根拠 |
 |---|---|---|
-| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP で住所を取らない (住所を付けるにはホストの権限が要り、ホストの DHCP とぶつかる)。SIP サーバ (option 120)、番号とドメイン (option 125 の企業番号 210) は、koukan が DHCPINFORM で問う (68 番で待つので NET_BIND_SERVICE が要る)。`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` があればそちらを使う | [資料] 3.3.1、[UNI] 本編の表 B-2。option 124・125 の中身は資料に無く、公開の実装から知った |
-| SIP の下 | UDP/IPv4 の 5060。資料に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
-| 優先度 | SIP と、音声 (sendrecv で張った m=audio) の RTP・RTCP に DSCP 46 (最優先クラス) を付ける | [UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
-| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。期限は網が指す値に合わせ、423 には Min-Expires で送り直す。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にする | 付表 ii-5 の 2〜5、ii-3 の 3、[資料] 4.1.1 |
+| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP をしない (網は DHCPINFORM を受けず、住所を付けるにはホストの権限が要る)。SIP サーバ (option 120)、番号とドメインは `NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` で渡す (ホストの DHCP が受けた値を写す) | [資料] 3.3.1、[UNI] 本編の表 B-1・B-2 |
+| SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
+| 優先度 | SIP と、音声 (sendrecv で張った m=audio) の RTP・RTCP に DSCP 46 (最優先クラス) を付ける | [資料] 7.5.2〜7.5.4、[UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
+| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は網が指す値に合わせ、423 には Min-Expires で送り直す。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にする | 付表 ii-5 の 2〜7、ii-3 の 3、[資料] 4.1.1 |
 | 認証 | 資料に無い (網は問わない前提)。問われたら段階 4 と同じく答える | 公開の実装 |
-| 着信 | Request-URI が登録の Contact と違えば 404。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
-| 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`。184 は外して `Privacy: id`、186 は外して `Privacy: none`、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-6 の 6、[資料] 7.1.4 |
+| 着信 | Request-URI が登録の Contact と違えば断る (404 にする)。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
+| 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`。184 は外して `Privacy: id`、186 は外して `Privacy: none` (RFC 3323・3325 の値)、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-6 の 6、[資料] 7.1.4 |
 | 100rel・UPDATE | Supported に 100rel を書き、Allow に PRACK と UPDATE を足す。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3・4・10、ii-10、[UNI] 別表 1 の 6.2 |
-| セッションタイマ | 届いた INVITE・re-INVITE・UPDATE に Supported: timer があれば、2xx に Session-Expires と Require: timer を付ける。refresher は網が書いたものに従い、書いていなければ網 (uac) にする。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る。発信の INVITE には timer を書かない | 付表 ii-10 の 5・7、ii-11 の 2・3、ii-12 の 1・2、RFC 4028 |
+| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。届いた INVITE・re-INVITE・UPDATE に Supported: timer があれば、2xx に Session-Expires と Supported・Require: timer を付ける。refresher は受けた要求か 2xx に従い、書いていなければ網にする。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-11 の 2〜4、ii-12、RFC 4028 |
 | SDP | 発信は m=audio 1 本に μ-law (20 ms) と telephone-event。受けられない申し出には Warning (300・304・305) を付けた 488 | [資料] 4.2.1・7.1.1・7.1.2、[UNI] 別表 1 の 5.2.3 |
 | RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (網が切る) | [UNI] 別表 1 の B.1.1.9・B.1.2 |
 | 保留 | 内線が保留したら、網へは保留音を送る (みなし保留) | [資料] 7.1.3 |
@@ -193,7 +193,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 | `#` で始まる番号 | 作らない (断る) | [資料] 7.3.5 |
 | FAX | 段階 4 のまま G.711 で送り受けする。T.38 (m=image) は網が通すが求められていない | [資料] 表 4-2 |
 
-作らないもの: P-Associated-URI (追加の番号)、reg-event、MESSAGE、映像、IPv6 の SIP。
+作らないもの: P-Associated-URI (追加の番号。契約しない)、reg-event、MESSAGE、映像、IPv6 の SIP。
 
 「公開の実装」は [asterisk-ntt](https://github.com/morimoto-kenji/asterisk-ntt) と [ftth-sip](https://github.com/menhera-org/ftth-sip)・[ftth-dhcp](https://github.com/menhera-org/ftth-dhcp)。使う人が少なく保守も続くか分からないので、動きを知るのに使うだけで、コードは写さない。
 
@@ -214,12 +214,12 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 #### 回線と NTT の相談でしか決められないこと
 
 - 適合検査をどちらで受けるか (自営端末かソフトフォンか)。光コラボの契約で自前の機器をつなげるか ([法律と認証](legal.md#ひかり電話に直接つなぐとき))
-- 網が DHCPINFORM に答えるか。HGW 以外の機械 (MAC) にも番号とドメインを返すか。option 124 が要るか
-- REGISTER の期限の値、網が認証を問うか、Service-Route と Path の実物、P-Called-Party-ID が来るか
+- ホストの DHCP (option 124 を送らない) に、網が番号とドメイン (option 125) を返すか。返さなければ契約の書面の値を使う
+- 184・186 を Privacy にするか番号に残すか、REGISTER の期限の値、網が認証を問うか、Service-Route と Path の実物、P-Called-Party-ID が来るか
 - ふくそうの信号 (記入要領の例では Warning 399) と、緊急機関からの呼び返しの見分け方
 - 網が refresher を誰にするか、更新の間隔 (Min-SE)。網のトーキが信頼できる 18x と UPDATE のどちらで来るか
 - 通話を切る RTP・RTCP の無音の長さ (koukan は RTCP を送らない。網は受けた後にだけ見る)
-- FAX の信号の送出電力の測定、ONU の先のスイッチ (インターネットのルーターと NIC を並べる) で網が 2 つの MAC を受けるか
+- FAX の信号の送出電力の測定、ONU の先のスイッチ (インターネットのルーターと NIC を並べる) で網が 2 つの MAC を受けるか、スイッチが DSCP 46 を先に出すか
 
 進め方: 段階 4 を HGW の内線のまま動かし、NTT に事前相談して適合検査を申し込む。合格してから HGW を外す (インターネットの側にも HGW の代わりのルーターが要る)。
 
