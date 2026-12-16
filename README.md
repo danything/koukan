@@ -15,7 +15,7 @@
 | `PORT` / `HOST` | `8080` / `0.0.0.0` | 待ち受け |
 | `DB_PATH` | `data/koukan.db` | SQLite のファイル。同じフォルダの `keys/` にログインの鍵を置く |
 | `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ (`LINE=hgw` のとき) 通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
-| `HGW_USER` | (`HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
+| `HGW_USER` | (`LINE=hgw` で `HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
 | `LINE` | `hgw` | 外線の形。`ngn` はひかり電話の網に直接つなぐ (段階 5。適合検査の前に本物の網につながない)。そのときは `HGW_ADDRESS`・`HGW_USER` は要らず、下の 4 つが要る |
 | `NGN_LEASE_FILE` | | `LINE=ngn` で、網から DHCP で受けた値 (下の 4 つ) を読むファイル。`Koukan dhcp` が書く。できるまで待って起き、変われば止まる |
 | `NGN_ADDRESS` / `NGN_PROXY` / `NGN_NUMBER` / `NGN_DOMAIN` | (`LINE=ngn` なら、`NGN_LEASE_FILE` に無ければ必須) | ONU の側の自分の IP・網の SIP サーバの IP (DHCP の option 120)・契約の番号・SIP のドメイン。あれば `NGN_LEASE_FILE` の値より勝つ |
