@@ -105,8 +105,13 @@ public sealed class SipUserAgentTests
         Assert.AreEqual("Taro", d.RemoteDisplayName);
         Assert.AreEqual("201", d.LocalUser);
         Assert.AreEqual(Sdp, d.RemoteSdp);
-        await d.RingAsync(default);
+        await d.RingAsync(null, default);
         Assert.AreEqual(180, (await NextAsync(h.Trunk)).StatusCode);
+        // 早期のメディアは 183 と SDP
+        await d.RingAsync("v=0\r\n", default);
+        var progress = await NextAsync(h.Trunk);
+        Assert.AreEqual(183, progress.StatusCode);
+        Assert.AreEqual("v=0\r\n", Encoding.UTF8.GetString(progress.Body.Span));
         var accept = d.AcceptAsync("v=0\r\n", default).AsTask();
         var ok = await NextAsync(h.Trunk);
         Assert.AreEqual(200, ok.StatusCode);
@@ -192,15 +197,27 @@ public sealed class SipUserAgentTests
         await accept.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
         h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 103));
         Assert.AreEqual(488, (await ResponseToAsync(h.Trunk, 103)).StatusCode);
-        h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 104, "v=0\r\na=sendonly\r\n"));
+        // 合わない申し出は呼ぶ側が断り、通話は続く
+        var rejected = InDialog(invite, ok, "INVITE", 104, "v=0\r\n");
+        rejected.Headers.Add("Contact", "<sip:moved@192.0.2.99:5060>");
+        h.Trunk.Deliver(rejected);
+        await NextEventAsync(d);
+        await d.RejectReofferAsync(488, default);
+        Assert.AreEqual(488, (await ResponseToAsync(h.Trunk, 104)).StatusCode);
+        h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 105, "v=0\r\na=sendonly\r\n"));
         Assert.AreEqual(new SipReoffered("v=0\r\na=sendonly\r\n"), await NextEventAsync(d));
         var answer = d.AnswerReofferAsync("v=0\r\na=recvonly\r\n", default).AsTask();
-        Assert.AreEqual(200, (await ResponseToAsync(h.Trunk, 104)).StatusCode);
-        h.Trunk.Deliver(InDialog(invite, ok, "ACK", 104));
+        Assert.AreEqual(200, (await ResponseToAsync(h.Trunk, 105)).StatusCode);
+        h.Trunk.Deliver(InDialog(invite, ok, "ACK", 105));
         await answer.WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
         // 古い CSeq は 500
-        h.Trunk.Deliver(InDialog(invite, ok, "BYE", 104));
-        Assert.AreEqual(500, (await ResponseToAsync(h.Trunk, 104, "BYE")).StatusCode);
+        h.Trunk.Deliver(InDialog(invite, ok, "BYE", 105));
+        Assert.AreEqual(500, (await ResponseToAsync(h.Trunk, 105, "BYE")).StatusCode);
+        // 断った re-INVITE の Contact には送らない
+        await d.HangUpAsync(default);
+        SipMessage bye;
+        do bye = await h.Trunk.NextAsync(); while (bye.Method != "BYE");
+        Assert.AreEqual("sip:asterisk@192.0.2.10:5060", bye.RequestUri);
     }
 
     /// <summary>その CSeq への最終の応答 (前の 2xx の再送などは読み飛ばす)</summary>

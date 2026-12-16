@@ -40,7 +40,7 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
     public string? RemoteSdp => remoteSdp;
     public ChannelReader<SipDialogEvent> Events => events.Reader;
 
-    /// <summary>「ring」「accept」「reject 486」「hangup」「reanswer」と、送った SDP</summary>
+    /// <summary>「ring」「progress」「accept」「reject 486」「hangup」「reanswer」「rejectreoffer 488」と、送った SDP</summary>
     public Channel<(string Action, string? Sdp)> Actions { get; } = Channel.CreateUnbounded<(string, string?)>();
 
     public void Raise(SipDialogEvent e)
@@ -49,7 +49,7 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
         if (e is SipEnded) events.Writer.TryComplete();
     }
 
-    public ValueTask RingAsync(CancellationToken ct) => Act("ring");
+    public ValueTask RingAsync(string? sdp, CancellationToken ct) => Act(sdp is null ? "ring" : "progress", sdp);
     /// <summary>200 を送れない (ACK が来ない)</summary>
     public bool AcceptFails { get; set; }
 
@@ -67,6 +67,7 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
         Actions.Writer.TryWrite(("reanswer", sdp));
         return ReofferCancelled ? ValueTask.FromException(new InvalidOperationException("re-INVITE が無い")) : ValueTask.CompletedTask;
     }
+    public ValueTask RejectReofferAsync(int statusCode, CancellationToken ct) => Act($"rejectreoffer {statusCode}");
     public ValueTask HangUpAsync(CancellationToken ct) => End("hangup");
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 

@@ -93,7 +93,10 @@ internal sealed class RtpSession : IRtpSession
                     _pcmCount = 0;
                 }
                 if (old is not null && !ReferenceEquals(old.Codec, parameters.Codec)) old.Codec.Dispose();
-                _remote = parameters.Remote;
+                // 保留から戻った最初のパケットは話し始め (RFC 3551 の 4.1)
+                if (old is { Sends: false } && parameters.Sends) _marker = true;
+                // 送り先が SDP で変わらず鍵も同じなら、symmetric RTP で覚えた送り先を続ける (保留と戻し)
+                if (old is null || !old.Remote.Equals(parameters.Remote) || !receiveKeep) _remote = parameters.Remote;
                 _parameters = parameters;
             }
     }
@@ -112,7 +115,7 @@ internal sealed class RtpSession : IRtpSession
             if (_parameters is not { } p || _disposed) return;
             var timestamp = _timestamp;
             _timestamp += (uint)p.Codec.Info.TimestampStep;
-            if (_sendingDtmf) return;
+            if (_sendingDtmf || !p.Sends) return;
             var length = RtpPacket.HeaderLength + p.Codec.Encode(frame, packet[RtpPacket.HeaderLength..]);
             SendPacket(packet, length, p.PayloadType, _marker, timestamp);
             _marker = false;
@@ -128,6 +131,7 @@ internal sealed class RtpSession : IRtpSession
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_parameters is not { DtmfPayloadType: { } pt } p) throw new InvalidOperationException("相手が telephone-event を持たない");
+            if (!p.Sends) throw new InvalidOperationException("保留で送らない");
             if (_sendingDtmf) throw new InvalidOperationException("DTMF を送っている途中");
             _sendingDtmf = true;
             payloadType = pt;
@@ -172,7 +176,7 @@ internal sealed class RtpSession : IRtpSession
         BinaryPrimitives.WriteUInt16BigEndian(payload[2..], (ushort)Math.Min(duration, ushort.MaxValue));
         lock (_sendLock)
         {
-            if (_disposed) return;
+            if (_disposed || _parameters is { Sends: false }) return;
             SendPacket(packet, RtpPacket.HeaderLength + 4, payloadType, marker, timestamp);
         }
     }

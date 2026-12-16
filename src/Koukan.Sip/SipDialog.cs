@@ -33,6 +33,9 @@ internal sealed class SipDialog : ISipDialog
     uint ackCseq;
     SipServerTransaction? reoffer;
 
+    /// <summary>答えていない re-INVITE の Contact。200 で答えたときだけ remoteTarget にする (断ったら変えない、RFC 6141 の 4 章)</summary>
+    string? reofferTarget;
+
     // 発信
     SipMessage? invite;
     SipClientTransaction? inviteTx;
@@ -218,18 +221,18 @@ internal sealed class SipDialog : ISipDialog
 
     SipServerTransaction IncomingTx() => InviteTransaction ?? throw new InvalidOperationException("着信ではない");
 
-    public async ValueTask RingAsync(CancellationToken ct)
+    public async ValueTask RingAsync(string? sdp, CancellationToken ct)
     {
         var tx = IncomingTx();
         lock (gate)
             if (state != State.Early || tx.IsFinal) return;
         try
         {
-            await tx.RespondAsync(InviteResponse(tx, 180), ct);
+            await tx.RespondAsync(InviteResponse(tx, sdp is null ? 180 : 183, sdp), ct);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException)
         {
-            // CANCEL か AcceptAsync と行き違ってもう最終の応答を返した、かつながりが切れた (180 は捨ててよい)
+            // CANCEL か AcceptAsync と行き違ってもう最終の応答を返した、かつながりが切れた (1xx は捨ててよい)
         }
     }
 
@@ -394,7 +397,7 @@ internal sealed class SipDialog : ISipDialog
             else
             {
                 reoffer = tx;
-                if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+                reofferTarget = r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact ? contact.Uri : null;
             }
         }
         if (refuse is { } code)
@@ -413,12 +416,32 @@ internal sealed class SipDialog : ISipDialog
         {
             tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
             reoffer = null;
+            if (reofferTarget is { } target) remoteTarget = target;
             ackCseq = SipBuild.CSeq(tx.Request).Number;
             ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         var ok = InviteResponse(tx, 200, sdp);
         await SendOkAsync(tx, ok, wait);
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
+    }
+
+    public async ValueTask RejectReofferAsync(int statusCode, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 300);
+        SipServerTransaction tx;
+        lock (gate)
+        {
+            tx = reoffer ?? throw new InvalidOperationException("re-INVITE が無い");
+            reoffer = null;
+        }
+        try
+        {
+            await tx.RespondAsync(SipBuild.Response(tx.Request, statusCode), ct);
+        }
+        catch (IOException) when (tx.Peer.ConnectionId is not null)
+        {
+            // TLS のつながりが切れた。通話を終えるかは、つながりの見張り (OnConnectionClosed) が決める
+        }
     }
 
     /// <summary>同じ証明書の内線が別のつながりで登録した (つなぎ直した)。そちらへ送る</summary>
