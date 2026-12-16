@@ -210,8 +210,8 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         void Pump()
         {
             if (pumps.Count > 0) return;
-            pumps.Add(PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, events.Writer, mediaCt));
-            pumps.Add(PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, events.Writer, mediaCt));
+            pumps.Add(PumpAsync(callerMedia, calleeMedia, events.Writer, mediaCt));
+            pumps.Add(PumpAsync(calleeMedia, callerMedia, events.Writer, mediaCt));
         }
         await foreach (var (from, e) in events.Reader.ReadAllAsync(ct))
         {
@@ -355,10 +355,10 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
     }, CancellationToken.None);
 
-    /// <summary>片側の音をもう片側へ渡す。渡せなくなったら null で知らせる</summary>
-    async Task PumpAsync(IRtpSession from, IRtpSession to, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    /// <summary>片側の音をもう片側へ渡す (片側が保留にしたら、もう片側へは保留音)。渡せなくなったら null で知らせる</summary>
+    async Task PumpAsync(MediaLeg from, MediaLeg to, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
-        if (await MediaPump.RunAsync(from, to, log, ct) == PumpEnd.Failed) writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
+        if (await MediaPump.RunAsync(from.Rtp, to.Rtp, log, ct, held: () => from.Held) == PumpEnd.Failed) writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
     }
 
     /// <summary>通話の中の知らせ (鳴らす時間が過ぎた)。From は null で流す</summary>
