@@ -72,7 +72,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
                 {
                     Dispatch(r);
                 }
-                catch (Exception e) when (e is not OperationCanceledException)
+                catch (Exception e) when (!stop.IsCancellationRequested)
                 {
                     Report(e);
                 }
@@ -227,7 +227,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
             action();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
         catch (Exception e)
@@ -258,7 +258,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
             }
             timedOut();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
         catch (Exception e)
@@ -284,6 +284,7 @@ internal sealed class SipServerTransaction
     readonly string key;
     readonly Lock gate = new();
     readonly CancellationTokenSource timers;
+    readonly CancellationToken timersToken;
     State state = State.Trying;
     SipMessage? last;
 
@@ -294,6 +295,7 @@ internal sealed class SipServerTransaction
         Request = request;
         Peer = peer;
         timers = CancellationTokenSource.CreateLinkedTokenSource(layer.Stopping);
+        timersToken = timers.Token;
     }
 
     public SipMessage Request { get; }
@@ -351,13 +353,13 @@ internal sealed class SipServerTransaction
         var t = layer.Timers;
         if (!IsInvite)
             // タイマー J
-            _ = layer.AfterAsync(Reliable ? TimeSpan.Zero : t.Timeout, timers.Token, Terminate);
+            _ = layer.AfterAsync(Reliable ? TimeSpan.Zero : t.Timeout, timersToken, Terminate);
         else if (code < 300)
             // RFC 6026 のタイマー L (INVITE の再送を吸う。2xx の再送は UA がする)
-            _ = layer.AfterAsync(t.Timeout, timers.Token, Terminate);
+            _ = layer.AfterAsync(t.Timeout, timersToken, Terminate);
         else
             // タイマー G (再送) と H (ACK を待つ)
-            _ = layer.RetransmitAsync(() => last, Peer, t.T2, timers.Token, TerminateIfCompleted);
+            _ = layer.RetransmitAsync(() => last, Peer, t.T2, timersToken, TerminateIfCompleted);
     }
 
     internal void OnRetransmit()
@@ -468,12 +470,12 @@ internal sealed class SipClientTransaction
         {
             await layer.SendAsync(Request, Peer, layer.Stopping);
         }
-        catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException)
+        catch (Exception) when (!layer.Stopping.IsCancellationRequested)
         {
             Fail();
             return;
         }
-        catch (OperationCanceledException)
+        catch (Exception)
         {
             return;
         }

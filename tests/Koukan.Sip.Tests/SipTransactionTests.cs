@@ -44,10 +44,10 @@ public sealed class SipTransactionTests
         return await channel.Reader.ReadAsync(cts.Token);
     }
 
-    static (SipTransactionLayer, FakeTransport, User) Start(SipTransportKind kind = SipTransportKind.Udp)
+    static (SipTransactionLayer, FakeTransport, User) Start(SipTransportKind kind = SipTransportKind.Udp, SipTimers? timers = null)
     {
         var transport = new FakeTransport(kind);
-        var layer = new SipTransactionLayer([transport], Fast);
+        var layer = new SipTransactionLayer([transport], timers ?? Fast);
         var user = new User();
         layer.Start(user);
         return (layer, transport, user);
@@ -92,7 +92,8 @@ public sealed class SipTransactionTests
     [TestMethod]
     public async Task 二百の後のINVITEの再送は吸いACKは上へ渡す()
     {
-        var (layer, t, user) = Start();
+        // タイマー L (64*T1) が CI の遅れで切れないよう、T1 を大きくする
+        var (layer, t, user) = Start(timers: Fast with { T1 = TimeSpan.FromMilliseconds(200) });
         await using var owned = layer;
         t.Deliver(Request("INVITE", "z9hG4bK3"));
         var tx = await Read(user.Requests);
