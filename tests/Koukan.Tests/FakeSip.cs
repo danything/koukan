@@ -15,8 +15,12 @@ sealed class FakeUserAgent : ISipUserAgent
 
     public Channel<(SipInvite Invite, FakeDialog Dialog)> Invites { get; } = Channel.CreateUnbounded<(SipInvite, FakeDialog)>();
 
+    /// <summary>INVITE を出せない (TLS のつながりが切れた) 相手</summary>
+    public HashSet<IPEndPoint> Unreachable { get; } = [];
+
     public ValueTask<ISipDialog> InviteAsync(SipInvite invite, CancellationToken ct)
     {
+        if (Unreachable.Contains(invite.To.EndPoint)) throw new IOException("つながりが無い");
         var dialog = new FakeDialog(invite.To, remoteUser: invite.RequestUri, localUser: invite.FromUser, remoteSdp: null);
         Invites.Writer.TryWrite((invite, dialog));
         return ValueTask.FromResult<ISipDialog>(dialog);
@@ -58,8 +62,17 @@ sealed class FakeDialog(SipPeer peer, string remoteUser, string localUser, strin
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>この答えを、切られたとき (CANCEL と行き違い) に出す</summary>
+    public string? AnswerOnCancel { get; set; }
+
     ValueTask End(string action)
     {
+        if (AnswerOnCancel is { } sdp)
+        {
+            AnswerOnCancel = null;
+            events.Writer.TryWrite(new SipAnswered(sdp));
+            return Act(action);
+        }
         Raise(new SipEnded(SipEndReason.LocalHangUp));
         return Act(action);
     }

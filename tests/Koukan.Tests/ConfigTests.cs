@@ -21,7 +21,7 @@ public sealed class ConfigTests
         Assert.AreEqual("https://login.example/tenant/v2.0", config.Oidc.Issuer);
         Assert.AreEqual("user", config.Oidc.Role);
         Assert.IsNull(config.Ari);
-        CollectionAssertSequence(["PJSIP/201@koukan", "PJSIP/202@koukan", "PJSIP/203@koukan", "PJSIP/204@koukan"], config.Calls.Extensions);
+        CollectionAssertSequence(["PJSIP/201", "PJSIP/202", "PJSIP/203", "PJSIP/204"], config.Calls.Extensions);
         Assert.IsNull(config.Phones);
         Assert.AreEqual(TimeSpan.FromSeconds(20), config.Calls.RingTimeout);
     }
@@ -54,12 +54,11 @@ public sealed class ConfigTests
         var env = new Dictionary<string, string>(Full) { ["ARI_URL"] = "http://127.0.0.1:8088", ["ARI_USER"] = "koukan", ["EXTENSIONS"] = "201, 203", ["RING_SECONDS"] = "10" };
         Assert.Contains("ARI_PASSWORD", Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault)).Message);
         env["ARI_PASSWORD"] = "p";
-        Assert.Contains("SIP_ADDRESS", Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault)).Message);
-        env["SIP_ADDRESS"] = "192.168.1.5";
         var config = Config.From(env.GetValueOrDefault);
         Assert.AreEqual("http://127.0.0.1:8088/", config.Ari!.Url.ToString());
         Assert.AreEqual("koukan", config.Ari.App);
-        CollectionAssertSequence(["PJSIP/201@koukan", "PJSIP/203@koukan"], config.Calls.Extensions);
+        Assert.IsNull(config.Phones);
+        CollectionAssertSequence(["PJSIP/201", "PJSIP/203"], config.Calls.Extensions);
         Assert.AreEqual(TimeSpan.FromSeconds(10), config.Calls.RingTimeout);
         env["RING_SECONDS"] = "0";
         Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault));

@@ -32,28 +32,36 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     /// <summary>コーデックの SDP の値。動的なペイロード型 (Opus) は 96</summary>
     IReadOnlyList<PayloadFormat> Formats => [.. codecs.Select(c => new PayloadFormat(c.StaticPayloadType ?? OpusPayloadType, c.Name, c.ClockRate, c.Channels, c.Fmtp))];
 
-    /// <summary>こちらからの申し出 (発信)。答えは <see cref="ApplyAnswer"/> に渡す</summary>
+    /// <summary>こちらからの申し出 (発信)。答えは <see cref="ApplyAnswer"/> に渡す。登録先ごとに別のダイアログなので、版はどれも 1</summary>
     public string Offer()
     {
         var crypto = localKey is null ? null : Srtp.ToCrypto(1, localKey);
-        return (SessionDescription.Offer(Formats, Address, rtp.LocalEndPoint.Port, crypto) with { SessionId = sessionId, Version = ++version }).Format();
+        version = 1;
+        return (SessionDescription.Offer(Formats, Address, rtp.LocalEndPoint.Port, crypto) with { SessionId = sessionId, Version = version }).Format();
     }
 
     /// <summary>こちらの申し出への答えで RTP を設定する。使えない答えなら false (切る)</summary>
     public bool ApplyAnswer(string sdp)
     {
-        if (Read(sdp) is not { } answer || Audio(answer) is not { } media) return false;
+        if (Read(sdp) is not { } answer
+            || answer.Media.FirstOrDefault(m => m.Kind == "audio" && m.Port != 0 && m.Protocol == Protocol) is not { } media) return false;
         // 申し出た a=crypto は 1 つ (suite も 1 つ) なので、読める最初のものが相手の鍵
-        var their = localKey is null ? null : media.Crypto!.Select(Srtp.FromCrypto).First(k => k is not null);
+        var their = media.Crypto?.Select(Srtp.FromCrypto).FirstOrDefault(k => k is not null);
+        if (secure && their is null) return false;
         return Configure(media.Address ?? answer.Address, media.Port, media.Formats, localKey, their);
     }
 
     /// <summary>相手の申し出 (着信・re-INVITE) に答え、RTP を設定する。合うものが無ければ null (488 で断る)</summary>
     public string? Answer(string sdp)
     {
-        if (Read(sdp) is not { } offer || Audio(offer) is not { } offered) return null;
+        if (Read(sdp) is not { } offer) return null;
+        // 読めない a=crypto (寿命や MKI の付いたもの) は選ばせない
+        offer = offer with { Media = [.. offer.Media.Select(m => m.Crypto is null ? m : m with { Crypto = [.. m.Crypto.Where(c => Srtp.FromCrypto(c) is not null)] })] };
         var crypto = localKey is null ? null : Srtp.ToCrypto(1, localKey);
-        if (offer.Answer(Formats, Address, rtp.LocalEndPoint.Port, crypto) is not { } answer || Audio(answer) is not { } chosen) return null;
+        if (offer.Answer(Formats, Address, rtp.LocalEndPoint.Port, crypto) is not { } answer) return null;
+        // 答えは申し出と同じ並びで、選んだ m= だけ Port が 0 でない
+        var index = answer.Media.ToList().FindIndex(m => m.Port != 0);
+        var (offered, chosen) = (offer.Media[index], answer.Media[index]);
         SrtpKey? sendKey = null, receiveKey = null;
         if (localKey is not null)
         {
@@ -68,24 +76,43 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
         return (answer with { SessionId = sessionId, Version = ++version }).Format();
     }
 
+    /// <summary>今の設定。同じなら RTP には渡し直さない (re-INVITE でコーデックの状態と SRTP の数を崩さない)</summary>
+    Settings? current;
+
+    sealed record Settings(IPEndPoint Remote, int PayloadType, string Codec, int? Dtmf, SrtpKey? Send, SrtpKey? Receive)
+    {
+        public bool Same(Settings o) => Remote.Equals(o.Remote) && PayloadType == o.PayloadType && Codec.Equals(o.Codec, StringComparison.OrdinalIgnoreCase)
+            && Dtmf == o.Dtmf && SameKey(Send, o.Send) && SameKey(Receive, o.Receive);
+
+        static bool SameKey(SrtpKey? a, SrtpKey? b) =>
+            a is null ? b is null : b is not null && a.Suite == b.Suite && a.MasterKey.AsSpan().SequenceEqual(b.MasterKey) && a.MasterSalt.AsSpan().SequenceEqual(b.MasterSalt);
+    }
+
     bool Configure(string remoteAddress, int remotePort, IReadOnlyList<PayloadFormat> formats, SrtpKey? sendKey, SrtpKey? receiveKey)
     {
         if (!IPAddress.TryParse(remoteAddress, out var ip)) return false;
-        if (formats.FirstOrDefault(f => !IsTelephoneEvent(f)) is not { } format || AudioCodecs.Create(format.Name) is not { } codec) return false;
+        if (formats.FirstOrDefault(f => !IsTelephoneEvent(f)) is not { } format) return false;
         var dtmf = formats.FirstOrDefault(f => IsTelephoneEvent(f) && f.ClockRate == format.ClockRate);
-        rtp.Configure(new RtpParameters(new IPEndPoint(ip, remotePort), format.PayloadType, codec, dtmf?.PayloadType, sendKey, receiveKey));
+        // 保留の古い書き方 (c=0.0.0.0) は送り先を変えない
+        var remote = ip.Equals(IPAddress.Any) && current is not null ? current.Remote : new IPEndPoint(ip, remotePort);
+        var next = new Settings(remote, format.PayloadType, format.Name, dtmf?.PayloadType, sendKey, receiveKey);
+        if (current?.Same(next) == true) return true;
+        if (AudioCodecs.Create(format.Name) is not { } codec) return false;
+        try
+        {
+            rtp.Configure(new RtpParameters(remote, format.PayloadType, codec, dtmf?.PayloadType, sendKey, receiveKey));
+        }
+        catch
+        {
+            // 受け取られなかったコーデックはこちらで閉じる
+            codec.Dispose();
+            throw;
+        }
+        current = next;
         return true;
     }
 
     static bool IsTelephoneEvent(PayloadFormat f) => f.Name.Equals(TelephoneEvent, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>音の m= (断っていないもの)。SRTP の側は RTP/SAVP と、読める a=crypto があるものだけ</summary>
-    MediaDescription? Audio(SessionDescription session) =>
-        session.Media.FirstOrDefault(m => m.Kind == "audio" && m.Port != 0) is { } media
-        && media.Protocol.Equals(Protocol, StringComparison.OrdinalIgnoreCase)
-        && (!secure || media.Crypto?.Any(c => Srtp.FromCrypto(c) is not null) == true)
-            ? media
-            : null;
 
     static SessionDescription? Read(string sdp)
     {

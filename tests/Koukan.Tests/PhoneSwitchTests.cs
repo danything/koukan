@@ -108,15 +108,43 @@ public sealed class PhoneSwitchTests
         Assert.AreEqual(new IPEndPoint(IPAddress.Parse("198.51.100.7"), 4002), phoneRtp.Parameters!.Remote);
         Assert.AreEqual("opus", phoneRtp.Parameters.Codec.Info.Name);
         Assert.IsNotNull(phoneRtp.Parameters.ReceiveKey);
+        Assert.AreSequenceEqual(Convert.FromBase64String(offer.Media[0].Crypto![0].KeyParams)[..16], phoneRtp.Parameters.SendKey!.MasterKey);
         Assert.AreEqual(phoneRtp.Level, await trunkRtp.Sent.Reader.ReadAsync(Ct));
         Assert.AreEqual(trunkRtp.Level, await phoneRtp.Sent.Reader.ReadAsync(Ct));
         // DTMF も渡す
         phoneRtp.DtmfIn.Writer.TryWrite(new('5', TimeSpan.FromMilliseconds(100)));
         Assert.AreEqual('5', await trunkRtp.DtmfSent.Reader.ReadAsync(Ct));
 
+        // 保留 (re-INVITE) の答えには、出た相手 (外) に見せた住所を書く
+        outsideDialog.Raise(new SipReoffered(PhoneOffer().Replace("a=sendrecv", "a=sendonly", StringComparison.Ordinal)));
+        var (reanswer, resdp) = await outsideDialog.NextAsync(Ct);
+        Assert.AreEqual("reanswer", reanswer);
+        var re = SessionDescription.Parse(resdp!);
+        Assert.AreEqual("203.0.113.10", re.Media[0].Address ?? re.Address);
+
         // Asterisk が切ったら内線も切る
         trunk.Raise(new SipEnded(SipEndReason.RemoteHangUp));
         Assert.AreEqual("hangup", (await outsideDialog.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task CANCELと行き違いに出た登録先も切る()
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (first, firstDialog) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        var (second, secondDialog) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        secondDialog.AnswerOnCancel = PhoneAnswer(second.Sdp);
+        firstDialog.Raise(new SipAnswered(PhoneAnswer(first.Sdp)));
+        Assert.AreEqual("accept", (await trunk.NextAsync(Ct)).Action);
+        // 1 度目は呼び出しを止め (CANCEL)、出ていたと分かったらもう 1 度切る (BYE)
+        Assert.AreEqual("hangup", (await secondDialog.NextAsync(Ct)).Action);
+        Assert.AreEqual("hangup", (await secondDialog.NextAsync(Ct)).Action);
+        trunk.Raise(new SipEnded(SipEndReason.RemoteHangUp));
+        Assert.AreEqual("hangup", (await firstDialog.NextAsync(Ct)).Action);
     }
 
     [TestMethod]
@@ -145,6 +173,24 @@ public sealed class PhoneSwitchTests
         first.Raise(new SipEnded(SipEndReason.Rejected, 486));
         second.Raise(new SipEnded(SipEndReason.Rejected, 480));
         Assert.AreEqual("reject 486", (await trunk.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
+    public async Task つながりの切れた登録先は飛ばし全部だめなら480()
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
+        rig.Ua.Unreachable.Add(new IPEndPoint(IPAddress.Parse("198.51.100.7"), 5061));
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (invite, _) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        Assert.AreEqual("sip:201@192.168.1.20:5061;transport=tls", invite.RequestUri);
+
+        rig.Ua.Unreachable.Add(new IPEndPoint(IPAddress.Parse("192.168.1.20"), 5061));
+        var again = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(again, Ct);
+        Assert.AreEqual("reject 480", (await again.NextAsync(Ct)).Action);
     }
 
     [TestMethod]
@@ -190,6 +236,8 @@ public sealed class PhoneSwitchTests
         var phoneRtp = rig.Opened(IPAddress.Any);
         Assert.AreSequenceEqual(Convert.FromBase64String(PhoneKey)[..16], phoneRtp.Parameters!.ReceiveKey!.MasterKey);
         Assert.AreEqual(101, phoneRtp.Parameters.DtmfPayloadType);
+        // 送るのはこちらの答えの鍵
+        Assert.AreSequenceEqual(Convert.FromBase64String(a.Media[0].Crypto![0].KeyParams)[..16], phoneRtp.Parameters.SendKey!.MasterKey);
 
         // 内線が保留 (re-INVITE) にしても答える
         phone.Raise(new SipReoffered(PhoneOffer().Replace("a=sendrecv", "a=sendonly", StringComparison.Ordinal)));
@@ -216,11 +264,12 @@ public sealed class PhoneSwitchTests
     {
         await using var rig = new Rig();
         await rig.StartAsync(Ct);
-        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("192.168.1.20"), 40000), "c1"), "201", "0101234567", PhoneOffer());
+        var phone = new FakeDialog(new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse("192.168.1.20"), 40000), "c1"), "201", "*31#0101234567", PhoneOffer());
         await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
-        var (_, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        trunk.Raise(new SipEnded(SipEndReason.Rejected, 603));
-        Assert.AreEqual("reject 603", (await phone.NextAsync(Ct)).Action);
+        var (invite, trunk) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        Assert.AreEqual("sip:*31%230101234567@127.0.0.1:5060", invite.RequestUri);
+        trunk.Raise(new SipEnded(SipEndReason.Rejected, 404));
+        Assert.AreEqual("reject 404", (await phone.NextAsync(Ct)).Action);
     }
 }
 
