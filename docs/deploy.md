@@ -7,8 +7,8 @@
 1. namespace を作り、PSA を `privileged` にする (`hostNetwork`)
 2. IdP (Entra ID) にアプリを登録する (gitops の Pulumi で)。戻り先は `<publicUrl>/login/callback`。アプリのロール `user` (`oidc.role`) を作り、使う人に割り当てる
 3. DNS に画面の名前と、内線が引く SIP の名前を足す。SIP の名前は CDN を通さず、`sip.externalAddress` (HGW の静的 IP マスカレードの住所) を指す
-4. Secret `koukan` と `koukan-sip` を作り、暗号化して gitops に置く (キーは chart の README)。TLS の証明書は `tls.certificate.enabled` で cert-manager に取らせる (`dnsNames` は 3 の SIP の名前)
-5. HGW の画面で koukan の内線を作る ([HGW](hgw.md))
+4. HGW の画面で koukan の内線を作る ([HGW](hgw.md))
+5. Secret `koukan` と `koukan-sip` を作り、暗号化して gitops に置く (キーは chart の README)。TLS の証明書は `tls.certificate.enabled` で cert-manager に取らせる (`dnsNames` は 3 の SIP の名前)
 6. chart の Application を置く。版は固定する。values は [chart の README](../charts/koukan/README.md#values)
 7. ノードの防火壁と HGW のポートを開ける ([chart の README](../charts/koukan/README.md#動かす前に))
 8. 戻せるように、`data` と `spool` の PVC のバックアップ (VolSync など) を置く
