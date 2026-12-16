@@ -1,0 +1,66 @@
+using System.Globalization;
+
+namespace Koukan.Sip;
+
+/// <summary>セッションタイマ (RFC 4028) のヘッダーの読み書き。動かすのは <see cref="SipDialog"/></summary>
+internal static class SipSessionTimer
+{
+    /// <summary>こちらから求める間隔 (秒。RFC 4028 の 4 章の勧め)</summary>
+    public const int DefaultInterval = 1800;
+
+    /// <summary>受ける間隔の下限 (秒。RFC 4028 の 4 章)</summary>
+    public const int MinSE = 90;
+
+    /// <summary>Supported か Require に timer がある</summary>
+    public static bool Supports(SipMessage m) =>
+        m.Headers.GetAll("Supported").Concat(m.Headers.GetAll("Require")).SelectMany(SipSyntax.SplitList)
+            .Any(t => t.Equals("timer", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Session-Expires の間隔と refresher (uac・uas。無ければ null)。無いか読めなければ null</summary>
+    public static (int Interval, string? Refresher)? Parse(SipMessage m)
+    {
+        var value = m.Headers.Get("Session-Expires") ?? m.Headers.Get("x");
+        if (value is null) return null;
+        var parts = value.Split(';', StringSplitOptions.TrimEntries);
+        if (!int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var interval) || interval <= 0) return null;
+        var refresher = parts.Skip(1).Select(p => p.Split('=', 2, StringSplitOptions.TrimEntries))
+            .FirstOrDefault(p => p.Length == 2 && p[0].Equals("refresher", StringComparison.OrdinalIgnoreCase))?[1].ToLowerInvariant();
+        return (interval, refresher is "uac" or "uas" ? refresher : null);
+    }
+
+    /// <summary>間隔が下限より短い要求への 422 (Min-SE を付ける)。短くなければ null</summary>
+    public static SipMessage? TooBrief(SipMessage request)
+    {
+        if (Parse(request) is not { Interval: < MinSE }) return null;
+        var r = SipBuild.Response(request, 422);
+        r.Headers.Add("Min-SE", MinSE.ToString(CultureInfo.InvariantCulture));
+        return r;
+    }
+
+    /// <summary>
+    /// 届いた要求 (INVITE・re-INVITE・UPDATE) への 2xx にタイマのヘッダーを付ける (RFC 4028 の 9 章)。
+    /// 相手が timer を持たなければ何もせず null。refresher は要求のものに従い、無ければ相手 (uac)。こちらが refresher なら LocalRefresh
+    /// </summary>
+    public static (int Interval, bool LocalRefresh)? Answer(SipMessage request, SipMessage ok)
+    {
+        if (!Supports(request)) return null;
+        var asked = Parse(request);
+        var interval = asked?.Interval ?? DefaultInterval;
+        var refresher = asked?.Refresher ?? "uac";
+        ok.Headers.Add("Session-Expires", $"{interval.ToString(CultureInfo.InvariantCulture)};refresher={refresher}");
+        ok.Headers.Add("Supported", "timer");
+        ok.Headers.Add("Require", "timer");
+        return (interval, refresher == "uas");
+    }
+
+    /// <summary>こちらが送る要求 (INVITE・更新の UPDATE) に付ける</summary>
+    public static void Offer(SipMessage request, int interval, bool withRefresher)
+    {
+        request.Headers.Add("Supported", "timer");
+        request.Headers.Add("Session-Expires", interval.ToString(CultureInfo.InvariantCulture) + (withRefresher ? ";refresher=uac" : ""));
+    }
+
+    /// <summary>こちらが送った要求への 2xx から。タイマが無ければ null。refresher が uac (無ければ uac とみなす) ならこちらが更新する</summary>
+    public static (int Interval, bool LocalRefresh)? FromAnswer(SipMessage ok) =>
+        Parse(ok) is { } se ? (se.Interval, se.Refresher != "uas") : null;
+}
