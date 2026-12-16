@@ -41,11 +41,12 @@ RUN curl -fsSL -o asterisk.tar.gz "https://downloads.asterisk.org/pub/telephony/
 # 入れるモジュール。ここに無いものは組まない (chan_sip は 21 で消えている)。
 # OPTIONAL_API はコンパイルの設定。無いと、組まない任意のモジュール (res_statsd など) が必須になる。
 # res_stasis_playback・recording・snoop は使わないが、res_ari_channels と res_ari_bridges が要る。
+# res_pjsip_authenticator_digest (受ける側の認証) も使わないが、無いと要求のたびに警告が出る。
 ARG MODULES="\
  OPTIONAL_API \
  chan_pjsip chan_bridge_media chan_websocket res_websocket_client \
  res_pjproject res_pjsip res_pjsip_session res_pjsip_pubsub res_pjsip_sdp_rtp \
- res_pjsip_outbound_authenticator_digest res_pjsip_outbound_registration \
+ res_pjsip_authenticator_digest res_pjsip_outbound_authenticator_digest res_pjsip_outbound_registration \
  res_pjsip_endpoint_identifier_ip \
  res_pjsip_caller_id res_pjsip_diversion res_pjsip_rfc3326 res_pjsip_dtmf_info res_pjsip_empty_info \
  res_pjsip_nat res_pjsip_acl res_pjsip_logger res_pjsip_header_funcs \
