@@ -9,7 +9,7 @@ public interface IFaxSession : IDisposable
     /// <summary>届いた 1 枚と送る 1 枚 (どちらも <see cref="Codecs.AudioFrame.Samples"/> 標本)</summary>
     void Process(ReadOnlySpan<short> received, Span<short> transmit);
 
-    /// <summary>T.30 の手順が終わったら結果 (相手が切ったときは、その時点の結果)</summary>
+    /// <summary>T.30 の手順が終わったら結果。相手が切ったら Dispose し、その時点の結果で終える</summary>
     Task<FaxResult> Completed { get; }
 }
 
@@ -20,15 +20,16 @@ public sealed record FaxOptions(string TiffPath, bool Sending, string? LocalIden
 
 /// <param name="Success">全ページを送れた・受けた</param>
 /// <param name="Pages">送れた・受けたページの数</param>
-/// <param name="Code">T.30 の完了コード (spandsp の <c>T30_ERR_*</c>。0 が成功)</param>
-/// <param name="Message">完了コードの説明 (spandsp の t30_completion_code_to_str)</param>
+/// <param name="Code">T.30 の完了コード (spandsp の <c>T30_ERR_*</c>。0 が成功。説明は <see cref="T30.Describe"/>)</param>
 /// <param name="RemoteIdent">相手の端末の ID。無ければ null</param>
-public sealed record FaxResult(bool Success, int Pages, int Code, string Message, string? RemoteIdent);
+public sealed record FaxResult(bool Success, int Pages, int Code, string? RemoteIdent);
 
 /// <summary>FAX を作る</summary>
 public interface IFaxSessionFactory
 {
     IFaxSession Create(FaxOptions options);
+
+    IFaxToneDetector CreateToneDetector();
 }
 
 /// <summary>着信の音から FAX の CNG (1100 Hz) を聞き分ける (spandsp の modem_connect_tones。段階 4)</summary>

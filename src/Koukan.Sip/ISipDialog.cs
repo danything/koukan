@@ -4,7 +4,7 @@ namespace Koukan.Sip;
 
 /// <summary>
 /// SIP の UA (トランザクションとダイアログを持つ)。通話の制御はここと <see cref="IRegistrar"/> だけを使う。
-/// SDP は文字列のまま渡す (読むのは Koukan.Sdp)
+/// SDP は文字列のまま渡す (読むのは Koukan.Sdp)。HGW への登録と、INVITE の 401・407 に答える認証は段階 4 で足す
 /// </summary>
 public interface ISipUserAgent
 {
@@ -37,7 +37,7 @@ public interface ISipDialog : IAsyncDisposable
 
     SipPeer Peer { get; }
 
-    /// <summary>相手の SDP (着信の INVITE の申し出)。無ければ null。発信の答えは <see cref="SipAnswered"/> で来る</summary>
+    /// <summary>着信: INVITE の申し出 (SDP の無い INVITE は UA が 488 で断るので、着信では null にならない)。発信: null (答えは <see cref="SipAnswered"/>)</summary>
     string? RemoteSdp { get; }
 
     ChannelReader<SipDialogEvent> Events { get; }

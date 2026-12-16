@@ -45,8 +45,8 @@ RUN lib="/usr/lib/$(gcc -dumpmachine)" \
       case "$(basename "$so")" in \
         libc.so.*|libm.so.*|ld-linux*|libgcc_s.so.*|libopus.so.*|libtiff.so.*|libspandsp.so.*) ;; \
         *) cp -L "$so" "/out/rootfs$lib/" \
-           && pkg="$(dpkg -S "$so" | head -n1 | cut -d: -f1)" \
-           && mkdir -p "/out/licenses/$pkg" && cp "/usr/share/doc/$pkg/copyright" "/out/licenses/$pkg/" ;; \
+           && pkg="$(dpkg -S "$(readlink -f "$so")" | head -n1 | cut -d: -f1)" && [ -n "$pkg" ] \
+           && mkdir -p "/out/licenses/$pkg" && cp "/usr/share/doc/$pkg/copyright" "/out/licenses/$pkg/" || exit 1 ;; \
       esac; \
     done \
  && strip --strip-unneeded /out/rootfs$lib/*.so* \

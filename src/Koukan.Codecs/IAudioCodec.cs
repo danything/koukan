@@ -16,7 +16,7 @@ public interface IAudioCodec : IDisposable
 
     /// <summary>
     /// 欠けた 1 枚 (<see cref="AudioFrame.Samples"/> 標本) を埋める。<paramref name="next"/> は欠けの次に届いたパケット (無ければ空)。
-    /// Opus は次のパケットの FEC か PLC で埋め、ほかは無音で埋める
+    /// Opus は次のパケットの FEC か PLC で埋め、ほかは無音で埋める。next はこの後に Decode する
     /// </summary>
     void Conceal(ReadOnlySpan<byte> next, Span<short> frame);
 }
@@ -29,9 +29,6 @@ public interface IAudioCodec : IDisposable
 /// <param name="Fmtp">a=fmtp の値。無ければ null</param>
 public sealed record CodecInfo(string Name, int ClockRate, int Channels, int? StaticPayloadType, string? Fmtp)
 {
-    /// <summary>a=rtpmap の値 (ペイロード型の後ろ)</summary>
-    public string Rtpmap => Channels == 1 ? $"{Name}/{ClockRate}" : $"{Name}/{ClockRate}/{Channels}";
-
     /// <summary>1 枚 (20 ms) ごとに RTP の timestamp を進める量</summary>
     public int TimestampStep => ClockRate * AudioFrame.Milliseconds / 1000;
 }

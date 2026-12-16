@@ -13,3 +13,13 @@ public interface IRegistrar
 /// <param name="Uri">Contact の URI (INVITE の Request-URI にする)</param>
 /// <param name="Peer">登録が届いたつながり (INVITE はここへ送る)</param>
 public sealed record SipContact(string Extension, string Uri, SipPeer Peer, DateTimeOffset Expires);
+
+/// <summary>内線の資格。Koukan (設定と秘密を持つ側) が作り、登録と INVITE の認証に使う</summary>
+public interface ISipCredentials
+{
+    /// <summary>ダイジェスト認証のパスワード。知らない内線なら null</summary>
+    string? Password(string extension);
+
+    /// <summary>自前の CA で確かめ済みのクライアント証明書が、どの内線のものか。どれでもなければ null</summary>
+    string? ExtensionOf(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate);
+}

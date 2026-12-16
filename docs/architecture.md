@@ -109,7 +109,7 @@ RTP と音の扱い:
 | コーデック | 標本化 | Groundwire | 決め手 |
 |---|---|---|---|
 | Opus | 8〜48 kHz | ○ | 新しい。携帯の網でも欠けに強い (FEC・PLC)。ビットレートを下げられる |
-| G.722 | 16 kHz | ○ | 広帯域で軽い。欠けに弱い |
+| G.722 | 16 kHz | ○ | 広帯域で軽い。欠けに弱い。koukan は音を 8 kHz で回す (段階 3〜4 の作り) ので、広帯域にはならない |
 | G.711 μ-law | 8 kHz | ○ | HGW と同じ。変換が要らない。帯域を食う |
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と Asterisk が持たない |
 | G.729・iLBC・GSM・Codec 2 | 8 kHz | ○ (G.729 は有料) | 狭帯域で、Opus より劣る |
@@ -143,7 +143,7 @@ RTP と音の扱い:
 | Koukan.Fax | `IFaxSession`・`IFaxToneDetector` (spandsp の T.30) | Codecs |
 | Koukan | 通話の制御 (上をつなぐ)、ARI、画面 | 全部 |
 
-- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読む Codecs と Fax のテストは Dockerfile の `test` の段で流す (CI は check.yml の `native`)
+- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読む Codecs と Fax のテストは Dockerfile の `test` の段で流す (CI は check.yml の `build`)
 - Dockerfile・`Koukan.slnx`・csproj・check.yml は Codecs を持つ者が直す。ほかの部品の者は、要るものを PR に書いて頼む
 
 段階 3 の Asterisk とのつなぎ: koukan は内線の SIP (TLS の 5061・SRTP) と登録を持ち、Asterisk は HGW・FAX・ARI の着信の流れを持ったままにする。間は localhost の SIP トランク (UDP・G.711 μ-law・認証なし、127.0.0.1 からだけ受ける。2 つの Pod は同じノードの `hostNetwork`) にする。着信は ARI が内線を `PJSIP/<内線>@koukan` で呼び、koukan が登録先へ INVITE を出して音を変換する。内線からの発信は、koukan が Asterisk の `from-ext` へ INVITE を出す (010 などを断る決まりはそのまま)。Asterisk の着信の流れと留守電を変えずに済み、トランクの SIP は段階 4 で HGW に向けるものと同じコードになる (ARI の外部メディアで渡すと、内線ごとに WebSocket と間合いの扱いが要る)。Asterisk は 5061 を手放し、RTP のポートの範囲は koukan と重ねない。
@@ -221,7 +221,7 @@ RTP と音の扱い:
 
 T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
-spandsp・libopus と、spandsp が要る libtiff 4.7.2 は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。
+spandsp・libopus と、spandsp が要る libtiff は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (Asterisk の `collect.sh` と同じやり方。build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。
 
 ## 使わないもの
 

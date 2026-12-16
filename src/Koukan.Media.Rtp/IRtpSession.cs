@@ -35,8 +35,8 @@ public interface IRtpSession : IAsyncDisposable
 /// <summary>SDP の申し出と答えから通話の制御が作る</summary>
 /// <param name="Remote">相手の住所とポート (届いたら届いた住所に替える)</param>
 /// <param name="PayloadType">音のペイロード型</param>
-/// <param name="Codec">音のコーデック (セッションが Dispose する)</param>
-/// <param name="DtmfPayloadType">telephone-event のペイロード型。相手が持たなければ null</param>
+/// <param name="Codec">音のコーデック (セッションが持ち、替えたら前のものを Dispose する)</param>
+/// <param name="DtmfPayloadType">telephone-event のペイロード型 (時計は音と同じもので申し出る)。相手が持たなければ null</param>
 /// <param name="SendKey">送る SRTP の鍵 (こちらの a=crypto)。RTP/AVP なら null</param>
 /// <param name="ReceiveKey">受ける SRTP の鍵 (相手の a=crypto)。RTP/AVP なら null</param>
 public sealed record RtpParameters(IPEndPoint Remote, int PayloadType, IAudioCodec Codec, int? DtmfPayloadType, SrtpKey? SendKey, SrtpKey? ReceiveKey);

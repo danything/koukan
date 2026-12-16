@@ -90,13 +90,10 @@ public sealed class CodecTests
     }
 
     [TestMethod]
-    public void rtpmapとtimestampの進み()
+    public void timestampの進み()
     {
-        Assert.AreEqual("opus/48000/2", OpusCodec.Codec.Rtpmap);
         Assert.AreEqual(960, OpusCodec.Codec.TimestampStep);
-        Assert.AreEqual("G722/8000", G722Codec.Codec.Rtpmap);
         Assert.AreEqual(160, G722Codec.Codec.TimestampStep);
-        Assert.AreEqual("PCMU/8000", UlawCodec.Codec.Rtpmap);
         Assert.IsNull(AudioCodecs.Create("PCMA"));
     }
 
