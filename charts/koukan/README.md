@@ -1,6 +1,6 @@
 # koukan の Helm chart
 
-koukan と Asterisk を別の Deployment で動かす。形は [設計](../../docs/architecture.md) の「構成」と「出すときにすること」。
+koukan と Asterisk を別の Deployment で動かす。形は [設計](../../docs/architecture.md) の「構成」。
 
 ```sh
 helm install koukan oci://ghcr.io/danything/charts/koukan -n koukan -f values.yaml
