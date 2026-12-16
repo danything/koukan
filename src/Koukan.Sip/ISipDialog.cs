@@ -15,7 +15,7 @@ public interface ISipUserAgent
     ValueTask<ISipDialog> InviteAsync(SipInvite invite, CancellationToken ct);
 }
 
-/// <param name="RequestUri">相手 (内線なら <see cref="SipContact.Uri"/>、Asterisk なら sip:番号@住所)</param>
+/// <param name="RequestUri">相手 (内線なら <see cref="SipContact.Uri"/>、HGW なら sip:番号@住所)</param>
 /// <param name="To">送り先</param>
 /// <param name="FromUser">From のユーザー (かけた人の番号)</param>
 /// <param name="FromDisplayName">From の表示名。無ければ null</param>

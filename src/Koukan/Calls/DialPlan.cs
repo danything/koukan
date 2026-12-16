@@ -33,7 +33,7 @@ public static partial class DialPlan
     [GeneratedRegex("^(18[46])?(00|010|0570|0990)")]
     private static partial Regex Blocked();
 
-    /// <summary>0 の次が 1〜9 で 4 桁以上か、1 から始まる 3 桁以上 (Asterisk の _0[1-9]X. と _1X.)</summary>
+    /// <summary>0 の次が 1〜9 で 4 桁以上か、1 から始まる 3 桁以上</summary>
     [GeneratedRegex(@"^(0[1-9][0-9]{2,}|1[0-9]{2,})\z")]
     private static partial Regex Outside();
 

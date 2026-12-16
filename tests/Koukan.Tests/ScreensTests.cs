@@ -62,7 +62,7 @@ public sealed class ScreensTests
         Assert.Contains("<a class=\"item\" href=\"/fax/out.1.pdf\">", fax);
         Assert.Contains("<span>0312345678 へ</span>", fax);
         Assert.Contains("10:07・送信 (2 枚)", fax);
-        // Asterisk の英語は出さず、短い日本語にする
+        // 前の履歴に残る Asterisk の英語も出さず、短い日本語にする
         Assert.Contains("送れず (途中で切れた)", fax);
         Assert.DoesNotContain("remote channel hungup", fax);
         Assert.Contains("<a class=\"button\" href=\"/fax/send\">FAX を送る</a>", fax);

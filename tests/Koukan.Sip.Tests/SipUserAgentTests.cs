@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Koukan.Sip.Tests;
 
-/// <summary>偽の相手 (Asterisk のトランクと内線) と UA のやりとり</summary>
+/// <summary>偽の相手 (HGW と内線) と UA のやりとり</summary>
 [TestClass]
 public sealed class SipUserAgentTests
 {
@@ -16,7 +16,7 @@ public sealed class SipUserAgentTests
             Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Slow);
         }
 
-        /// <summary>Asterisk (UDP)</summary>
+        /// <summary>HGW (UDP)</summary>
         public FakeTransport Trunk { get; } = new(SipTransportKind.Udp);
 
         /// <summary>内線 201 (TLS)</summary>
@@ -42,7 +42,7 @@ public sealed class SipUserAgentTests
         m.Headers.Add("Max-Forwards", "70");
         m.Headers.Add("From", "\"Taro\" <sip:0312345678@192.0.2.10>;tag=as1");
         m.Headers.Add("To", "<sip:201@127.0.0.1>");
-        m.Headers.Add("Contact", "<sip:asterisk@192.0.2.10:5060>");
+        m.Headers.Add("Contact", "<sip:hgw@192.0.2.10:5060>");
         m.Headers.Add("Call-ID", callId);
         m.Headers.Add("CSeq", "102 INVITE");
         if (sdp is not null)
@@ -217,7 +217,7 @@ public sealed class SipUserAgentTests
         await d.HangUpAsync(default);
         SipMessage bye;
         do bye = await h.Trunk.NextAsync(); while (bye.Method != "BYE");
-        Assert.AreEqual("sip:asterisk@192.0.2.10:5060", bye.RequestUri);
+        Assert.AreEqual("sip:hgw@192.0.2.10:5060", bye.RequestUri);
     }
 
     /// <summary>その CSeq への最終の応答 (前の 2xx の再送などは読み飛ばす)</summary>
@@ -291,7 +291,7 @@ public sealed class SipUserAgentTests
         Assert.AreEqual(new SipEnded(SipEndReason.Failed), await NextEventAsync(d));
         SipMessage m;
         do m = await h.Trunk.NextAsync(); while (m.Method != "BYE");
-        Assert.AreEqual("sip:asterisk@192.0.2.10:5060", m.RequestUri);
+        Assert.AreEqual("sip:hgw@192.0.2.10:5060", m.RequestUri);
     }
 
     static async Task<(SipUserAgent Ua, ISipDialog Dialog, SipMessage Invite)> CallPhoneAsync(Harness h)
