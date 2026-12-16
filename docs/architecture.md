@@ -73,7 +73,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 モデルは koukan のイメージに入れず、取ってくるコードも持たない。`ghcr.io/danything/koukan-models` (`models/Dockerfile`、このリポジトリの CI で組む。中身はモデルとライセンスのファイルだけで 200 MB ほど。版と sha256 は Dockerfile で固定) を、chart が Pod に image volume (読むだけ。Kubernetes 1.35 から既定で使える) で `/models` に付ける。digest は koukan と同じく chart.yml が出すときに書く。values で外せる。`/models` が無いときは文字起こしをせず、順番待ちにも入れず、Push も待たない (NULL のまま残り、付けた後の起動で入れ直す)。
 
-合成の音と紙で測った (VOICEVOX の声を 300〜3400 Hz・μ-law にしたもの。手書き風のフォントで書いた紙と縦書きの枠のある紙もある。Ryzen 5 5600X。CER は句読点と空白を除き、数字の書き方の違いを揃えた値。OCR は RapidOCR (Python) で、下の依存の表の ONNX を動かして測った):
+合成の音 (VOICEVOX の声を電話の音にしたもの) と紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 は RapidOCR で動かした):
 
 | | 留守電 63 秒 (雑音あり) | 留守電 146 秒 (男声) | かかった時間 (146 秒) | メモリ |
 |---|---|---|---|---|
@@ -96,7 +96,9 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 - 開けるのは SIP の TLS (5061/TCP) と内線の RTP (`RTP_PORTS`、既定 10000〜10039/UDP) だけ
 - IPv4 は PPPoE (HGW の静的 IP マスカレード) か固定 IP が要る。DS-Lite では開けられず、MAP-E では割り当てのポートだけ (5061 はまず入らない)
-- PBX の内線のパスワードは長いランダムにし、外線への発信は内線ごとに許す (家の電話なので、ひな形では 4 台とも許す。守りは、回線の側で国際電話を止めること (国際電話の利用休止の申し込み。光コラボは契約先へ)、長いパスワード、00・010・0570・0990 を 184・186 付きも断ること)。締め出し: ダイジェスト認証に 10 分で 5 回失敗したクライアント証明書は、1 時間受け付けない (`SipBans`。緊急通報は内線の証明書だけで通す)。住所では数えない (SIPIS や CGNAT の共有の住所を他人が締め出せないように)
+- 内線のパスワードは長いランダムにする。外線への発信は内線ごとに許す (ひな形では 4 台とも許す)
+- 00・010・0570・0990 へは 184・186 付きでもかけさせない。回線の側でも国際電話を止める (国際電話の利用休止。光コラボは契約先に申し込む)
+- 締め出し: ダイジェスト認証に 10 分で 5 回失敗したクライアント証明書は、1 時間受け付けない (`SipBans`。緊急通報は内線の証明書だけで通す)。住所では数えない (SIPIS や CGNAT の共有の住所を他人が締め出せないように)
 - SIP の TLS の証明書はクラスタの cert-manager (Let's Encrypt) で取る。RTP は SRTP だけ受ける
 - 内線の TLS はクライアント証明書 (自前の CA で内線ごとに出す) も求め、無いものはパスワードを試す前に切る。digest は残す。Groundwire へはアカウントの XML の `clientCertificates` (PEM の証明書と鍵) で入れ、SIPIS も同じ証明書でつなぐので鍵は Acrobits にも渡る ([Acrobits の説明](https://doc.acrobits.net/cloudsoftphone/account/))。.NET は `SslStream` の `ClientCertificateRequired` と、自前の CA だけを信じる `X509Chain` で足りる。Groundwire で通るかは実機で確かめる
 - 画面 (PWA と Web Push) は Gateway API の HTTPRoute (HTTPS) で外に出す。iPhone はホーム画面に入れた PWA にだけ通知が届く (iOS 16.4 から)
@@ -126,8 +128,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 ## 置き換えの段階
 
-- 段階 0〜3: Asterisk から少しずつ koukan に移した
-- 段階 4 (今): Asterisk を外し、koukan だけで HGW と話す
+- 段階 4 (今): Asterisk を外し、koukan だけで HGW と話す (段階 0〜3 で少しずつ移した)
 - 段階 5: HGW を通さず、ひかり電話に直接つなぐ (ONU の先で NTT の技術的条件に合わせる)。NTT の適合検査を受ける ([下](#段階-5-ひかり電話に直接つなぐ))
 
 段階は順に進め、それぞれ手元で通して確かめてから出す。前の段階のための設定やコードは残さない (戻すときは git revert)。段階 5 の `LINE` だけは、HGW を外すまでの例外。
@@ -229,7 +230,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 - 状態を変える要求 (POST など) は `PUBLIC_URL` の origin からだけ受ける
 - 外から来た文字 (URL の id・SIP の Call-ID や Contact・相手の返した理由・IdP の失敗の文・例外の文・子の stderr) は `LogText.Safe` を通してからログに出す (改行と制御文字を `\uXXXX` にし、行を偽らせない)
 - Web Push: VAPID の鍵は初めて使うときに作って DB に置く (環境変数にしない。DB を失えば購読も消えるので、鍵だけ残しても意味が無い)。知らせるのは留守電と FAX だけ。iPhone はホーム画面に入れた PWA で購読する。購読の送り先はブラウザが決めるので、Push のサービスの一覧で絞らない (https だけ・リダイレクトは追わない)。ログインした人はサーバーから好きな https の URL へ送らせられるが、使うのは家の者だけなので受け入れる
-- 画面のスクリプト (service worker の `sw.js` と、購読と FAX を送るフォームの `app.js`) は素の JS にする。2 つで 120 行ほどで、TypeScript にすると tsc を取ってきて確かめる仕組み (noren で csproj に 80 行ほど) のほうが大きい
+- 画面のスクリプト (service worker の `sw.js` と、購読と FAX を送るフォームの `app.js`) は素の JS にする。どちらも短く、TypeScript にすると tsc を取ってきて確かめる仕組み (noren で csproj に 80 行ほど) のほうが大きい
 - 画面は履歴・留守電 (その場で聞ける)・FAX (PDF で開く。送ったものも状態と並べる)・FAX を送るフォーム・設定 (この端末への通知のスイッチとログアウト)。見た目は denpa の [docs/design.md](https://github.com/danything/denpa/blob/main/docs/design.md) に合わせ、狭い画面はナビを下のタブにする。WAV と TIFF は `SPOOL_DIR` から、履歴にある着信のものだけ出す。FAX の PDF は開くたびに作る (符号を包み直すだけで軽いので、取っておかない)
 
 ## 依存
@@ -253,12 +254,12 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | G.711・DTMF | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
 | 揺らぎの吸収 | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
 | FAX の信号処理 (T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
-| 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼ぶ (認識と VAD の 15 個ほど)。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。モデルは ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0、170 MB) と silero VAD (MIT、0.6 MB) | whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上の表)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。自前は ONNX Runtime の上に特徴量と復号を書くことになり、sherpa-onnx の C API と同じものを持つだけ |
+| 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼ぶ (認識と VAD の 15 個ほど)。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。aarch64 は no-tts の配布物が無く、GPL-3.0 の espeak-ng が中に入るので、arm64 のイメージは配らない。モデルは ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0、170 MB) と silero VAD (MIT、0.6 MB) | whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上の表)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。自前は ONNX Runtime の上に特徴量と復号を書くことになり、sherpa-onnx の C API と同じものを持つだけ |
 | FAX の文字起こし (OCR) | PP-OCRv6 small (PaddleOCR 3.7 (2026 年 6 月) から、Apache-2.0、★94.5k。RapidOCR が配る ONNX (PaddleOCR の重みを変換したもの、検出と認識で 31 MB)。日本語を含む) を、上の ONNX Runtime の C API (関数表を `delegate* unmanaged` で呼ぶ。12 個ほど) と自前の前後の処理で動かす | Tesseract 5.5.5 (Apache-2.0、★77.9k、2026 年 11 月。表は上。縦書きの枠を読めない)・RapidOCR 3.10.1 (Apache-2.0、★8.8k、2026 年 12 月。Python と OpenCV)・RapidOcrNet (Apache-2.0、★109、4.2.0 は 2026 年 9 月。SkiaSharp を引き込む)・Microsoft.ML.OnnxRuntime (MIT、1.32.0 は 2026 年 11 月。`GetDelegateForFunctionPointer` を使い Native AOT で警告が出る)・NDLOCR-Lite (CC-BY-4.0、★1.5k、2.0.0 は 2026 年 11 月。Python で、試せていない)・YomiToku (非商用)・EasyOCR (Apache-2.0、★30.2k、2024 年 9 月から出ていない)・Azure と Google の OCR (FAX の中身が外に出る)。認識のモデルを自前で作るのは無理 |
 
 T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
-spandsp・libopus と、spandsp と OCR が使う libtiff は koukan の Dockerfile の `native` の段 (sdk の resolute) でソースから組み、`.so` と、ldd で拾った libjpeg を実行のイメージの multiarch の場所に写す (build と実行が同じ Ubuntu なので glibc がそろう)。libtiff は FAX の CCITT だけを使うので、ほかの圧縮 (GPL の jbigkit などを引く) は外して組む。`LibraryImport` は soname (`libopus.so.0`・`libspandsp.so.4`・`libtiff.so.6`) で読み、無ければ落ちる (ほかの実装に切り替える道は持たない)。spandsp は LGPL-2.1 なので、`.so` のまま動的に読み (差し替えられる)、COPYING とソースの tar (5 MB) を `licenses/spandsp/` に入れる (LGPL-2.1 の 6 条)。libopus・libtiff・libjpeg は著作権の表示を `licenses/` に入れる。sherpa-onnx は組まずに配布物を版と sha256 で固定して取り、PDFium と同じくアプリの隣に置く。中の ONNX Runtime とあわせて著作権の表示を `licenses/` に入れる。
+spandsp・libopus・libtiff は Dockerfile の `native` の段でソースから組み、`LibraryImport` が soname で読む。spandsp は LGPL-2.1 なので `.so` のまま読み、ソースの tar も `licenses/` に入れる (組み方とライセンスは Dockerfile)。
 
 ## 使わないもの
 

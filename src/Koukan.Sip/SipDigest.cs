@@ -29,8 +29,6 @@ internal sealed class SipDigest(string realm, TimeProvider time)
 
     readonly byte[] secret = RandomNumberGenerator.GetBytes(32);
 
-    public string Realm => realm;
-
     /// <summary>WWW-Authenticate か Proxy-Authenticate の値</summary>
     public string Challenge(bool stale) =>
         $"Digest realm=\"{realm}\", nonce=\"{Nonce(time.GetUtcNow().ToUnixTimeSeconds())}\", algorithm=MD5, qop=\"auth\"" + (stale ? ", stale=true" : "");

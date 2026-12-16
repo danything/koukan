@@ -7,10 +7,6 @@ internal sealed class SipParams(List<KeyValuePair<string, string?>> items)
 {
     public static readonly SipParams Empty = new([]);
 
-    public IReadOnlyList<KeyValuePair<string, string?>> Items => items;
-
-    public bool Has(string name) => items.Exists(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase));
-
     /// <summary>値。無いか値の無い名前だけなら null</summary>
     public string? Get(string name) =>
         items.Find(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase)).Value;

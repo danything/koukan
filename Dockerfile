@@ -69,6 +69,7 @@ ARG SHERPA_VERSION=2.0.4
 ARG SHERPA_SHA256_X64=dcf27991f0c4becbc631087df6bb7459ebd9a87cbf7d92d5fbd4c77a7ba61293
 ARG SHERPA_SHA256_ARM64=1d2aa0aa974438cca101bb7cbf54995bf305ac0f6992d058f2b3fe29b5c2008c
 ARG ONNXRUNTIME_VERSION=1.28.2
+# aarch64 は no-tts の配布物が無い。shared-cpu-lib は TTS の espeak-ng (GPL-3.0) を中に持つので、arm64 のイメージは手元だけで使い、配らない
 RUN case "$TARGETARCH" in \
       amd64|"") name=linux-x64-shared-no-tts-lib; sha=$SHERPA_SHA256_X64 ;; \
       arm64) name=linux-aarch64-shared-cpu-lib; sha=$SHERPA_SHA256_ARM64 ;; \
@@ -161,10 +162,8 @@ RUN curl -fsSL -o /tmp/sounds.tgz "https://downloads.asterisk.org/pub/telephony/
 FROM ${RUNTIME_IMAGE}
 WORKDIR /usr/src/app
 EXPOSE 8080
-ENV PORT=8080
 # 元のイメージの ASPNETCORE_HTTP_PORTS は使わない (PORT で決める。残すと起動のたびに警告が出る)
 ENV ASPNETCORE_HTTP_PORTS=
-ENV DB_PATH=/usr/src/app/data/koukan.db
 COPY --from=build --chown=1000:1000 /out/data ./data
 # アプリは WORKDIR に直に置く (wwwroot と静的ファイルの目録を、起動したところから読む)
 COPY --from=build /out/app ./
