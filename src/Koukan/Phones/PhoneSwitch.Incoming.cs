@@ -309,12 +309,18 @@ public sealed partial class PhoneSwitch
     {
         try
         {
-            callLog.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             var fax = new FileInfo(Path.Combine(calling.SpoolDir, FaxFile(call.Id)));
             var voicemail = new FileInfo(Path.Combine(calling.SpoolDir, VoicemailFile(call.Id)));
-            if (call.Fax && fax.Exists && fax.Length > 0)
+            var faxed = call.Fax && fax.Exists && fax.Length > 0;
+            string? outcome = null, file = null;
+            if (faxed) (outcome, file) = (Outcomes.Fax, FaxFile(call.Id));
+            // FAX を受けられなくても、録れた声は留守電として残す
+            else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) (outcome, file) = (Outcomes.Voicemail, VoicemailFile(call.Id));
+            else if (call.Fax) outcome = Outcomes.FaxFailed;
+            else if (call.Voicemail) outcome = Outcomes.Missed;
+            callLog.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), outcome, file);
+            if (faxed)
             {
-                callLog.SetOutcome(call.Id, Outcomes.Fax, FaxFile(call.Id));
                 // 留守電の途中で FAX になったなら、録った分は CNG の音なので消す
                 try
                 {
@@ -324,10 +330,6 @@ public sealed partial class PhoneSwitch
                 {
                 }
             }
-            // FAX を受けられなくても、録れた声は留守電として残す
-            else if (call.Voicemail && voicemail.Exists && voicemail.Length >= MinVoicemailBytes) callLog.SetOutcome(call.Id, Outcomes.Voicemail, VoicemailFile(call.Id));
-            else if (call.Fax) callLog.SetOutcome(call.Id, Outcomes.FaxFailed);
-            else if (call.Voicemail) callLog.SetOutcome(call.Id, Outcomes.Missed);
             if (callLog.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
         }
         catch (Exception ex)
