@@ -284,6 +284,8 @@ internal sealed class SipDialog : ISipDialog
                 var left = t.Timeout - Stopwatch.GetElapsedTime(started);
                 if (left <= TimeSpan.Zero)
                 {
+                    // 切った後なら ByeAfterAckAsync が BYE を出す
+                    wait.TrySetResult(false);
                     if (End(SipEndReason.Failed) != State.Ended) SendBye();
                     return;
                 }
