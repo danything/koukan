@@ -8,9 +8,8 @@
   </PropertyGroup>
   <!--
     AOT の実行ファイルを小さくする。22.4 MB → 18.7 MB (.NET 11.0.1、linux-x64)。
-    スタックトレースは型と文だけになる (メソッド名は出ない)。EventSource・Meter・デバッガ・HTTP の trace の伝播は使わない。
-    UseSystemResourceKeys は 0.07 MB しか減らず、.NET の例外の文 (ログと、FAX の送り手に見せる子のプロセスの標準エラー) がキーになるので使わない。
-    シンボルは StripSymbols (既定で true) で外れている
+    スタックトレースのフレームはアドレスだけになる。EventSource・Meter・デバッガ・HTTP の trace の伝播は使わない。
+    UseSystemResourceKeys は例外の文がキーになるので使わない
   -->
   <PropertyGroup>
     <OptimizationPreference>Size</OptimizationPreference>
