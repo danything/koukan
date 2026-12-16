@@ -46,7 +46,7 @@ public sealed record Config
             ? int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : throw new InvalidOperationException($"{name} が正の整数ではありません: {v}")
             : fallback;
         var required = new List<string> { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" };
-        // ARI は 3 つ揃えるか、どれも入れない
+        // ARI は揃えるか、どれも入れない (ARI を使えば内線も受ける)
         if (Get("ARI_URL") is not null) required.AddRange(["ARI_USER", "ARI_PASSWORD", "SIP_ADDRESS"]);
         var missing = required.Where(n => Get(n) is null).ToList();
         if (missing.Count > 0)
