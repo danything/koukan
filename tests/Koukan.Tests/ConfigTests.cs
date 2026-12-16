@@ -1,8 +1,12 @@
+using Koukan.Phones;
+
 namespace Koukan.Tests;
 
 [TestClass]
 public sealed class ConfigTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     static readonly Dictionary<string, string> Full = new()
     {
         ["PUBLIC_URL"] = "https://koukan.example/",
@@ -10,6 +14,27 @@ public sealed class ConfigTests
         ["OIDC_CLIENT_ID"] = "client",
         ["OIDC_CLIENT_SECRET"] = "secret",
     };
+
+    [TestMethod]
+    public void 網から受けた値をファイルで渡し_環境変数が勝つ()
+    {
+        using var temp = new Temp();
+        var path = temp.Path("lease");
+        var lease = new Dhcp.DhcpLease(System.Net.IPAddress.Parse("192.0.2.2"), 30, System.Net.IPAddress.Parse("192.0.2.1"), TimeSpan.FromHours(4), TimeSpan.FromHours(2), TimeSpan.FromHours(3),
+            null, [], [System.Net.IPAddress.Parse("192.0.2.9")], [], "0300000000", [], "ngn.test");
+        LineLease.Write(path, LineDhcp.Values(lease));
+        var env = new Dictionary<string, string>(Full) { ["LINE"] = "ngn", ["NGN_LEASE_FILE"] = path, ["SIP_ADDRESS"] = "192.168.1.10", ["NGN_DOMAIN"] = "override.test" };
+        var read = LineLease.Wait(env.GetValueOrDefault, TestContext.CancellationToken)!;
+        var config = Config.From(n => env.GetValueOrDefault(n) ?? read.Get(n));
+        Assert.AreEqual(System.Net.IPAddress.Parse("192.0.2.2"), config.Phones!.NgnAddress);
+        Assert.AreEqual(System.Net.IPAddress.Parse("192.0.2.9"), config.Phones.HgwAddress);
+        Assert.AreEqual("0300000000", config.Phones.HgwUser);
+        Assert.AreEqual("override.test", config.Phones.NgnDomain);
+        // 改行の入った値は書かない (ほかの行を差し込ませない)
+        Assert.AreEqual("NGN_NUMBER=1\n", LineLease.Format([("NGN_DOMAIN", "a\nNGN_PROXY=192.0.2.66"), ("NGN_NUMBER", "1")]));
+        // LINE=hgw か NGN_LEASE_FILE が無ければ待たない
+        Assert.IsNull(LineLease.Wait(Full.GetValueOrDefault, TestContext.CancellationToken));
+    }
 
     [TestMethod]
     public void 既定の値で読む()

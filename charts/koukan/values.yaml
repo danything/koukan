@@ -89,9 +89,17 @@ sip:
   # 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ。空なら LAN の住所だけ
   externalAddress: ""
 
-# HGW (ひかり電話のホームゲートウェイ)。koukan はこの内線として UDP の 5060 で登録する。パスワードは secrets.sip の hgw-password
+# 外線の形 (LINE)。hgw は HGW の内線、ngn はひかり電話の網に直接 (段階 5。適合検査に合格するまで使わない)
+line: hgw
+
+# line: ngn のとき
+ngn:
+  # 必須。ONU の側の NIC (ノードの名前)。ノードではこの NIC を DHCP 無しで上げておく。line-dhcp のコンテナが住所を付ける
+  interface: ""
+
+# line: hgw のとき。HGW (ひかり電話のホームゲートウェイ)。koukan はこの内線として UDP の 5060 で登録する。パスワードは secrets.sip の hgw-password
 hgw:
-  # 必須。HGW の LAN の住所 (IP)
+  # line: hgw なら必須。HGW の LAN の住所 (IP)
   address: ""
-  # 必須。HGW に設定した内線の番号 (ユーザー)
+  # line: hgw なら必須。HGW に設定した内線の番号 (ユーザー)
   user: ""

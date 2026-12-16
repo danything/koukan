@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Koukan.Dhcp</RootNamespace>
+    <!-- Native AOT とトリムの解析を効かせる (警告はエラー) -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Linux の AF_PACKET と netlink を libc で直に使う -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Koukan.Dhcp.Tests" />
+  </ItemGroup>
+</Project>

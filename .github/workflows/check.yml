@@ -26,7 +26,7 @@ jobs:
       # テスト (MSTest。Microsoft.Testing.Platform の実行ファイル)。
       # libopus と spandsp を使う Koukan.Codecs.Tests・Koukan.Fax.Tests・Koukan.Tests は下の test で流す
       - run: |
-          for p in Koukan.Sip.Tests Koukan.Sdp.Tests Koukan.Media.Rtp.Tests; do
+          for p in Koukan.Sip.Tests Koukan.Sdp.Tests Koukan.Media.Rtp.Tests Koukan.Dhcp.Tests; do
             dotnet run --project "tests/$p" --no-build
           done
 

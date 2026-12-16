@@ -143,6 +143,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | Koukan.Sip | `ISipTransport` (UDP・TLS)、`SipMessage`、`IRegistrar`、`ISipUserAgent` と `ISipDialog`。SDP は文字列で渡す | なし |
 | Koukan.Media.Rtp | `IRtpSession` (RTP・SRTP・揺らぎ・DTMF) | Codecs |
 | Koukan.Fax | `IFaxSession`・`IFaxToneDetector` (spandsp の T.30) | Codecs |
+| Koukan.Dhcp | `DhcpClient` (DHCPv4 の端末)、Linux の AF_PACKET と netlink (libc を直に呼ぶ) | なし |
 | Koukan | 通話の制御 (上をつなぐ)、画面 | 全部 |
 
 - テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `test`。イメージを組む `build` と並べて走らせる)
@@ -171,7 +172,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 | 項目 | koukan | 根拠 |
 |---|---|---|
-| 住所 | koukan (hostNetwork と NET_ADMIN) が ONU の側の NIC で DHCPv4 をし、住所と option 121 の経路を付ける (既定経路にしない)。Talos はその NIC を DHCP 無しで上げるだけ (Talos の DHCP は option 55 が固定で 120・125 を求められず、57・124 も書けない)。送るもの: 55 に 1・3・120・121・125、57 に 1200、61 に 01 と MAC、124 に企業番号 210 と `07 06 MAC`。受けるもの: 120 (IPv4 の形だけ) を SIP サーバ、125 (企業番号 210) の 202 を番号・204 をドメイン。DHCPINFORM は使わない (網が捨てる)。ONU の側で DHCP をする機械は koukan だけにする (住所は /30 の 1 つ)。作るまでは `NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` で渡す。`SIP_ADDRESS` は LAN の側のまま。網へは SIP も RTP もこの住所から送り、SIP は SIP サーバからだけ受ける | [UNI] 本編の付属資料 B (表 B-1・B-2、B.1.2・B.1.3)、[資料] 3.3.1、Talos 1.14 の DHCPv4、公開の実装 (124・125・55 は 3 つが同じ。57 を書くのは 1 つだけ) |
+| 住所 | koukan と同じイメージの `Koukan dhcp` (Pod の sidecar、root と NET_ADMIN・NET_RAW) が ONU の側の NIC で DHCPv4 をし、住所 (寿命は期限) と option 121 の経路を netlink で付け (既定経路にしない)、値をファイル (`NGN_LEASE_FILE`) で koukan に渡す。値が変われば koukan は止まり、起こし直される。止めるときは RELEASE を送って外す。Talos はその NIC を DHCP 無しで上げるだけ (Talos の DHCP は option 55 が固定で 120・125 を求められず、57・124 も書けない)。送るもの: 55 に 1・3・120・121・125、57 に 1200、61 に 01 と MAC、124 に企業番号 210 と `07 06 MAC`。受けるもの: 120 (IPv4 の形だけ) を SIP サーバ、125 (企業番号 210) の 202 を番号・204 をドメイン。DHCPINFORM は使わない (網が捨てる)。ONU の側で DHCP をする機械は koukan だけにする (住所は /30 の 1 つ)。`NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` があれば受けた値より勝つ。`SIP_ADDRESS` は LAN の側のまま。網へは SIP も RTP もこの住所から送り、SIP は SIP サーバからだけ受ける | [UNI] 本編の付属資料 B (表 B-1・B-2、B.1.2・B.1.3)、[資料] 3.3.1、Talos 1.14 の DHCPv4、公開の実装 (124・125・55 は 3 つが同じ。57 を書くのは 1 つだけ) |
 | SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
 | 優先度 | SIP と、音声の RTP に DSCP 46 (最優先クラス) を付ける。m=audio は sendrecv でしか張らない (保留も音を送る) | [資料] 7.5.2〜7.5.4、[UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
 | 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は 300 を求め、200 と 423 で網が指す値に従う (公開の実装では 3600)。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
@@ -238,6 +239,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | 用途 | 決めたもの | 比べたもの |
 |---|---|---|
 | Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
+| 網の DHCP | 自前 (DHCP の読み書き・AF_PACKET・netlink を libc で。1000 行ほど) | Talos の DHCP (55 が固定で 120・125 を求められない)・BusyBox の udhcpc (GPL-2.0)・dhcpcd (BSD-2)・ISC dhclient (2022 年に保守終了)。どれもコマンドで、受けた値 (125 など) を渡すのにシェルの script が要り、distroless のイメージに入らない。.NET の DHCP の端末のライブラリは保守されているものが無い |
 | FAX の PDF (受けた FAX を見る) | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
 | PDF を絵にする (FAX を送る) | PDFium (bblanchon/pdfium-binaries の Linux 用、9 MB ほど。同梱のライセンスもイメージに入れる) を自前の P/Invoke (`LibraryImport`。使う関数は 10 個ほど) | Docnet.Core (MIT、PDFium の包み、2023 年から止まっている)・PDFtoImage (MIT、PDFium に SkiaSharp を足すので大きい)・MuPDF.NET (Artifex 公式、AGPL。SkiaSharp や ONNX Runtime まで引き込み大きい)・Ghostscript (AGPL、コマンドをイメージに足す、大きい)・pdf.js (ブラウザで描く、画面に 1.7 MB の JS が要る)。自前で PDF を描くのは重すぎる |
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |

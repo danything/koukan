@@ -36,6 +36,7 @@
     <ProjectReference Include="../Koukan.Media.Rtp/Koukan.Media.Rtp.csproj" />
     <ProjectReference Include="../Koukan.Codecs/Koukan.Codecs.csproj" />
     <ProjectReference Include="../Koukan.Fax/Koukan.Fax.csproj" />
+    <ProjectReference Include="../Koukan.Dhcp/Koukan.Dhcp.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Koukan.Tests" />
