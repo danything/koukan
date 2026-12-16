@@ -8,6 +8,7 @@
 /tests
 !/tests/Koukan.Codecs.Tests
 !/tests/Koukan.Fax.Tests
+!/tests/Koukan.Tests
 /docs
 /README.md
 /LICENSE

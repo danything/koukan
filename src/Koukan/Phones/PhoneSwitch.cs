@@ -1,0 +1,294 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Channels;
+using Koukan.Codecs;
+using Koukan.Media.Rtp;
+using Koukan.Sip;
+
+namespace Koukan.Phones;
+
+/// <summary>
+/// 内線と Asterisk の間の通話 (B2BUA。docs/architecture.md の「段階 3 の Asterisk とのつなぎ」)。
+/// Asterisk から (トランクの UDP) の INVITE は、宛先の内線の登録先へ全部同時に INVITE を出し、最初に出たものとつなぐ。
+/// 内線から (TLS) の INVITE は、Asterisk の <c>from-koukan</c> へ INVITE を出す。
+/// 音は両側の RTP を 1 つずつ持ち、片方の ReadAsync をもう片方の Send に渡す (内線の側の Opus・SRTP と、Asterisk の側の μ-law を変換する)
+/// </summary>
+public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSessionFactory rtp, PhoneConfig config, ILogger<PhoneSwitch> log) : BackgroundService
+{
+    /// <summary>断られたときに、そのまま相手に返す応答 (話し中・断った)。ほかは 480</summary>
+    static readonly int[] PassThrough = [486, 600, 603];
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        await foreach (var dialog in ua.Incoming.ReadAllAsync(ct))
+            _ = RunAsync(dialog, ct);
+    }
+
+    async Task RunAsync(ISipDialog dialog, CancellationToken ct)
+    {
+        try
+        {
+            await using (dialog)
+            {
+                if (dialog.Peer.Transport == SipTransportKind.Udp) await FromAsteriskAsync(dialog, ct);
+                else await FromPhoneAsync(dialog, ct);
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning(ex, "通話 {CallId} が途中で失敗しました", dialog.CallId);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Asterisk (ARI が <c>PJSIP/&lt;内線&gt;@koukan</c> で呼んだ) から内線へ</summary>
+    async Task FromAsteriskAsync(ISipDialog trunk, CancellationToken ct)
+    {
+        // トランクは 127.0.0.1 だけで待つ。念のため送り元も見る
+        if (!IPAddress.IsLoopback(trunk.Peer.EndPoint.Address))
+        {
+            await trunk.RejectAsync(403, ct);
+            return;
+        }
+        var extension = trunk.LocalUser;
+        if (!config.Extensions.Contains(extension))
+        {
+            await trunk.RejectAsync(404, ct);
+            return;
+        }
+        var contacts = registrar.Lookup(extension);
+        if (contacts.Count == 0)
+        {
+            await trunk.RejectAsync(480, ct);
+            return;
+        }
+        await using var trunkMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Loopback, ct), [UlawCodec.Codec], secure: false);
+        await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true);
+        var targets = contacts.Select(c => (Address: AddressFor(c.Peer), Invite: (Func<string, SipInvite>)(sdp =>
+            new SipInvite(c.Uri, c.Peer, trunk.RemoteUser, trunk.RemoteDisplayName, sdp)))).ToList();
+        await BridgeAsync(trunk, trunkMedia, phoneMedia, targets, ct);
+    }
+
+    /// <summary>内線 (登録で認証済み) から Asterisk の <c>from-koukan</c> へ。外線・内線どうし・緊急通報の決まりは dialplan が持つ</summary>
+    async Task FromPhoneAsync(ISipDialog phone, CancellationToken ct)
+    {
+        var number = phone.LocalUser;
+        if (number.Length == 0 || !number.All(c => char.IsAsciiDigit(c) || c is '*' or '#'))
+        {
+            await phone.RejectAsync(404, ct);
+            return;
+        }
+        await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true) { Address = AddressFor(phone.Peer) };
+        await using var trunkMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Loopback, ct), [UlawCodec.Codec], secure: false);
+        var asterisk = new SipPeer(SipTransportKind.Udp, config.Asterisk);
+        await BridgeAsync(phone, phoneMedia, trunkMedia, [(trunkMedia.Address, sdp =>
+            new SipInvite($"sip:{number}@{config.Asterisk}", asterisk, phone.RemoteUser, null, sdp))], ct);
+    }
+
+    /// <summary>
+    /// 着信の側 (<paramref name="caller"/>) の申し出に答えを用意し、相手の側へ全部同時に INVITE を出し、最初に出たものとつなぐ。
+    /// どちらかが切るまで音を渡す
+    /// </summary>
+    async Task BridgeAsync(ISipDialog caller, MediaLeg callerMedia, MediaLeg calleeMedia, IReadOnlyList<(string Address, Func<string, SipInvite> Invite)> targets, CancellationToken ct)
+    {
+        if (callerMedia.Answer(caller.RemoteSdp!) is not { } callerAnswer)
+        {
+            await caller.RejectAsync(488, ct);
+            return;
+        }
+        var events = Channel.CreateUnbounded<(ISipDialog? From, SipDialogEvent Event)>();
+        _ = WatchAsync(caller, events.Writer, ct);
+        var forks = new List<ISipDialog>();
+        try
+        {
+            foreach (var (address, invite) in targets)
+            {
+                calleeMedia.Address = address;
+                try
+                {
+                    var fork = await ua.InviteAsync(invite(calleeMedia.Offer()), ct);
+                    forks.Add(fork);
+                    _ = WatchAsync(fork, events.Writer, ct);
+                }
+                catch (IOException ex)
+                {
+                    // 内線の TLS のつながりが切れていた (登録の期限の前)
+                    log.LogInformation("{Target} へ INVITE を出せませんでした: {Message}", address, ex.Message);
+                }
+            }
+            if (forks.Count == 0)
+            {
+                await caller.RejectAsync(480, ct);
+                return;
+            }
+            await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, events.Reader, events.Writer, ct);
+        }
+        finally
+        {
+            foreach (var fork in forks) await fork.DisposeAsync();
+        }
+    }
+
+    async Task RunAsync(ISipDialog caller, MediaLeg callerMedia, string callerAnswer, MediaLeg calleeMedia, List<ISipDialog> forks,
+        ChannelReader<(ISipDialog? From, SipDialogEvent Event)> events, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    {
+        var ringing = new List<ISipDialog>(forks);
+        ISipDialog? callee = null;
+        var rang = false;
+        int? status = null;
+        using var media = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            await foreach (var (from, e) in events.ReadAllAsync(ct))
+            {
+                if (from is null)
+                {
+                    // 音を渡せなくなった
+                    await HangUpAsync(caller, ct);
+                    if (callee is not null) await HangUpAsync(callee, ct);
+                    return;
+                }
+                if (from == caller)
+                {
+                    switch (e)
+                    {
+                        case SipEnded:
+                            foreach (var d in callee is null ? ringing : [callee]) await HangUpAsync(d, ct);
+                            return;
+                        case SipReoffered r when !await ReanswerAsync(caller, callerMedia, r.Sdp, ct):
+                            await HangUpAsync(caller, ct);
+                            if (callee is not null) await HangUpAsync(callee, ct);
+                            return;
+                    }
+                    continue;
+                }
+                if (callee is null)
+                {
+                    switch (e)
+                    {
+                        case SipProvisional when !rang:
+                            rang = true;
+                            await caller.RingAsync(ct);
+                            break;
+                        case SipAnswered a when calleeMedia.ApplyAnswer(a.Sdp):
+                            callee = from;
+                            foreach (var other in ringing.Where(d => d != from)) await HangUpAsync(other, ct);
+                            await caller.AcceptAsync(callerAnswer, ct);
+                            _ = PumpAsync(callerMedia.Rtp, calleeMedia.Rtp, writer, media.Token);
+                            _ = PumpAsync(calleeMedia.Rtp, callerMedia.Rtp, writer, media.Token);
+                            break;
+                        case SipAnswered:
+                            log.LogWarning("{CallId}: 使えない答えの SDP です。切ります", from.CallId);
+                            await HangUpAsync(from, ct);
+                            break;
+                        case SipEnded ended:
+                            ringing.Remove(from);
+                            if (ended.StatusCode is { } code && (status is null || PassThrough.Contains(code))) status = code;
+                            if (ringing.Count == 0)
+                            {
+                                await caller.RejectAsync(status is { } s && PassThrough.Contains(s) ? s : 480, ct);
+                                return;
+                            }
+                            break;
+                    }
+                }
+                else if (from == callee)
+                {
+                    switch (e)
+                    {
+                        case SipEnded:
+                            await HangUpAsync(caller, ct);
+                            return;
+                        case SipReoffered r when !await ReanswerAsync(callee, calleeMedia, r.Sdp, ct):
+                            await HangUpAsync(callee, ct);
+                            await HangUpAsync(caller, ct);
+                            return;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            await media.CancelAsync();
+        }
+    }
+
+    /// <summary>re-INVITE (保留・住所の変わり) に答える。合うものが無ければ false (切る)</summary>
+    static async Task<bool> ReanswerAsync(ISipDialog dialog, MediaLeg leg, string sdp, CancellationToken ct)
+    {
+        if (leg.Answer(sdp) is not { } answer) return false;
+        await dialog.AnswerReofferAsync(answer, ct);
+        return true;
+    }
+
+    /// <summary>片側の音をもう片側へ渡す (受ける側の 20 ms の時計で回る)。DTMF も渡す</summary>
+    async Task PumpAsync(IRtpSession from, IRtpSession to, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    {
+        var dtmf = Task.Run(async () =>
+        {
+            await foreach (var d in from.Dtmf.ReadAllAsync(ct)) await to.SendDtmfAsync(d.Digit, ct);
+        }, ct);
+        try
+        {
+            var frame = new short[AudioFrame.Samples];
+            while (!ct.IsCancellationRequested)
+            {
+                await from.ReadAsync(frame, ct);
+                to.Send(frame);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "音を渡せなくなりました");
+            writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
+        }
+        try
+        {
+            await dtmf;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    static async Task WatchAsync(ISipDialog dialog, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var e in dialog.Events.ReadAllAsync(ct)) writer.TryWrite((dialog, e));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    async Task HangUpAsync(ISipDialog dialog, CancellationToken ct)
+    {
+        try
+        {
+            await dialog.HangUpAsync(ct);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            log.LogInformation("{CallId} を切れませんでした: {Message}", dialog.CallId, ex.Message);
+        }
+    }
+
+    /// <summary>内線の SDP に書くこちらの住所。LAN の中の相手には LAN の住所、外 (SIPIS) からは外から見た住所</summary>
+    string AddressFor(SipPeer peer) =>
+        (config.ExternalAddress is { } external && !IsPrivate(peer.EndPoint.Address) ? external : config.LocalAddress).ToString();
+
+    static bool IsPrivate(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip)) return true;
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || (b[0] == 172 && (b[1] & 0xF0) == 16) || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && (b[1] & 0xC0) == 64);
+    }
+}
