@@ -39,7 +39,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk
 
 ### 着信の流れ
 
-HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図する。内線は koukan が持ち、Asterisk からは SIP トランクの先に見える ([asterisk.md](asterisk.md#koukan-とつなぐ))。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
+HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図する。内線は koukan が持ち、Asterisk からは SIP トランクの先に見える。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
 
 1. HGW からの着信は dialplan の Stasis で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (`PJSIP/<内線>@koukan` を originate。koukan は内線の登録先を全部呼ぶ。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
