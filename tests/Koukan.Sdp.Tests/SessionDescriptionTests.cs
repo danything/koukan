@@ -210,7 +210,10 @@ public sealed class SessionDescriptionTests
         var audio = answer.Media[0];
         Assert.AreEqual("RTP/AVP", audio.Protocol);
         Assert.IsNull(audio.Crypto);
-        Assert.AreSequenceEqual(new[] { Pcmu, new PayloadFormat(101, "telephone-event", 8000, 1, "0-15") }, audio.Formats.ToArray());
+        // telephone-event の a=fmtp と a=ptime は申し出のまま (ひかり電話の網の作法)
+        Assert.AreSequenceEqual(new[] { Pcmu, new PayloadFormat(101, "telephone-event", 8000, 1, "0-16") }, audio.Formats.ToArray());
+        Assert.AreEqual(20, audio.Ptime);
+        Assert.AreEqual(30, SessionDescription.Parse(Plain.Replace("a=ptime:20", "a=ptime:30", StringComparison.Ordinal)).Answer([Pcmu], "127.0.0.1", 30000, null)!.Media[0].Ptime);
     }
 
     [TestMethod]

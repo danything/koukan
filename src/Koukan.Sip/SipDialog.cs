@@ -362,7 +362,9 @@ internal sealed class SipDialog : ISipDialog
         ackWait?.TrySetResult(true);
     }
 
-    public async ValueTask RejectAsync(int statusCode, CancellationToken ct)
+    public ValueTask RejectAsync(int statusCode, CancellationToken ct) => RejectAsync(statusCode, null, ct);
+
+    public async ValueTask RejectAsync(int statusCode, int? warning, CancellationToken ct)
     {
         var tx = IncomingTx();
         lock (gate)
@@ -372,7 +374,14 @@ internal sealed class SipDialog : ISipDialog
             state = State.Confirmed;
         }
         End(SipEndReason.LocalHangUp);
-        await tx.RespondAsync(InviteResponse(tx, statusCode), ct);
+        await tx.RespondAsync(Warn(InviteResponse(tx, statusCode), warning), ct);
+    }
+
+    /// <summary>Warning を付ける (warn-agent はこちらの住所)</summary>
+    SipMessage Warn(SipMessage m, int? warning)
+    {
+        if (warning is { } code) m.Headers.Add("Warning", string.Create(CultureInfo.InvariantCulture, $"{code} {transport.Host} \"{SipBuild.WarningText(code)}\""));
+        return m;
     }
 
     /// <summary>CANCEL が届いた (着信の INVITE か re-INVITE)</summary>
@@ -511,7 +520,9 @@ internal sealed class SipDialog : ISipDialog
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
 
-    public async ValueTask RejectReofferAsync(int statusCode, CancellationToken ct)
+    public ValueTask RejectReofferAsync(int statusCode, CancellationToken ct) => RejectReofferAsync(statusCode, null, ct);
+
+    public async ValueTask RejectReofferAsync(int statusCode, int? warning, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(statusCode, 300);
         SipServerTransaction tx;
@@ -522,7 +533,7 @@ internal sealed class SipDialog : ISipDialog
         }
         try
         {
-            await tx.RespondAsync(SipBuild.Response(tx.Request, statusCode), ct);
+            await tx.RespondAsync(Warn(SipBuild.Response(tx.Request, statusCode), warning), ct);
         }
         catch (IOException) when (tx.Peer.ConnectionId is not null)
         {

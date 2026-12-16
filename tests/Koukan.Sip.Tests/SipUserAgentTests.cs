@@ -202,8 +202,10 @@ public sealed class SipUserAgentTests
         rejected.Headers.Add("Contact", "<sip:moved@192.0.2.99:5060>");
         h.Trunk.Deliver(rejected);
         await NextEventAsync(d);
-        await d.RejectReofferAsync(488, default);
-        Assert.AreEqual(488, (await ResponseToAsync(h.Trunk, 104)).StatusCode);
+        await d.RejectReofferAsync(488, 305, default);
+        var refused = await ResponseToAsync(h.Trunk, 104);
+        Assert.AreEqual(488, refused.StatusCode);
+        Assert.AreEqual("305 127.0.0.1 \"Incompatible media format\"", refused.Headers.Get("Warning"));
         h.Trunk.Deliver(InDialog(invite, ok, "INVITE", 105, "v=0\r\na=sendonly\r\n"));
         Assert.AreEqual(new SipReoffered("v=0\r\na=sendonly\r\n"), await NextEventAsync(d));
         var answer = d.AnswerReofferAsync("v=0\r\na=recvonly\r\n", default).AsTask();
