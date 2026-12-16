@@ -20,7 +20,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 | `secrets.koukan` (`koukan`) | `oidc-client-secret`・`ari-password` (`ari.conf` の password と同じ値) |
 | `secrets.asterisk` (`koukan-asterisk`) | `pjsip.conf`・`ari.conf` ([例](../../asterisk/config/secrets.example/))。Asterisk の `/run/secrets/koukan/` に出る |
 | `secrets.sip` (`koukan-sip`) | `password-201` など内線ごとのパスワード (長いランダム)・`client-ca.crt` (内線のクライアント証明書を出す自前の CA)・`cert-201.crt` など内線ごとのクライアント証明書 (端末ごとに並べる) |
-| `tls.secretName` (`koukan-sip-tls`) | `tls.crt`・`tls.key` (内線の TLS。無いと koukan は起動しない。証明書の名前は Via と Contact に書くので、内線から引ける名前にする)。`tls.certificate.enabled` なら cert-manager が作る |
+| `tls.secretName` (`koukan-sip-tls`) | `tls.crt`・`tls.key` (内線の TLS。無いと koukan は起動しない。証明書の名前は Via と Contact に書くので、内線から引ける名前にする。名前を変えたら koukan を起動し直す)。`tls.certificate.enabled` なら cert-manager が作る |
 
 ## values
 

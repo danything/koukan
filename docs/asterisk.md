@@ -30,7 +30,7 @@ HGW との SIP・RTP と FAX を受け持つ。外線の着信は koukan (ARI �
 
 ## koukan とつなぐ
 
-- 内線へは localhost の SIP トランク (`pjsip.conf` の `koukan`。UDP・μ-law・認証なし、`127.0.0.1:5070` からだけ受ける)。ARI は内線を `PJSIP/<内線>@koukan` で呼び、内線からの発信は `from-koukan` に来る。外線を許す内線は `extensions.conf` の `OUTBOUND_EXTENSIONS`
+- 内線へは localhost の SIP トランク (`pjsip.conf` の `koukan`。UDP・μ-law・認証なし、`127.0.0.1:5070` からだけ受ける)。ARI は内線を `PJSIP/<内線>@koukan` で呼び、内線からの発信は `from-koukan` に来る。外線を許す内線は `extensions.conf` の `OUTBOUND_EXTENSIONS`。トランクは送り元 (127.0.0.1:5070) だけで koukan と見なし、From の内線を信じる。ノードの中のほかのプロセスは信じる前提
 - HGW からの着信は `Stasis(koukan,incoming,emergency=0|1)` に入る (緊急通報の後 30 分 (`EMERGENCY_SECONDS`) は 1。koukan は留守電に回さず鳴らし続ける)。FAX を聞き分けると、Stasis の中 (内線と話している間・留守電の間) でも `fax` へ移って同じ名前で受ける
 - koukan の `SPOOL_DIR` は Asterisk の `/var/spool/asterisk/recording` (同じボリューム)。`ARI_URL` は `http://127.0.0.1:8088`、`ARI_USER` は `koukan`、`ARI_PASSWORD` は秘密の `ari.conf` と同じ値 (Asterisk の設定は環境変数を読めないので、同じ値をファイルと環境変数の両方に置く)
 - FAX を送るとき、koukan は ARI で `Local/<番号>@from-ext` を `app=koukan` で呼ぶ。channel の変数 `KOUKAN_OUTBOUND=yes` は Local の両側に写るので、`from-ext` を通る `;2` の側も内線と同じ決まり (010・0570・0990 は 184・186 付きも断る) で外へ出る。相手が出て Stasis に入った `;1` の側を koukan が `sendfax` へ continue し、`SendFAX` が `recording/fax/out/<KOUKAN_FAX>.tif` を送る

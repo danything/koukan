@@ -60,6 +60,7 @@ public sealed class ConfigTests
         Assert.AreEqual("http://127.0.0.1:8088/", config.Ari!.Url.ToString());
         Assert.AreEqual("koukan", config.Ari.App);
         CollectionAssertSequence(["PJSIP/201@koukan", "PJSIP/203@koukan"], config.Calls.Extensions);
+        Assert.AreEqual("192.168.1.5", config.Phones!.LocalAddress.ToString());
         Assert.AreEqual(TimeSpan.FromSeconds(10), config.Calls.RingTimeout);
         env["RING_SECONDS"] = "0";
         Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault));
