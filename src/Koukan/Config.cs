@@ -60,9 +60,11 @@ public sealed record Config
         PhoneConfig? phones = null;
         if (Address(ngn ? "NGN_PROXY" : "HGW_ADDRESS") is { } hgw)
         {
-            // 番号は URI に書くので数字だけ
+            // 番号とドメインは URI に書くので、数字だけとドメイン名だけ
             if (ngn && !Get("NGN_NUMBER")!.All(char.IsAsciiDigit))
                 throw new InvalidOperationException($"NGN_NUMBER が数字ではありません: {Get("NGN_NUMBER")}");
+            if (ngn && Uri.CheckHostName(Get("NGN_DOMAIN")) != UriHostNameType.Dns)
+                throw new InvalidOperationException($"NGN_DOMAIN がドメイン名ではありません: {Get("NGN_DOMAIN")}");
             // 内線の番号はファイル名と SIP の宛先に使うので数字だけ。0 と 1 から始まる番号 (外線・緊急通報) と重ねない
             var extensions = List("EXTENSIONS", "201,202,203,204");
             // 無ければ全部の内線。空なら外線を許す内線は無い

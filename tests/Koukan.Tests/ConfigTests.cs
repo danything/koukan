@@ -94,7 +94,7 @@ public sealed class ConfigTests
         Assert.AreEqual("192.0.2.1", phones.Hgw.Server.Address.ToString());
         Assert.AreEqual("example.ne.jp", phones.Hgw.Host);
         Assert.AreEqual("0300000000", phones.Hgw.User);
-        foreach (var (name, value) in new[] { ("NGN_NUMBER", "03-0000"), ("LINE", "isdn") })
+        foreach (var (name, value) in new[] { ("NGN_NUMBER", "03-0000"), ("NGN_DOMAIN", "a b"), ("LINE", "isdn") })
         {
             var bad = new Dictionary<string, string>(env) { [name] = value };
             Assert.Contains(name, Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(bad.GetValueOrDefault)).Message);
