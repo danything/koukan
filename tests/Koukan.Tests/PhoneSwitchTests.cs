@@ -376,7 +376,7 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
-    public async Task Opusでも8000のtelephone_eventでDTMFを受ける()
+    public async Task Opusでも8000のtelephone_eventを選ぶ()
     {
         await using var rig = new Rig();
         await rig.StartAsync(Ct);

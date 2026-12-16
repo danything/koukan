@@ -299,7 +299,7 @@ internal sealed class RtpSession : IRtpSession
             if ((payload[1] & 0x80) != 0 && _lastDtmfTimestamp != header.Timestamp && DtmfEvent.FromEventCode(payload[0]) is { } digit)
             {
                 _lastDtmfTimestamp = header.Timestamp;
-                var duration = TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt16BigEndian(payload[2..]) / (double)(p.DtmfClockRate ?? p.Codec.Info.ClockRate));
+                var duration = TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt16BigEndian(payload[2..]) / (double)p.DtmfClock);
                 _dtmf.Writer.TryWrite(new DtmfEvent(digit, duration));
             }
         }

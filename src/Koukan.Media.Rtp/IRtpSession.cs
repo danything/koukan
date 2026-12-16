@@ -46,8 +46,10 @@ public sealed record RtpParameters(IPEndPoint Remote, int PayloadType, IAudioCod
 {
     internal bool Sends => Direction is RtpDirection.SendRecv or RtpDirection.SendOnly;
 
+    internal int DtmfClock => DtmfClockRate ?? Codec.Info.ClockRate;
+
     /// <summary>telephone-event の 1 枚 (20 ms) の長さ</summary>
-    internal int DtmfStep => (DtmfClockRate ?? Codec.Info.ClockRate) * AudioFrame.Milliseconds / 1000;
+    internal int DtmfStep => DtmfClock * AudioFrame.Milliseconds / 1000;
 }
 
 /// <summary>こちらから見た向き</summary>
