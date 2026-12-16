@@ -9,7 +9,7 @@ public sealed class Call
     public string Name { get; set; } = "";
     public long StartedAt { get; set; }
     public long? EndedAt { get; set; }
-    /// <summary>出た内線 (PJSIP/201 なら 201)</summary>
+    /// <summary>出た内線 (PJSIP/201@koukan なら 201)</summary>
     public string? AnsweredBy { get; set; }
     /// <summary><see cref="Outcomes"/> のどれか</summary>
     public string Outcome { get; set; } = Outcomes.Ringing;

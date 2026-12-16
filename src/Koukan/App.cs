@@ -5,6 +5,7 @@ using Koukan.Calls;
 using Koukan.Data;
 using Koukan.Fax;
 using Koukan.Media;
+using Koukan.Phones;
 using Koukan.Push;
 using Koukan.Services;
 using Microsoft.AspNetCore.DataProtection;
@@ -47,6 +48,8 @@ public static class App
             builder.Services.AddSingleton(_ => FaxRenderer.Self());
             builder.Services.AddSingleton<FaxSender>();
             builder.Services.AddHostedService<AriEvents>();
+            // Config は ARI と一緒に作る (テストは ARI だけを渡す)
+            if (config.Phones is { } phones) builder.Services.AddPhones(phones);
         }
         // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
         builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
