@@ -19,7 +19,7 @@ public sealed class TlsSipTransport : ISipTransport
     /// <summary>同時のつながりの上限 (握手の済んだもの)</summary>
     const int MaxConnections = 256;
 
-    /// <summary>同時の握手の上限 (全部と、1 つの住所 (IPv6 は /64) から)。証明書の無い相手が握手で枠を埋められないように</summary>
+    /// <summary>同時の握手の上限 (全部と、1 つの住所 (IPv6 は /48) から)。証明書の無い相手が握手で枠を埋められないように</summary>
     const int MaxHandshakes = 64;
 
     const int MaxHandshakesPerAddress = 4;
@@ -46,7 +46,7 @@ public sealed class TlsSipTransport : ISipTransport
 
     /// <param name="bind">待ち受ける住所とポート (5061)</param>
     /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
-    /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。確かめる前のつながりごとに呼ぶので、ふだんは同じものを返し、cert-manager が更新したときだけ作り直す</param>
+    /// <param name="serverCertificate">サーバーの証明書 (鍵つき) と中間証明書。確かめる前のつながりごとに呼ぶので、ふだんは同じものを返し、cert-manager が更新したときだけ作り直す。投げずに、読めないときは呼ぶ側でログに出す (ここでは握手の失敗と見分けない)</param>
     /// <param name="clientCa">内線のクライアント証明書を出す自前の CA (これだけを信じる)</param>
     /// <param name="bans">締め出し (ダイジェスト認証の失敗を数える <see cref="SipRegistrar"/> と同じもの)</param>
     public TlsSipTransport(IPEndPoint bind, string host, Func<SslStreamCertificateContext> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
@@ -124,14 +124,14 @@ public sealed class TlsSipTransport : ISipTransport
             if (--handshaking[key] == 0) handshaking.Remove(key);
     }
 
-    /// <summary>IPv6 は /64 ごと (回線は /64 を丸ごと持つので、1 つずつでは替えて枠を埋められる)</summary>
+    /// <summary>IPv6 は /48 ごと (/48 までは 1 人でも持てるので、細かく数えると替えて枠を埋められる)</summary>
     static string Block(IPAddress a)
     {
         if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
         if (a.AddressFamily != AddressFamily.InterNetworkV6) return a.ToString();
         var bytes = a.GetAddressBytes();
-        Array.Clear(bytes, 8, 8);
-        return new IPAddress(bytes) + "/64";
+        Array.Clear(bytes, 6, 10);
+        return new IPAddress(bytes) + "/48";
     }
 
     async Task HandleAsync(Socket socket, IPEndPoint remote)
