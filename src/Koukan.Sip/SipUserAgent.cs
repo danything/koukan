@@ -9,7 +9,8 @@ namespace Koukan.Sip;
 /// </summary>
 public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransactionUser
 {
-    internal const string Allow = "INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER";
+    /// <summary>Allow に書くもの。REGISTER は TLS だけで受けるので書かない</summary>
+    internal const string Allow = "INVITE, ACK, CANCEL, BYE, OPTIONS";
 
     readonly SipTransactionLayer layer;
     readonly SipRegistrar registrar;
