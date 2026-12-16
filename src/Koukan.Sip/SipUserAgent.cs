@@ -270,8 +270,8 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     /// </summary>
     public bool Prack { get; init; }
 
-    /// <summary>Allow に書くもの (<see cref="Prack"/> なら PRACK も)</summary>
-    internal string Allows => Prack ? Allow + ", PRACK" : Allow;
+    /// <summary>Allow に書くもの。<see cref="Prack"/> (ひかり電話の網) なら PRACK を足し、規定に無い OPTIONS は書かない (答えはする。付表 ii-6 の 5、ii-10 の 3)</summary>
+    internal string Allows => Prack ? "INVITE, ACK, CANCEL, BYE, UPDATE, PRACK" : Allow;
 
     /// <summary>セッションタイマの 1 秒 (テストでは縮める)</summary>
     internal TimeSpan SessionTimerUnit { get; init; } = TimeSpan.FromSeconds(1);

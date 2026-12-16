@@ -105,7 +105,7 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
             }
             foreach (var f in m.Formats)
             {
-                Line(string.Create(CultureInfo.InvariantCulture, $"a=rtpmap:{f.PayloadType} {f.Rtpmap}"));
+                if (!f.Unmapped) Line(string.Create(CultureInfo.InvariantCulture, $"a=rtpmap:{f.PayloadType} {f.Rtpmap}"));
                 if (f.Fmtp is not null)
                 {
                     Line(string.Create(CultureInfo.InvariantCulture, $"a=fmtp:{f.PayloadType} {f.Fmtp}"));
@@ -253,7 +253,7 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
                 else if (pt == 0)
                 {
                     // RFC 3551 の静的なペイロード型 (a=rtpmap が無くてもよい) のうち、扱うのは PCMU だけ
-                    formats.Add(new PayloadFormat(pt, "PCMU", 8000, 1, fmtp));
+                    formats.Add(new PayloadFormat(pt, "PCMU", 8000, 1, fmtp) { Unmapped = true });
                 }
             }
             return new MediaDescription(
@@ -292,6 +292,9 @@ public sealed record MediaDescription(
 /// <summary>m= のペイロード型 1 つと、その a=rtpmap・a=fmtp</summary>
 public sealed record PayloadFormat(int PayloadType, string Name, int ClockRate, int Channels = 1, string? Fmtp = null)
 {
+    /// <summary>a=rtpmap の無かった静的なペイロード型。答えにも a=rtpmap を書かない (付表 ii-4 の 7)</summary>
+    public bool Unmapped { get; init; }
+
     /// <summary>a=rtpmap の値 (ペイロード型の後ろ)</summary>
     public string Rtpmap => Channels == 1 ? $"{Name}/{ClockRate}" : $"{Name}/{ClockRate}/{Channels}";
 }

@@ -140,13 +140,11 @@ public sealed partial class HgwEndToEndTests
         await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
         {
             var outgoing = await phone.InviteAuthorizedAsync("1840451234567", callerMedia.Offer(), Ct);
-            var toNgn = rig.Ngn.NextInviteAsync(Ct);
+            var toNgn = rig.Ngn.NextInviteAsync(Ct, privacy: "id");
             var refusedOrNot = await Task.WhenAny(toNgn, phone.FinalAsync(outgoing, Ct));
             if (refusedOrNot != toNgn) Assert.Fail($"網へ出さずに内線へ {(await (Task<SipMessage>)refusedOrNot).StatusCode} を返した");
             var ngnInvite = await toNgn;
             Assert.AreEqual($"sip:0451234567@{NgnDomain}", ngnInvite.RequestUri);
-            Assert.AreEqual("id", ngnInvite.Headers.Get("Privacy"));
-            Assert.AreEqual($"<sip:{NgnNumber}@{NgnDomain}>", ngnInvite.Headers.Get("P-Preferred-Identity"));
             await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
             // 網は信頼できる 183 で答え (PRACK を求める)、出る前の UPDATE でトーキの行き先を替える。2xx の SDP は 183 と同じで、見られない
             var ngnAnswer = ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!;
@@ -161,6 +159,19 @@ public sealed partial class HgwEndToEndTests
             await BothWaysAsync(talkie.Rtp, callerMedia.Rtp);
             await phone.ByeAsync(outgoing, answer, Ct);
             await rig.Ngn.NextRequestAsync("BYE", Ct);
+        }
+
+        // 網がトーキの後にエラーで切ったら、その番号を内線へ返す (32 条の 5、[資料] 5.2)
+        await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
+        {
+            var outgoing = await phone.InviteAuthorizedAsync("0451234569", callerMedia.Offer(), Ct);
+            var ngnInvite = await rig.Ngn.NextInviteAsync(Ct);
+            await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+            await rig.Ngn.ProgressAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
+            await using var talkie = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
+            Assert.IsTrue(talkie.ApplyAnswer(await rig.Ngn.EarlyUpdateAsync(ngnInvite, talkie.Offer(), Ct)));
+            await rig.Ngn.RejectAsync(ngnInvite, 503, Ct);
+            Assert.AreEqual(503, (await phone.FinalAsync(outgoing, Ct)).StatusCode);
         }
 
         // 網へは無音でも RTP を送り続け、内線が保留にしたら保留音を送る (みなし保留)
@@ -194,7 +205,8 @@ public sealed partial class HgwEndToEndTests
         TestTiff.Write(tiff, pages: 1);
         await using (var media = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
         {
-            var call = await rig.Ngn.InviteAsync("0312345670", NgnNumber, media.Offer(), Ct);
+            // a=rtpmap の無い 0 と a=ptime の無い申し出 (答えにも書かない)
+            var call = await rig.Ngn.InviteAsync("0312345670", NgnNumber, media.Offer().Replace("a=rtpmap:0 PCMU/8000\r\n", "").Replace("a=ptime:20\r\n", ""), Ct);
             await phone.RejectAsync(await phone.NextRequestAsync("INVITE", Ct), 486, Ct);
             var faxOk = await rig.Ngn.FinalAsync(call, Ct);
             Assert.IsTrue(media.ApplyAnswer(Encoding.UTF8.GetString(faxOk.Body.Span)));
@@ -207,10 +219,9 @@ public sealed partial class HgwEndToEndTests
         Assert.AreEqual(Outcomes.Fax, fax.Outcome);
 
         // FAX を送る: 網へも同じ作法 (Route・timer・μ-law) で INVITE し、出た相手 (spandsp) へ送る
-        var faxId = await rig.Host.App.Services.GetRequiredService<FaxSender>().AcceptAsync("1840451234567", "%PDF-1.4\n"u8.ToArray(), Ct);
+        var faxId = await rig.Host.App.Services.GetRequiredService<FaxSender>().AcceptAsync("0451234567", "%PDF-1.4\n"u8.ToArray(), Ct);
         var faxInvite = await rig.Ngn.NextInviteAsync(Ct);
         Assert.AreEqual($"sip:0451234567@{NgnDomain}", faxInvite.RequestUri);
-        Assert.AreEqual("id", faxInvite.Headers.Get("Privacy"));
         await using (var media = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() })
         {
             await rig.Ngn.AnswerAsync(faxInvite, media.Answer(Encoding.UTF8.GetString(faxInvite.Body.Span))!, Ct);
@@ -225,9 +236,8 @@ public sealed partial class HgwEndToEndTests
         await using (var callerMedia = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Phone, Ct), AudioCodecs.Preferred, secure: true) { Address = NgnNet.Phone.ToString() })
         {
             var outgoing = await phone.InviteAsync("186110", callerMedia.Offer(), Ct);
-            var ngnInvite = await rig.Ngn.NextInviteAsync(Ct);
+            var ngnInvite = await rig.Ngn.NextInviteAsync(Ct, privacy: "none");
             Assert.AreEqual($"sip:110@{NgnDomain}", ngnInvite.RequestUri);
-            Assert.AreEqual("none", ngnInvite.Headers.Get("Privacy"));
             Assert.IsTrue(rig.Host.App.Services.GetRequiredService<EmergencyLog>().Recent());
             await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
             await rig.Ngn.AnswerAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
@@ -241,6 +251,7 @@ public sealed partial class HgwEndToEndTests
             await rig.Ngn.NextRequestAsync("BYE", Ct);
         }
 
+        Assert.IsGreaterThan(1, rig.Ngn.Registrations, "網が指した期限で登録し直していない");
         lock (rig.Ngn.Problems) Assert.IsEmpty(rig.Ngn.Problems, string.Join("\n", rig.Ngn.Problems));
     }
 
@@ -314,8 +325,8 @@ public sealed partial class HgwEndToEndTests
 
     /// <summary>
     /// 偽の網 (ひかり電話の SIP サーバ)。認証は問わない。koukan から来るものに、網の作法 ([UNI] 別表 1) を確かめる:
-    /// rport を付けない、REGISTER は From と To が同じで Supported: path、INVITE は Service-Route を Route に入れ timer と Session-Expires を書く、
-    /// SDP は PCMU だけで a=ptime がある
+    /// rport を付けない、Allow に OPTIONS を書かず 1xx にも書く、REGISTER は From と To が同じで Supported: path、網が指した期限で登録し直す、
+    /// INVITE は Service-Route を Route に入れ timer と Session-Expires と P-Preferred-Identity を書く、SDP は PCMU だけで a=ptime がある、答えの a= は申し出のもの
     /// </summary>
     sealed class FakeNgn : IAsyncDisposable
     {
@@ -325,7 +336,11 @@ public sealed partial class HgwEndToEndTests
         readonly CancellationTokenSource stop = new();
         readonly Task loop;
         static readonly SipPeer Koukan = new(SipTransportKind.Udp, new IPEndPoint(NgnLocal, 5060));
+
+        /// <summary>網が指す登録の期限 (秒)。短くして、通しの間に登録し直させる</summary>
+        const int Granted = 6;
         int registered;
+        long? lastRegister;
 
         /// <summary>作法から外れたもの</summary>
         public List<string> Problems { get; } = [];
@@ -344,12 +359,24 @@ public sealed partial class HgwEndToEndTests
                     try
                     {
                         if (m.IsRequest) Assert.DoesNotContain(";rport", m.Headers.Get("Via")!, "網へは rport を付けない");
+                        Assert.DoesNotContain("OPTIONS", m.Headers.Get("Allow") ?? "", "Allow に規定外のメソッドを書かない");
+                        if (!m.IsRequest && m.StatusCode is > 100 and < 200) Assert.Contains("UPDATE", m.Headers.Get("Allow") ?? "", "1xx に Allow を書く");
                         if (m.Method == "REGISTER")
                         {
                             Assert.AreEqual($"sip:{NgnDomain}", m.RequestUri);
                             Assert.AreEqual(Uri(m, "From"), Uri(m, "To"));
                             Assert.AreEqual($"sip:{NgnNumber}@{NgnDomain}", Uri(m, "To"));
                             Assert.AreEqual("path", m.Headers.Get("Supported"));
+                            Assert.Contains("UPDATE", m.Headers.Get("Allow") ?? "");
+                            Assert.DoesNotContain(";q=", m.Headers.Get("Contact")!);
+                            Assert.DoesNotContain("transport=", m.Headers.Get("Contact")!);
+                            // 2 度目からは、網が指した期限を求め、切れる前に送り直す
+                            var expires = m.Headers.Get("Expires") ?? "";
+                            if (lastRegister is { } at && expires != "0")
+                            {
+                                Assert.AreEqual(Granted.ToString(System.Globalization.CultureInfo.InvariantCulture), expires, "網が指した期限を求める");
+                                Assert.IsLessThan(TimeSpan.FromSeconds(Granted), System.Diagnostics.Stopwatch.GetElapsedTime(at), "期限の前に登録し直す");
+                            }
                         }
                     }
                     catch (AssertFailedException ex)
@@ -360,9 +387,10 @@ public sealed partial class HgwEndToEndTests
                     if (m.Method == "REGISTER")
                     {
                         var res = SipBuild.Response(m, 200);
-                        res.Headers.Add("Contact", $"{m.Headers.Get("Contact")};expires=3600");
+                        res.Headers.Add("Contact", $"{m.Headers.Get("Contact")};expires={Granted}");
                         res.Headers.Add("Service-Route", ServiceRoute);
                         res.Headers.Add("P-Associated-URI", $"<tel:+81{NgnNumber[1..]}>");
+                        lastRegister = System.Diagnostics.Stopwatch.GetTimestamp();
                         if (m.Headers.Get("Expires") != "0") Interlocked.Increment(ref registered);
                         await transport.SendAsync(res, Koukan, stop.Token);
                         continue;
@@ -376,6 +404,9 @@ public sealed partial class HgwEndToEndTests
         }
 
         static string Uri(SipMessage m, string header) => SipSyntax.ParseNameAddr(m.Headers.Get(header)!)!.Uri;
+
+        /// <summary>網への登録 (期限 0 を除く) の回数</summary>
+        public int Registrations => Volatile.Read(ref registered);
 
         public async Task RegisteredAsync(CancellationToken ct)
         {
@@ -406,12 +437,14 @@ public sealed partial class HgwEndToEndTests
 
         Task SendAsync(SipMessage m, CancellationToken ct) => transport.SendAsync(m, Koukan, ct).AsTask();
 
-        /// <summary>koukan からの INVITE。作法を確かめて返す</summary>
-        public async Task<SipMessage> NextInviteAsync(CancellationToken ct)
+        /// <summary>koukan からの INVITE。作法を確かめて返す。Privacy は 184 なら id、186 なら none、どちらも無ければ付けない</summary>
+        public async Task<SipMessage> NextInviteAsync(CancellationToken ct, string? privacy = null)
         {
             var m = await NextRequestAsync("INVITE", ct);
             Assert.AreEqual(ServiceRoute, m.Headers.Get("Route"));
             Assert.AreEqual($"sip:{NgnNumber}@{NgnDomain}", Uri(m, "From"));
+            Assert.AreEqual($"<sip:{NgnNumber}@{NgnDomain}>", m.Headers.Get("P-Preferred-Identity"));
+            Assert.AreEqual(privacy, m.Headers.Get("Privacy"));
             Assert.Contains("timer", m.Headers.Get("Supported")!);
             Assert.Contains("100rel", m.Headers.Get("Supported")!);
             Assert.Contains("PRACK", m.Headers.Get("Allow")!);
@@ -471,13 +504,24 @@ public sealed partial class HgwEndToEndTests
             m.Headers.Add("To", invite.Headers.Get("From")!);
             m.Headers.Add("Call-ID", invite.Headers.Get("Call-ID")!);
             m.Headers.Add("CSeq", "1 UPDATE");
+            m.Headers.Add("Supported", "timer");
             m.Headers.Add("Contact", "<sip:127.0.5.2:5060>");
             m.Headers.Add("Content-Type", "application/sdp");
             m.Body = Encoding.UTF8.GetBytes(sdp);
             await SendAsync(m, ct);
             var ok = await TakeAsync(r => !r.IsRequest && r.Headers.Get("Call-ID") == m.Headers.Get("Call-ID") && SipBuild.CSeq(r).Method == "UPDATE", ct);
             Assert.AreEqual(200, ok.StatusCode);
+            Assert.AreEqual("timer", ok.Headers.Get("Supported"));
+            Assert.AreEqual("timer", ok.Headers.Get("Require"));
+            SameAsOffer(sdp, Encoding.UTF8.GetString(ok.Body.Span));
             return Encoding.UTF8.GetString(ok.Body.Span);
+        }
+
+        /// <summary>koukan からの INVITE を断る (ACK を受ける)</summary>
+        public async Task RejectAsync(SipMessage invite, int code, CancellationToken ct)
+        {
+            await SendAsync(SipBuild.Response(invite, code, "ngn-answer"), ct);
+            await NextRequestAsync("ACK", ct);
         }
 
         /// <summary>koukan へ着信を作る。Request-URI は登録の Contact、To は番号。番号は P-Asserted-Identity で渡す</summary>
@@ -505,23 +549,18 @@ public sealed partial class HgwEndToEndTests
         public async Task<SipMessage> FinalAsync(SipMessage invite, CancellationToken ct)
         {
             var m = await TakeAsync(m => !m.IsRequest && m.StatusCode >= 200 && m.Headers.Get("Call-ID") == invite.Headers.Get("Call-ID"), ct);
-            if (m.StatusCode < 300) SameAsOffer(Encoding.UTF8.GetString(invite.Body.Span), Encoding.UTF8.GetString(m.Body.Span));
+            if (m.StatusCode >= 300) return m;
+            SameAsOffer(Encoding.UTF8.GetString(invite.Body.Span), Encoding.UTF8.GetString(m.Body.Span));
+            Assert.AreEqual("timer", m.Headers.Get("Supported"));
             return m;
         }
 
+        /// <summary>答えの a= 行 (向きは逆にするので除く) が全部申し出にある</summary>
         void SameAsOffer(string offer, string answer)
         {
-            static string[] Lines(string sdp) => sdp.Split("\r\n");
-            var tokens = Lines(answer).First(l => l.StartsWith("m=audio ", StringComparison.Ordinal)).Split(' ')[3..];
-            foreach (var pt in tokens)
-                foreach (var attribute in (string[])[$"a=rtpmap:{pt} ", $"a=fmtp:{pt} "])
-                {
-                    var mine = Lines(offer).FirstOrDefault(l => l.StartsWith(attribute, StringComparison.Ordinal));
-                    var theirs = Lines(answer).FirstOrDefault(l => l.StartsWith(attribute, StringComparison.Ordinal));
-                    if (mine != theirs) lock (Problems) Problems.Add($"答えの {attribute.Trim()} が申し出と違う: {mine} と {theirs}");
-                }
-            var ptime = Lines(offer).FirstOrDefault(l => l.StartsWith("a=ptime:", StringComparison.Ordinal));
-            if (ptime is not null && !Lines(answer).Contains(ptime)) lock (Problems) Problems.Add($"答えの a=ptime が申し出 ({ptime}) と違う");
+            var offered = offer.Split("\r\n");
+            foreach (var line in answer.Split("\r\n").Where(l => l.StartsWith("a=", StringComparison.Ordinal) && l is not ("a=sendrecv" or "a=sendonly" or "a=recvonly" or "a=inactive")))
+                if (!offered.Contains(line)) lock (Problems) Problems.Add($"答えの {line} が申し出に無い");
         }
 
         public Task AckAsync(SipMessage invite, SipMessage ok, CancellationToken ct) => SendAsync(InDialog(invite, ok, "ACK", 1), ct);

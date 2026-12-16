@@ -85,7 +85,7 @@ public sealed class SessionDescriptionTests
             "a=rtpmap:97 opus\r\na=fmtp:* x\r\na=ptime:0.5\r\n");
         // 8 (PCMA) と 97 は読める a=rtpmap が無いので Formats に入れない (字句には残す)
         Assert.IsNull(sdp.Media[0].Ptime);
-        Assert.AreEqual(new PayloadFormat(0, "PCMU", 8000), sdp.Media[0].Formats[0]);
+        Assert.AreEqual(new PayloadFormat(0, "PCMU", 8000) { Unmapped = true }, sdp.Media[0].Formats[0]);
         Assert.HasCount(1, sdp.Media[0].Formats);
         Assert.AreSequenceEqual(new[] { "0", "8", "97" }, sdp.Media[0].FormatTokens.ToArray());
     }
@@ -210,10 +210,15 @@ public sealed class SessionDescriptionTests
         var audio = answer.Media[0];
         Assert.AreEqual("RTP/AVP", audio.Protocol);
         Assert.IsNull(audio.Crypto);
-        // telephone-event の a=fmtp と a=ptime は申し出のまま (ひかり電話の網の作法)
+        // telephone-event の a=fmtp は申し出のまま。a=ptime は申し出にあるときだけ、送る 20 を書く (ひかり電話の網の作法)
         Assert.AreSequenceEqual(new[] { Pcmu, new PayloadFormat(101, "telephone-event", 8000, 1, "0-16") }, audio.Formats.ToArray());
         Assert.AreEqual(20, audio.Ptime);
-        Assert.AreEqual(30, SessionDescription.Parse(Plain.Replace("a=ptime:20", "a=ptime:30", StringComparison.Ordinal)).Answer([Pcmu], "127.0.0.1", 30000, null)!.Media[0].Ptime);
+        Assert.AreEqual(20, SessionDescription.Parse(Plain.Replace("a=ptime:20", "a=ptime:30", StringComparison.Ordinal)).Answer([Pcmu], "127.0.0.1", 30000, null)!.Media[0].Ptime);
+        // a=rtpmap の無い 0 と a=ptime の無い申し出には、どちらも書かない
+        var bare = SessionDescription.Parse(Plain.Replace("a=rtpmap:0 PCMU/8000\n", "", StringComparison.Ordinal).Replace("a=ptime:20\n", "", StringComparison.Ordinal))
+            .Answer([Pcmu], "127.0.0.1", 30000, null)!.Format();
+        Assert.DoesNotContain("a=rtpmap:0 ", bare);
+        Assert.DoesNotContain("a=ptime", bare);
     }
 
     [TestMethod]

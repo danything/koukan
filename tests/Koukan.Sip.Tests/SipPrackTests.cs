@@ -65,7 +65,7 @@ public sealed class SipPrackTests
         line.Deliver(progress);
         Assert.IsNull(await line.NothingAsync());
 
-        // 出る前の UPDATE (網のトーキ) に答える。セッションタイマはまだ張らない
+        // 出る前の UPDATE (網のトーキ) に答える。2xx にタイマのヘッダーを書く (付表 ii-12)
         var update = WithSdp(new SipMessage { Method = "UPDATE", RequestUri = "sip:0300000000@127.0.0.1:5070" });
         update.Headers.Add("Via", $"SIP/2.0/UDP 192.0.2.10:5060;branch={SipBuild.NewBranch()}");
         update.Headers.Add("From", progress.Headers.Get("To")!);
@@ -79,7 +79,7 @@ public sealed class SipPrackTests
         await d.AnswerReofferAsync(Sdp, default);
         var updated = await NextAsync(line, m => !m.IsRequest && SipBuild.CSeq(m).Method == "UPDATE");
         Assert.AreEqual(200, updated.StatusCode);
-        Assert.IsNull(updated.Headers.Get("Session-Expires"));
+        Assert.AreEqual("timer", updated.Headers.Get("Require"));
 
         // 後の 1xx が最初の SDP を繰り返しても、UPDATE で替えた行き先を戻さない (SDP を渡さない)
         var ringing = WithSdp(SipBuild.Response(invite, 180, "ngn1"));

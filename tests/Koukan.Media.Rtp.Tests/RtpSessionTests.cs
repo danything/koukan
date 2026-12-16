@@ -179,6 +179,31 @@ public sealed class RtpSessionTests
     }
 
     [TestMethod]
+    public async Task 送り先が変わればSSRCを替え同じ送り先なら替えない()
+    {
+        await using var a = await Open();
+        using var r1 = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        using var r2 = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        r1.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        r2.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var codec = new TestCodec();
+        var buffer = new byte[2048];
+        async Task<uint> NextSsrc(Socket r, short value)
+        {
+            a.Send(Frame(value));
+            var n = await r.ReceiveAsync(buffer, TestContext.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+            Assert.IsTrue(RtpPacket.TryRead(buffer.AsSpan(0, n), out var header, out _));
+            return header.Ssrc;
+        }
+        a.Configure(Parameters((IPEndPoint)r1.LocalEndPoint!, codec));
+        var first = await NextSsrc(r1, 1);
+        a.Configure(Parameters((IPEndPoint)r1.LocalEndPoint!, codec));
+        Assert.AreEqual(first, await NextSsrc(r1, 2));
+        a.Configure(Parameters((IPEndPoint)r2.LocalEndPoint!, codec));
+        Assert.AreNotEqual(first, await NextSsrc(r2, 3));
+    }
+
+    [TestMethod]
     public async Task 読めないパケットは埋めて続ける()
     {
         await using var b = await Open();

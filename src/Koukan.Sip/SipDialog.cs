@@ -260,10 +260,11 @@ internal sealed class SipDialog : ISipDialog
         {
             foreach (var rr in tx.Request.Headers.GetAll("Record-Route")) m.Headers.Add("Record-Route", rr);
             m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+            // 1xx と 2xx に Allow (UNI 別表 1 の付表 ii-10 の 2)
+            m.Headers.Add("Allow", ua.Allows);
         }
         if (sdp is not null)
         {
-            m.Headers.Add("Allow", ua.Allows);
             m.Headers.Add("Content-Type", "application/sdp");
             m.Body = SipUserAgent.Body(sdp);
         }
@@ -291,7 +292,7 @@ internal sealed class SipDialog : ISipDialog
     {
         var tx = IncomingTx();
         var ok = InviteResponse(tx, 200, sdp);
-        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok) : null;
+        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok, start: true) : null;
         TaskCompletionSource<bool> wait;
         lock (gate)
         {
@@ -474,7 +475,7 @@ internal sealed class SipDialog : ISipDialog
             }
             var ok = SipBuild.Response(r, 200);
             ok.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
-            var timer = ua.SessionTimers && confirmed ? SipSessionTimer.Answer(r, ok) : null;
+            var timer = ua.SessionTimers ? SipSessionTimer.Answer(r, ok, confirmed) : null;
             await tx.RespondAsync(ok, ct);
             ApplySessionTimer(timer);
             return;
@@ -522,7 +523,7 @@ internal sealed class SipDialog : ISipDialog
         }
         var ok = InviteResponse(tx, 200, sdp);
         // 出る前の UPDATE ではセッションタイマを張らない (張るのは 2xx から)
-        var timer = ua.SessionTimers && confirmed ? SipSessionTimer.Answer(tx.Request, ok) : null;
+        var timer = ua.SessionTimers ? SipSessionTimer.Answer(tx.Request, ok, confirmed) : null;
         if (wait is null)
         {
             // UPDATE には ACK が来ない
