@@ -11,7 +11,7 @@ public interface ISipUserAgent
     /// <summary>届いた INVITE (新しい通話)。内線からのものは認証を済ませてある</summary>
     ChannelReader<ISipDialog> Incoming { get; }
 
-    /// <summary>INVITE を送る。答えは <see cref="ISipDialog.Events"/> に来る</summary>
+    /// <summary>INVITE を送る。答えは <see cref="ISipDialog.Events"/> に来る。1xx の後は時間切れが無いので、鳴らす長さは呼ぶ側が持つ (<see cref="ISipDialog.HangUpAsync"/> で CANCEL)</summary>
     ValueTask<ISipDialog> InviteAsync(SipInvite invite, CancellationToken ct);
 }
 
@@ -54,7 +54,7 @@ public interface ISipDialog : IAsyncDisposable
     /// <summary>re-INVITE (<see cref="SipReoffered"/>) に 200 と答えの SDP を返す</summary>
     ValueTask AnswerReofferAsync(string sdp, CancellationToken ct);
 
-    /// <summary>切る。つながる前なら CANCEL (発信) か 487 (着信)、つながった後は BYE</summary>
+    /// <summary>切る。つながる前なら CANCEL (発信) か 487 (着信)、つながった後は BYE。<see cref="SipEnded"/> はすぐ出し、相手の応答は待たない</summary>
     ValueTask HangUpAsync(CancellationToken ct);
 }
 

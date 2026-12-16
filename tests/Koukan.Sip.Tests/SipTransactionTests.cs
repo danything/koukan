@@ -180,7 +180,7 @@ public sealed class SipTransactionTests
         await using var owned = layer;
         var responses = Channel.CreateUnbounded<SipMessage>();
         var invite = Outgoing("INVITE");
-        layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r), () => responses.Writer.TryComplete());
+        layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r.Message), () => responses.Writer.TryComplete());
         Assert.AreEqual("INVITE", (await t.NextAsync()).Method);
         // タイマー A
         Assert.AreEqual("INVITE", (await t.NextAsync(500)).Method);
@@ -219,7 +219,7 @@ public sealed class SipTransactionTests
         await using var owned = layer;
         var responses = Channel.CreateUnbounded<SipMessage>();
         var invite = Outgoing("INVITE");
-        layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r), () => { });
+        layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r.Message), () => { });
         await t.NextAsync();
         Assert.IsNull(await t.NothingAsync(300));
         var ok = SipBuild.Response(invite, 200, "p1");

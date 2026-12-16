@@ -137,7 +137,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         {
             SipClientTransaction? tx;
             lock (gate) clients.TryGetValue(ClientKey(via.Branch, cseqMethod), out tx);
-            if (tx is not null) tx.OnResponse(m);
+            if (tx is not null) tx.OnResponse(r);
             else user!.OnStrayResponse(r);
         }
     }
@@ -160,7 +160,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
     }
 
     /// <summary>要求を送り、応答を待つトランザクションを始める。要求の最初の Via に branch を付けておく</summary>
-    public SipClientTransaction Send(SipMessage request, SipPeer to, Action<SipMessage> onResponse, Action onFailed)
+    public SipClientTransaction Send(SipMessage request, SipPeer to, Action<SipReceived> onResponse, Action onFailed)
     {
         var key = ClientKey(SipBuild.TopVia(request).Branch, request.Method!);
         var tx = new SipClientTransaction(this, key, request, to, onResponse, onFailed);
@@ -173,7 +173,7 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
     public ValueTask SendAsync(SipMessage message, SipPeer to, CancellationToken ct) =>
         transports.TryGetValue(to.Transport, out var t) ? t.SendAsync(message, to, ct) : throw new IOException($"{to.Transport} のトランスポートが無い");
 
-    static async Task RespondQuietlyAsync(SipServerTransaction tx, int code)
+    internal static async Task RespondQuietlyAsync(SipServerTransaction tx, int code)
     {
         try
         {
@@ -447,7 +447,7 @@ internal sealed class SipClientTransaction
 
     readonly SipTransactionLayer layer;
     readonly string key;
-    readonly Action<SipMessage> onResponse;
+    readonly Action<SipReceived> onResponse;
     readonly Action onFailed;
     readonly Lock gate = new();
     readonly CancellationTokenSource timers;
@@ -456,7 +456,7 @@ internal sealed class SipClientTransaction
     bool abandoned;
     SipMessage? ack;
 
-    internal SipClientTransaction(SipTransactionLayer layer, string key, SipMessage request, SipPeer peer, Action<SipMessage> onResponse, Action onFailed)
+    internal SipClientTransaction(SipTransactionLayer layer, string key, SipMessage request, SipPeer peer, Action<SipReceived> onResponse, Action onFailed)
     {
         this.layer = layer;
         this.key = key;
@@ -543,8 +543,9 @@ internal sealed class SipClientTransaction
         if (!gaveUp) onFailed();
     }
 
-    internal void OnResponse(SipMessage response)
+    internal void OnResponse(SipReceived received)
     {
+        var response = received.Message;
         var code = response.StatusCode;
         bool gaveUp;
         lock (gate) gaveUp = abandoned;
@@ -597,7 +598,7 @@ internal sealed class SipClientTransaction
             _ = layer.AfterAsync(wait, layer.Stopping, Terminate);
         }
         if (sendAck is not null) _ = layer.SendQuietlyAsync(sendAck, Peer);
-        if (pass) onResponse(response);
+        if (pass) onResponse(received);
     }
 
     /// <summary>3xx〜6xx への ACK (RFC 3261 の 17.1.1.3。branch は INVITE と同じ)</summary>

@@ -1,0 +1,229 @@
+using System.Text;
+using System.Threading.Channels;
+
+namespace Koukan.Sip;
+
+/// <summary>
+/// SIP の UA。トランスポート (UDP のトランクと TLS の内線) をまとめ、登録・INVITE・CANCEL・BYE・OPTIONS に答える。
+/// 内線 (TLS) からの INVITE はダイジェスト認証 (407) を通したものだけ <see cref="Incoming"/> に出す。UDP は待ち受けの住所 (127.0.0.1) で守る
+/// </summary>
+public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransactionUser
+{
+    internal const string Allow = "INVITE, ACK, CANCEL, BYE, OPTIONS, REGISTER";
+
+    readonly SipTransactionLayer layer;
+    readonly SipRegistrar registrar;
+    readonly Channel<ISipDialog> incoming = Channel.CreateUnbounded<ISipDialog>();
+    readonly Dictionary<string, SipDialog> dialogs = [];
+    readonly Lock gate = new();
+
+    public SipUserAgent(IReadOnlyList<ISipTransport> transports, SipRegistrar registrar)
+        : this(transports, registrar, SipTimers.Default)
+    {
+    }
+
+    internal SipUserAgent(IReadOnlyList<ISipTransport> transports, SipRegistrar registrar, SipTimers timers)
+    {
+        this.registrar = registrar;
+        layer = new SipTransactionLayer(transports, timers);
+        layer.Error += e => Error?.Invoke(e);
+        foreach (var tls in transports.OfType<TlsSipTransport>()) tls.ConnectionClosed += OnConnectionClosed;
+        layer.Start(this);
+    }
+
+    /// <summary>受け取りやタイマーの中で出た例外 (ログに書く)</summary>
+    public event Action<Exception>? Error;
+
+    public ChannelReader<ISipDialog> Incoming => incoming.Reader;
+
+    internal SipTransactionLayer Layer => layer;
+
+    public ValueTask<ISipDialog> InviteAsync(SipInvite invite, CancellationToken ct)
+    {
+        var dialog = SipDialog.Outgoing(this, invite);
+        Add(dialog);
+        dialog.Start();
+        return ValueTask.FromResult<ISipDialog>(dialog);
+    }
+
+    static string Key(string callId, string localTag) => callId + "|" + localTag;
+
+    void Add(SipDialog d)
+    {
+        lock (gate) dialogs[Key(d.CallId, d.LocalTag)] = d;
+    }
+
+    internal void Remove(SipDialog d)
+    {
+        lock (gate) dialogs.Remove(Key(d.CallId, d.LocalTag));
+    }
+
+    /// <summary>こちらの tag (要求なら To の、応答なら From の) で探す</summary>
+    SipDialog? Find(SipMessage m, string header)
+    {
+        var tag = SipSyntax.ParseNameAddr(m.Headers.Get(header)!)!.Tag;
+        if (tag is null) return null;
+        lock (gate) return dialogs.GetValueOrDefault(Key(m.Headers.Get("Call-ID")!, tag));
+    }
+
+    void OnConnectionClosed(string connectionId)
+    {
+        registrar.ForgetConnection(connectionId);
+        List<SipDialog> affected;
+        lock (gate) affected = [.. dialogs.Values.Where(d => d.Peer.ConnectionId == connectionId)];
+        foreach (var d in affected) d.OnConnectionClosed(connectionId);
+    }
+
+    /// <summary>同じ相手か (同じトランスポートで、TLS なら同じクライアント証明書)</summary>
+    internal static bool SameSender(SipPeer known, SipPeer p) =>
+        p.Transport == known.Transport
+        && (known.ClientCertificate is null || p.ClientCertificate?.Thumbprint == known.ClientCertificate.Thumbprint);
+
+    internal int DialogCount
+    {
+        get
+        {
+            lock (gate) return dialogs.Count;
+        }
+    }
+
+    void ISipTransactionUser.OnRequest(SipServerTransaction tx) => _ = HandleAsync(tx);
+
+    async Task HandleAsync(SipServerTransaction tx)
+    {
+        var ct = layer.Stopping;
+        var request = tx.Request;
+        try
+        {
+            // CANCEL は To の tag があっても (re-INVITE の取り消し) トランザクションで探す
+            if (request.Method == "CANCEL")
+            {
+                await CancelAsync(tx, ct);
+                return;
+            }
+            if (SipSyntax.ParseNameAddr(request.Headers.Get("To")!)!.Tag is not null)
+            {
+                await InDialogAsync(tx, ct);
+                return;
+            }
+            switch (request.Method)
+            {
+                case "REGISTER" when tx.Peer.Transport == SipTransportKind.Tls:
+                    await registrar.HandleAsync(tx, ct);
+                    break;
+                case "INVITE":
+                    await NewInviteAsync(tx, ct);
+                    break;
+                case "OPTIONS":
+                    await tx.RespondAsync(WithAllow(SipBuild.Response(request, 200, SipBuild.NewTag())), ct);
+                    break;
+                default:
+                    await tx.RespondAsync(WithAllow(SipBuild.Response(request, 405, SipBuild.NewTag())), ct);
+                    break;
+            }
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or System.Net.Sockets.SocketException)
+        {
+            // 相手が消えた・もう答えた
+        }
+        catch (Exception e)
+        {
+            layer.Report(e);
+            await SipTransactionLayer.RespondQuietlyAsync(tx, 500);
+        }
+    }
+
+    static SipMessage WithAllow(SipMessage m)
+    {
+        m.Headers.Add("Allow", Allow);
+        return m;
+    }
+
+    async Task NewInviteAsync(SipServerTransaction tx, CancellationToken ct)
+    {
+        var request = tx.Request;
+        string? extension = null;
+        if (tx.Peer.Transport == SipTransportKind.Tls)
+        {
+            extension = await registrar.Authenticator.AuthenticateAsync(tx, ct);
+            if (extension is null) return;
+        }
+        if (!IsSdp(request))
+        {
+            // 申し出の無い INVITE (遅い申し出) は受けない
+            await tx.RespondAsync(SipBuild.Response(request, 488, SipBuild.NewTag()), ct);
+            return;
+        }
+        if (request.Headers.Get("Contact") is not { } contact || SipSyntax.ParseNameAddr(SipSyntax.SplitList(contact)[0]) is null
+            || SipSyntax.ParseUri(request.RequestUri!) is null)
+        {
+            await tx.RespondAsync(SipBuild.Response(request, 400, SipBuild.NewTag()), ct);
+            return;
+        }
+        var dialog = SipDialog.Incoming(this, tx, extension);
+        Add(dialog);
+        if (!incoming.Writer.TryWrite(dialog)) await dialog.RejectAsync(503, ct);
+    }
+
+    internal static bool IsSdp(SipMessage m) =>
+        !m.Body.IsEmpty && (m.Headers.Get("Content-Type") ?? "").Trim().StartsWith("application/sdp", StringComparison.OrdinalIgnoreCase);
+
+    async Task CancelAsync(SipServerTransaction tx, CancellationToken ct)
+    {
+        var invite = layer.FindInvite(tx.Request);
+        if (invite is null || !SameSender(invite.Peer, tx.Peer))
+        {
+            await tx.RespondAsync(SipBuild.Response(tx.Request, 481, SipBuild.NewTag()), ct);
+            return;
+        }
+        await tx.RespondAsync(SipBuild.Response(tx.Request, 200, SipBuild.NewTag()), ct);
+        SipDialog? dialog;
+        lock (gate) dialog = dialogs.Values.FirstOrDefault(d => d.InviteTransaction == invite || d.Reoffer == invite);
+        if (dialog is not null) dialog.OnCancel(invite);
+        else await SipTransactionLayer.RespondQuietlyAsync(invite, 487);
+    }
+
+    async Task InDialogAsync(SipServerTransaction tx, CancellationToken ct)
+    {
+        var request = tx.Request;
+        var dialog = Find(request, "To");
+        if (dialog is null || !dialog.SamePeer(tx.Peer))
+        {
+            await tx.RespondAsync(SipBuild.Response(request, 481), ct);
+            return;
+        }
+        await dialog.OnRequestAsync(tx, ct);
+    }
+
+    void ISipTransactionUser.OnAck(SipReceived ack)
+    {
+        if (Find(ack.Message, "To") is { } d && d.SamePeer(ack.From)) d.OnAck(ack.Message);
+    }
+
+    void ISipTransactionUser.OnStrayResponse(SipReceived response)
+    {
+        // 終わった INVITE のトランザクションの後の 2xx の再送には ACK を返し直す
+        if (response.Message.StatusCode is >= 200 and < 300 && SipBuild.CSeq(response.Message).Method == "INVITE")
+            Find(response.Message, "From")?.OnStray2xx(response.Message);
+    }
+
+    /// <summary>Contact に書く URI</summary>
+    internal static string ContactUri(ISipTransport t, string user) =>
+        t.Kind == SipTransportKind.Tls ? $"sip:{user}@{t.Host}:{t.LocalEndPoint.Port};transport=tls" : $"sip:{user}@{t.Host}:{t.LocalEndPoint.Port}";
+
+    internal static string Via(ISipTransport t) =>
+        $"SIP/2.0/{(t.Kind == SipTransportKind.Tls ? "TLS" : "UDP")} {t.Host}:{t.LocalEndPoint.Port};branch={SipBuild.NewBranch()};rport";
+
+    internal static string Quote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+    internal static ReadOnlyMemory<byte> Body(string sdp) => Encoding.UTF8.GetBytes(sdp);
+
+    public async ValueTask DisposeAsync()
+    {
+        List<SipDialog> open;
+        lock (gate) open = [.. dialogs.Values];
+        foreach (var d in open) await d.DisposeAsync();
+        incoming.Writer.TryComplete();
+        await layer.DisposeAsync();
+    }
+}
