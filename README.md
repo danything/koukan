@@ -17,7 +17,7 @@
 | `ARI_URL` | (無し) | Asterisk の HTTP (`http://127.0.0.1:8088`)。無ければ着信の流れを動かさない |
 | `ARI_USER` / `ARI_PASSWORD` | (`ARI_URL` があれば必須) | ARI のユーザー (`ari.conf`) |
 | `ARI_APP` | `koukan` | Stasis のアプリの名前 |
-| `EXTENSIONS` | `201,202,203,204` | 内線の番号 (着信で全部鳴らす。`extensions.conf` と揃える) |
+| `EXTENSIONS` | `201,202,203,204` | 内線の番号 (着信で全部鳴らす。`extensions.conf` の `from-ext` と揃える) |
 | `SIP_ADDRESS` | (`ARI_URL` があれば必須) | LAN の内線に SDP で見せる住所 (ノードの住所) |
 | `SIP_EXTERNAL_ADDRESS` | (無し) | 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
 | `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 内線の TLS の証明書 (`tls.crt`・`tls.key`)、クライアント証明書を出す CA (`client-ca.crt`)、内線ごとの証明書 (`cert-<内線>.crt`。指紋で引き、起動のときに読む)、パスワード (`password-<内線>`) |

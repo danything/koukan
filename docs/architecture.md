@@ -39,7 +39,7 @@ HGW ──SIP/UDP・G.711──▶ Asterisk
 
 ### 着信の流れ
 
-HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図する。内線は koukan が持ち、Asterisk からは SIP トランクの先に見える ([段階 3 の Asterisk とのつなぎ](#段階-34-の作り))。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
+HGW との SIP・RTP と FAX は Asterisk が扱い、koukan は ARI で指図する。内線は koukan が持ち、Asterisk からは SIP トランクの先に見える ([asterisk.md](asterisk.md#koukan-とつなぐ))。留守電の音 (案内と録音) は koukan が ARI の外部メディアの WebSocket で持つ。
 
 1. HGW からの着信は dialplan の Stasis で koukan に来る。koukan は鳴らし (ring)、内線 (`EXTENSIONS`、既定 201〜204) を全部同時に呼ぶ (`PJSIP/<内線>@koukan` を originate。koukan は内線の登録先を全部呼ぶ。出たら `dial,<着信の id>` を付けて Stasis に入る)
 2. 最初に出た内線と bridge でつなぎ、ほかの内線は切る
@@ -262,4 +262,4 @@ spandsp (段階 4 の FAX 用で、今は読まない)・libopus と、spandsp �
 クラスタには Helm の chart ([charts/koukan](../charts/koukan/README.md)、`oci://ghcr.io/danything/charts/koukan`) で出す。
 
 - Entra ID のアプリの登録と、アプリのロール `user` (koukan の `OIDC_ROLE`) は、クラスタに出すときに gitops の Pulumi で作り、使う人に割り当てる
-- ソースや配布物から取るもの (Dockerfile の版と sha256) は Renovate が上げないので、手で上げる
+- ソースや配布物から取るもの (Dockerfile の版とハッシュ) は Renovate が上げないので、手で上げる
