@@ -167,31 +167,61 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 
 ### 段階 5: ひかり電話に直接つなぐ
 
-段階 4 で koukan が持つ SIP の UA を、HGW ではなく NTT の網に登録する。網との約束は NTT 東の技術参考資料 ([ひかり電話のインタフェース 9.2 版](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf)、[NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf)) にある。
+段階 4 の SIP の UA を、HGW ではなく NTT の網に登録する。`LINE=ngn` で切り替える (既定は `hgw`)。網との約束は NTT 東の技術参考資料の 2 つで、下では [資料] と [UNI] と書く。
 
-- ONU の Ethernet に直接つなぐ。SIP は IPv4。住所・経路・SIP サーバは DHCPv4 で受ける (SIP サーバは option 120)
-- 1 つの番号に登録できる住所は 1 つ。HGW と並べては使えない
-- 音声は G.711 μ-law (20 ms) を必ず入れる。緊急通報は G.711 だけでかける。184・186 の後の 110・118・119 も緊急通報として扱う。切った後の緊急機関からの呼び返しに出られるようにする
-- 対応しない SDP の着信には、Warning を付けた 488 を返す。保留は保留音を流す。ひかり電話の通信は優先して送り、優先度の印 (DSCP。値は UNI の表 6-1) を付ける
+- [資料]: [ひかり電話のインタフェース 9.2 版](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf)
+- [UNI]: [NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf) の本編と別表 1。別表 1 の付属資料 A は、TTC TR-9024 の選べる作法のうち網が選んだもの (表の網掛け)。下の「付表 ii-6 の 3」はその表と項番
 
-資料に細かく書いていない作法 (SIP は UDP、DHCP のベンダーのオプションで番号とドメインを受ける、REGISTER に認証が無い、Via に rport を付けない、発信の Route は REGISTER の応答の Path と Service-Route から作る) は、公開の実装 ([asterisk-ntt](https://github.com/morimoto-kenji/asterisk-ntt)・[ftth-sip](https://github.com/menhera-org/ftth-sip) など) で知った。どれも使う人が少なく保守も続くか分からないので、動きを知るのに使うだけで、コードは写さない。
+段階 4 から変えること:
 
-端末設備等規則の固定電話端末の決まり ([32 条の 2〜8](https://laws.e-gov.go.jp/law/360M50001000031)) と koukan:
-
-| 条 | 求めること | koukan |
+| 項目 | koukan | 根拠 |
 |---|---|---|
-| 32 条の 2 | 呼の設定と切断のメッセージを送る | SIP の INVITE・BYE・CANCEL |
-| 32 条の 3 | 相手の応答を自動で確かめる発信は、応答が無ければ 2 分以内に切る。自動の掛け直しは、15 回を超えるなら 3 分に 2 回まで | FAX は 60 秒呼んで切る。掛け直しは作らない |
-| 32 条の 4 | 登録できなかったら、網が指す待ち時間 (Retry-After) か、決めた待ち時間の後に登録し直す | 段階 4 の SIP で作る |
-| 32 条の 5 | ふくそうの信号を受けたら、使う人に知らせる | 内線に断りの応答を返して知らせる |
-| 32 条の 6 | 緊急通報をかけられる | 外線を許していない内線からも出す |
-| 32 条の 7・8 | 電気的条件と、通話でない音 (FAX の信号など) の送出電力 | 市販の NIC を使う。送出電力は測る |
+| 住所 | ホスト (Talos) が ONU の側の NIC を DHCPv4 で受ける。koukan は DHCP で住所を取らない (住所を付けるにはホストの権限が要り、ホストの DHCP とぶつかる)。SIP サーバ (option 120)、番号とドメイン (option 125 の企業番号 210) は、koukan が DHCPINFORM で問う (68 番で待つので NET_BIND_SERVICE が要る)。`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` があればそちらを使う | [資料] 3.3.1、[UNI] 本編の表 B-2。option 124・125 の中身は資料に無く、公開の実装から知った |
+| SIP の下 | UDP/IPv4 の 5060。資料に無いヘッダーとパラメータは使わない (Via に rport を付けない) | 付表 ii-13 の 1、ii-2 の 14、ii-3 の 4 |
+| 優先度 | SIP と、音声 (sendrecv で張った m=audio) の RTP・RTCP に DSCP 46 (最優先クラス) を付ける | [UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
+| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。期限は網が指す値に合わせ、423 には Min-Expires で送り直す。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にする | 付表 ii-5 の 2〜5、ii-3 の 3、[資料] 4.1.1 |
+| 認証 | 資料に無い (網は問わない前提)。問われたら段階 4 と同じく答える | 公開の実装 |
+| 着信 | Request-URI が登録の Contact と違えば 404。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
+| 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`。184 は外して `Privacy: id`、186 は外して `Privacy: none`、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-6 の 6、[資料] 7.1.4 |
+| 100rel・UPDATE | Supported に 100rel を書き、Allow に PRACK と UPDATE を足す。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3・4・10、ii-10、[UNI] 別表 1 の 6.2 |
+| セッションタイマ | 届いた INVITE・re-INVITE・UPDATE に Supported: timer があれば、2xx に Session-Expires と Require: timer を付ける。refresher は網が書いたものに従い、書いていなければ網 (uac) にする。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る。発信の INVITE には timer を書かない | 付表 ii-10 の 5・7、ii-11 の 2・3、ii-12 の 1・2、RFC 4028 |
+| SDP | 発信は m=audio 1 本に μ-law (20 ms) と telephone-event。受けられない申し出には Warning (300・304・305) を付けた 488 | [資料] 4.2.1・7.1.1・7.1.2、[UNI] 別表 1 の 5.2.3 |
+| RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (網が切る) | [UNI] 別表 1 の B.1.1.9・B.1.2 |
+| 保留 | 内線が保留したら、網へは保留音を送る (みなし保留) | [資料] 7.1.3 |
+| 緊急通報 | μ-law だけでかける。184・186 の後の 110・118・119 も緊急通報。呼び返しに出る (段階 4 のまま) | [資料] 7.1.5 |
+| 通話中の着信 | キャッチホンは作らないので、外線で話している間の着信は 486 で断る | [資料] 7.3.1・7.3.3 |
+| `#` で始まる番号 | 作らない (断る) | [資料] 7.3.5 |
+| FAX | 段階 4 のまま G.711 で送り受けする。T.38 (m=image) は網が通すが求められていない | [資料] 表 4-2 |
 
-進め方:
+作らないもの: P-Associated-URI (追加の番号)、reg-event、MESSAGE、映像、IPv6 の SIP。
 
-1. 段階 3・4 を HGW の内線のまま動かす
-2. NTT に事前相談し、適合検査を申し込む ([法律と認証](legal.md#ひかり電話に直接つなぐとき))。合格してから HGW を外す。インターネットの側も、HGW の代わりのルーターが要る
-3. 回線でしか確かめられないこと: HGW 以外の機械にも DHCP が番号を返すか、REGISTER と INVITE の実物、ふくそうの信号 (記入要領の例では Warning 399) と緊急の呼び返しの見分け方
+「公開の実装」は [asterisk-ntt](https://github.com/morimoto-kenji/asterisk-ntt) と [ftth-sip](https://github.com/menhera-org/ftth-sip)・[ftth-dhcp](https://github.com/menhera-org/ftth-dhcp)。使う人が少なく保守も続くか分からないので、動きを知るのに使うだけで、コードは写さない。
+
+#### 端末設備等規則と適合検査
+
+固定電話端末の決まり ([32 条の 2〜8](https://laws.e-gov.go.jp/law/360M50001000031)) と、検査で見せるもの (記入要領 ([NTT 東](https://www.ntt-east.co.jp/tekigou/pdf/s_kinyu.pdf)) の試験に合わせる):
+
+| 条・項目 | koukan | 確かめ方 |
+|---|---|---|
+| 32 条の 2 (呼の設定と切断) | INVITE・BYE・CANCEL | 偽の網のテスト |
+| 32 条の 3 (応答の無い発信は 2 分で切る、自動の掛け直し) | FAX は 60 秒呼んで切る。掛け直しは作らない | テスト |
+| 32 条の 4 (登録の送り直し) | Retry-After か 30 秒から倍にして 10 分まで | テスト |
+| 32 条の 5 (ふくそうを知らせる) | 網の断り (503 など) を内線へ返す | テスト。回線で網の信号を見る |
+| 32 条の 6 (緊急通報) | 外線を許していない内線からも、184・186 付きでも出す | テスト |
+| 32 条の 7・8 (電気的条件、通話でない音の送出電力) | 市販の NIC。FAX の信号の電力は測る | 測る |
+| 上の表 (網の作法) | 偽の網 (テストの中) が守らせる | テスト |
+
+#### 回線と NTT の相談でしか決められないこと
+
+- 適合検査をどちらで受けるか (自営端末かソフトフォンか)。光コラボの契約で自前の機器をつなげるか ([法律と認証](legal.md#ひかり電話に直接つなぐとき))
+- 網が DHCPINFORM に答えるか。HGW 以外の機械 (MAC) にも番号とドメインを返すか。option 124 が要るか
+- REGISTER の期限の値、網が認証を問うか、Service-Route と Path の実物、P-Called-Party-ID が来るか
+- ふくそうの信号 (記入要領の例では Warning 399) と、緊急機関からの呼び返しの見分け方
+- 網が refresher を誰にするか、更新の間隔 (Min-SE)。網のトーキが信頼できる 18x と UPDATE のどちらで来るか
+- 通話を切る RTP・RTCP の無音の長さ (koukan は RTCP を送らない。網は受けた後にだけ見る)
+- FAX の信号の送出電力の測定、ONU の先のスイッチ (インターネットのルーターと NIC を並べる) で網が 2 つの MAC を受けるか
+
+進め方: 段階 4 を HGW の内線のまま動かし、NTT に事前相談して適合検査を申し込む。合格してから HGW を外す (インターネットの側にも HGW の代わりのルーターが要る)。
 
 ## .NET の決まり
 
