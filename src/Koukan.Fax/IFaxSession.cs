@@ -1,7 +1,7 @@
 namespace Koukan.Fax;
 
 /// <summary>
-/// 音声 (G.711 を PCM に戻したもの) で送り受けする FAX 1 通 (spandsp の T.30。段階 4)。
+/// 音声 (G.711 を PCM に戻したもの) で送り受けする FAX 1 通 (spandsp の T.30)。
 /// 通話の制御が 20 ms ごとに <see cref="Process"/> を呼び、届いた音を渡して送る音を受け取る
 /// </summary>
 public interface IFaxSession : IDisposable
@@ -32,7 +32,7 @@ public interface IFaxSessionFactory
     IFaxToneDetector CreateToneDetector();
 }
 
-/// <summary>着信の音から FAX の CNG (1100 Hz) を聞き分ける (spandsp の modem_connect_tones。段階 4)</summary>
+/// <summary>着信の音から FAX の CNG (1100 Hz) を聞き分ける (spandsp の modem_connect_tones)</summary>
 public interface IFaxToneDetector : IDisposable
 {
     /// <summary>1 枚を渡す。CNG を聞き分けたら true</summary>

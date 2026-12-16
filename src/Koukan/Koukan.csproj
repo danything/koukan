@@ -3,7 +3,7 @@
     <AssemblyName>Koukan</AssemblyName>
     <!-- Native AOT で publish する (イメージは runtime-deps の chiseled)。ビルドでも AOT とトリムの解析が効き、警告は TreatWarningsAsErrors で落ちる -->
     <PublishAot>true</PublishAot>
-    <!-- PDFium の LibraryImport (FAX を送る) が作るコードに要る -->
+    <!-- ネイティブのライブラリを呼ぶのに要る -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!--
@@ -30,7 +30,7 @@
     <PackageReference Include="RazorSlices" Version="0.12.2" />
   </ItemGroup>
   <ItemGroup>
-    <!-- 段階 3〜4 の部品 (docs/architecture.md の「段階 3〜4 の作り」)。部品どうしは下へだけ依る -->
+    <!-- 部品 (docs/architecture.md の「作り」)。部品どうしは下へだけ依る -->
     <ProjectReference Include="../Koukan.Sip/Koukan.Sip.csproj" />
     <ProjectReference Include="../Koukan.Sdp/Koukan.Sdp.csproj" />
     <ProjectReference Include="../Koukan.Media.Rtp/Koukan.Media.Rtp.csproj" />

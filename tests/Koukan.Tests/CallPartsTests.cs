@@ -7,7 +7,7 @@ using Koukan.Media.Rtp;
 
 namespace Koukan.Tests;
 
-/// <summary>段階 4 の通話の部品: 発信の決まり・緊急通報の時刻・留守電と FAX (RTP は偽物)</summary>
+/// <summary>通話の部品: 発信の決まり・緊急通報の時刻・留守電と FAX (RTP は偽物)</summary>
 [TestClass]
 public sealed class CallPartsTests
 {

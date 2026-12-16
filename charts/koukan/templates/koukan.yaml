@@ -63,7 +63,7 @@ spec:
             - name: OIDC_ROLE
               value: {{ .Values.oidc.role | quote }}
             - name: SPOOL_DIR
-              # 段階 3 までの PVC と同じ並び (recording/ の下)
+              # 前からある PVC の並び (recording/ の下)。変えると履歴の留守電と FAX を開けなくなる
               value: /var/spool/koukan/recording
             # HGW の SIP は UDP の 5060 (ノードの住所)
             - name: HGW_ADDRESS

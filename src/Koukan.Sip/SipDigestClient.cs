@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace Koukan.Sip;
 
-/// <summary>HGW などの登録先 (段階 4)。UDP で登録し、INVITE も送る</summary>
+/// <summary>HGW などの登録先。UDP で登録し、INVITE も送る</summary>
 /// <param name="Server">登録先の住所とポート</param>
 /// <param name="User">内線番号。認証のユーザー名と、REGISTER の From・To・Contact のユーザー (INVITE の From は呼ぶ側が FromUser で渡す)</param>
 /// <param name="Password">パスワード。認証のたびに受け取りの中で呼ぶので軽く (小さなファイルを読むだけ。秘密を替えれば起動し直さずに効く)。無ければ null</param>

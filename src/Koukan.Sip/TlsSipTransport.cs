@@ -20,7 +20,7 @@ public sealed class TlsSipTransport : ISipTransport
     const int MaxConnections = 256;
 
     /// <summary>同時の握手の上限 (全部と、1 つの住所から)。証明書の無い相手が握手で枠を埋められないように</summary>
-    const int MaxHandshakes = 64;
+    const int MaxHandshakes = 256;
 
     const int MaxHandshakesPerAddress = 4;
 
