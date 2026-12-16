@@ -184,7 +184,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 | 着信 | Request-URI が登録の Contact と違えば断る。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
 | 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`。184 は外して `Privacy: id`、186 は外して `Privacy: none` (RFC 3323・3325 の値)、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-2 の 1、ii-6 の 6、[資料] 7.1.4 |
 | 100rel・UPDATE | Supported に 100rel を書き、Allow に PRACK と UPDATE を足す。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3・4・10、ii-10、[UNI] 別表 1 の 6.2 |
-| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。届いた INVITE・re-INVITE・UPDATE に Supported: timer があれば、2xx に Session-Expires と Supported・Require: timer を付ける。refresher は受けた要求か 2xx に従い、書いていなければ網にする。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-8、ii-11 の 2〜4、ii-12、RFC 4028 |
+| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。届いた INVITE・re-INVITE・UPDATE に Supported: timer があれば、2xx に Session-Expires と Supported・Require: timer を付ける。refresher は受けた要求か 2xx に従う。要求に無ければ 2xx に refresher=uac (網) を書く。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-8、ii-11 の 2〜4、ii-12、RFC 4028 |
 | SDP | 発信は m=audio 1 本に μ-law と telephone-event、a=ptime:20。答えのペイロード型と a= 行は申し出のまま。受けられない申し出には Warning (300・304・305) を付けた 488 | 付表 ii-4 の 2・6・7、[資料] 4.2.1・7.1.1・7.1.2、[UNI] 別表 1 の 5.2.3 |
 | RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (網が切る) | [UNI] 別表 1 の B.1.1.9・B.1.2 |
 | 保留 | 内線が保留したら、網へは保留音を送る (みなし保留) | [資料] 7.1.3 |
@@ -199,7 +199,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 
 #### 端末設備等規則と適合検査
 
-固定電話端末の決まり ([32 条の 2〜8](https://laws.e-gov.go.jp/law/360M50001000031)。NTT 東の[技術的条件](https://www.ntt-east.co.jp/tekigou/pdf/e31.pdf) 14 条が 32 条の 7 を除いて準用する) と、検査で見せるもの (記入要領 ([NTT 東](https://www.ntt-east.co.jp/tekigou/pdf/s_kinyu.pdf)) の試験に合わせる):
+固定電話端末の決まり ([32 条の 2〜8](https://laws.e-gov.go.jp/law/360M50001000031)) と、検査で見せるもの (記入要領 ([NTT 東](https://www.ntt-east.co.jp/tekigou/pdf/s_kinyu.pdf)) の試験に合わせる):
 
 | 条・項目 | koukan | 確かめ方 |
 |---|---|---|
@@ -208,6 +208,7 @@ Asterisk がしていたことを koukan に移し、Asterisk に関わるもの
 | 32 条の 4 (登録の送り直し) | Retry-After か 30 秒から倍にして 10 分まで | テスト |
 | 32 条の 5 (ふくそうを知らせる) | 網の断り (503 など) を内線へ返す | テスト。回線で網の信号を見る |
 | 32 条の 6 (緊急通報) | 外線を許していない内線からも、184・186 付きでも出す | テスト |
+| 32 条の 7 (電気的条件) | 市販の NIC | - |
 | 32 条の 8 (通話でない音の送出電力) | FAX の信号の電力は測る | 測る |
 | 上の表 (網の作法) | 偽の網 (テストの中) が守らせる | テスト |
 
