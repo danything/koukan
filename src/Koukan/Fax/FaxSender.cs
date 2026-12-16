@@ -34,6 +34,8 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
     readonly Lock gate = new();
     readonly Dictionary<string, Sending> sending = [];
     readonly SemaphoreSlim line = new(1, 1);
+    /// <summary>PDFium の子は 1 つずつ動かす</summary>
+    readonly SemaphoreSlim rendering = new(1, 1);
 
     /// <summary>結果が決まった FAX (知らせに使う)</summary>
     public event Func<Call, Task>? Completed;
@@ -55,14 +57,15 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
     /// <summary>ファイルを TIFF にして送り始める。送るのは裏で続ける。ファイルが送れないものなら <see cref="FaxRenderException"/></summary>
     public async Task<string> AcceptAsync(string number, byte[] file, CancellationToken ct)
     {
-        var pdf = JpegPdf.IsJpeg(file) ? JpegPdf.Wrap(file)
+        var pdf = JpegPdf.IsJpeg(file) ? Wrap(file)
             : file.AsSpan().StartsWith("%PDF-"u8) ? file
             : throw new FaxRenderException("PDF か画像を選んでください");
         var id = Guid.NewGuid().ToString("N");
         var pdfPath = Path.Combine(config.SpoolDir, PdfFile(id));
-        await File.WriteAllBytesAsync(pdfPath, pdf, ct);
+        await rendering.WaitAsync(ct);
         try
         {
+            await File.WriteAllBytesAsync(pdfPath, pdf, ct);
             await renderer.RenderAsync(pdfPath, Path.Combine(config.SpoolDir, TiffFile(id)), ct);
         }
         catch
@@ -70,9 +73,26 @@ public sealed partial class FaxSender(AriClient ari, CallLog calls, CallFlowConf
             File.Delete(pdfPath);
             throw;
         }
+        finally
+        {
+            rendering.Release();
+        }
         calls.StartFax(id, number, PdfFile(id), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         _ = SendAsync(id, number, lifetime.ApplicationStopping);
         return id;
+    }
+
+    byte[] Wrap(byte[] jpeg)
+    {
+        try
+        {
+            return JpegPdf.Wrap(jpeg);
+        }
+        catch (InvalidDataException ex)
+        {
+            log.LogInformation("JPEG を PDF に包めませんでした: {Message}", ex.Message);
+            throw new FaxRenderException("画像を読めませんでした");
+        }
     }
 
     async Task SendAsync(string id, string number, CancellationToken ct)

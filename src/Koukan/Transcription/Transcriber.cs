@@ -123,7 +123,7 @@ public sealed class TranscribeProcess(string fileName, IReadOnlyList<string> pre
     {
         var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         foreach (var a in prefix.Append(kind).Append(file).Append(modelsDir)) start.ArgumentList.Add(a);
-        using var child = Process.Start(start) ?? throw new TranscribeException("子のプロセスを起こせませんでした");
+        using var child = Process.Start(start)!;
         var stderr = child.StandardError.ReadToEndAsync(CancellationToken.None);
         var lines = new List<string>();
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
