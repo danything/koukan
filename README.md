@@ -40,11 +40,11 @@
 ```sh
 docker build --target test .   # libopus と spandsp を読むテスト
 docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot \
-  sh -c 'dotnet build Koukan.slnx && dotnet run --project tests/Koukan.Sip.Tests --no-build'
+  sh -c 'dotnet build Koukan.slnx && for p in Sip Sdp Media.Rtp; do dotnet run --project tests/Koukan.$p.Tests --no-build; done'
 ```
 
 - 整形: `dotnet format Koukan.slnx` (CI は `--verify-no-changes` で確かめる)
-- テストは MSTest (`tests/Koukan.*.Tests`。どれを上の 1 行目で流すかは [設計](docs/architecture.md#段階-34-の作り))
+- テストは MSTest (`tests/Koukan.*.Tests`)
 - イメージ: `docker build -t koukan .` (Native AOT。警告もエラー)。main に入ると `ghcr.io/danything/koukan` に `latest` とコミットの sha で置く
 - クラスタへは Helm の chart ([charts/koukan](charts/koukan/README.md))。main で chart かイメージが変わると `oci://ghcr.io/danything/charts/koukan` に出る
 
