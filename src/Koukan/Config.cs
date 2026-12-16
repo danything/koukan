@@ -55,7 +55,8 @@ public sealed record Config
         {
             // 内線の番号はファイル名と SIP の宛先に使うので数字だけ。0 と 1 から始まる番号 (外線・緊急通報) と重ねない
             var extensions = List("EXTENSIONS", "201,202,203,204");
-            var outbound = Get("OUTBOUND_EXTENSIONS") is null ? extensions : List("OUTBOUND_EXTENSIONS", "");
+            // 無ければ全部の内線。空なら外線を許す内線は無い
+            var outbound = env("OUTBOUND_EXTENSIONS") is null ? extensions : List("OUTBOUND_EXTENSIONS", "");
             if (extensions.Concat(outbound).FirstOrDefault(e => !e.All(char.IsAsciiDigit) || e[0] is '0' or '1') is { } bad)
                 throw new InvalidOperationException($"EXTENSIONS か OUTBOUND_EXTENSIONS の内線が 2〜9 から始まる数字ではありません: {bad}");
             // 1 つの通話で 2 つ (内線の側と HGW の側) 使う

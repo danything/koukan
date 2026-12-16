@@ -65,6 +65,10 @@ public sealed class ConfigTests
         CollectionAssertSequence(["201", "203"], phones.OutboundExtensions);
         env["OUTBOUND_EXTENSIONS"] = "201";
         CollectionAssertSequence(["201"], Config.From(env.GetValueOrDefault).Phones!.OutboundExtensions);
+        // 空なら外線を許す内線は無い
+        env["OUTBOUND_EXTENSIONS"] = "";
+        Assert.IsEmpty(Config.From(env.GetValueOrDefault).Phones!.OutboundExtensions);
+        env.Remove("OUTBOUND_EXTENSIONS");
         Assert.AreEqual(TimeSpan.FromSeconds(10), config.Calls.RingTimeout);
         env["RING_SECONDS"] = "0";
         Assert.ThrowsExactly<InvalidOperationException>(() => Config.From(env.GetValueOrDefault));

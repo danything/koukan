@@ -1,6 +1,6 @@
 {{- $sel := dict "root" . "component" "koukan" }}
-# koukan (.NET)。ARI は Asterisk の Pod の 127.0.0.1:8088 なので、同じノードの hostNetwork で動かす (docs/architecture.md)。
-# ノードで待つのは port (画面)・5061/TCP (内線の TLS)・10000〜10039/UDP (内線の RTP)・127.0.0.1:5070/UDP (Asterisk とのトランク)
+# koukan (.NET)。HGW の内線として登録し、内線と HGW の間をつなぐので hostNetwork で動かす (docs/architecture.md)。
+# ノードで待つのは port (画面)・5061/TCP (内線の TLS)・5060/UDP (HGW の SIP)・10000〜10039/UDP (RTP)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,7 +13,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  # 2 つ同時に動かさない (ARI のアプリと回線は 1 つ。新しいほうが古いほうの送っている途中の FAX を失敗にする)
+  # 2 つ同時に動かさない (HGW への登録と回線は 1 つ。新しいほうが古いほうの送っている途中の FAX を失敗にする)
   replicas: 1
   strategy:
     type: Recreate
@@ -32,14 +32,6 @@ spec:
       securityContext:
         fsGroup: {{ .Values.fsGroup }}
         fsGroupChangePolicy: OnRootMismatch
-      # 127.0.0.1 の ARI と、RWO の spool を Asterisk と分け合うので、同じノードに置く
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - topologyKey: kubernetes.io/hostname
-              labelSelector:
-                matchLabels:
-                  {{- include "koukan.selector" (dict "root" . "component" "asterisk") | nindent 18 }}
       containers:
         - name: koukan
           image: {{ include "koukan.image" .Values.image.koukan | quote }}
@@ -51,6 +43,9 @@ spec:
             - name: sip-tls
               containerPort: 5061
               protocol: TCP
+            - name: sip-udp
+              containerPort: 5060
+              protocol: UDP
           env:
             - name: PORT
               value: {{ .Values.port | quote }}
@@ -67,18 +62,15 @@ spec:
                   key: oidc-client-secret
             - name: OIDC_ROLE
               value: {{ .Values.oidc.role | quote }}
-            - name: ARI_URL
-              value: http://127.0.0.1:8088
-            - name: ARI_USER
-              value: koukan
-            - name: ARI_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.koukan }}
-                  key: ari-password
             - name: SPOOL_DIR
-              value: /var/spool/asterisk/recording
-            # 内線の SIP。LAN の内線に見せる住所はノードの住所 (hostNetwork)
+              # 段階 3 までの PVC と同じ並び (recording/ の下)
+              value: /var/spool/koukan/recording
+            # HGW の SIP は UDP の 5060 (ノードの住所)
+            - name: HGW_ADDRESS
+              value: {{ required "hgw.address が要ります" .Values.hgw.address | quote }}
+            - name: HGW_USER
+              value: {{ required "hgw.user が要ります" .Values.hgw.user | quote }}
+            # LAN の内線と HGW に見せる住所はノードの住所 (hostNetwork)
             - name: SIP_ADDRESS
               valueFrom:
                 fieldRef:
@@ -100,12 +92,12 @@ spec:
             periodSeconds: 30
           resources:
             {{- toYaml .Values.resources.koukan | nindent 12 }}
-          # 書けるのは DB (data)・spool (Asterisk と同じ PVC)・/tmp (画面から受けたファイル) だけ。/models は読むだけ
+          # 書けるのは DB (data)・spool (留守電と FAX)・/tmp (画面から受けたファイル) だけ。/models は読むだけ
           volumeMounts:
             - name: data
               mountPath: /usr/src/app/data
             - name: spool
-              mountPath: /var/spool/asterisk
+              mountPath: /var/spool/koukan
             - name: tmp
               mountPath: /tmp
             - name: sip
@@ -125,7 +117,7 @@ spec:
             claimName: {{ .Release.Name }}-spool
         - name: tmp
           emptyDir: {}
-        # 内線のパスワードとクライアント証明書の CA、SIP の TLS の証明書
+        # 内線と HGW のパスワード、クライアント証明書の CA、SIP の TLS の証明書
         - name: sip
           projected:
             defaultMode: 0440

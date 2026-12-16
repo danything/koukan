@@ -105,7 +105,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         var hgw = config.Hgw;
         await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = config.LocalAddress.ToString() };
         // 緊急通報は、かけたときと切れたときの時刻を残す (呼び返しに出るため。時間を切らない)
-        if (emergency) emergencies.Mark();
+        if (emergency) MarkEmergency();
         try
         {
             await BridgeAsync(phone, phoneMedia, hgwMedia, [(hgwMedia.Address, sdp =>
@@ -113,7 +113,20 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
         }
         finally
         {
-            if (emergency) emergencies.Mark();
+            if (emergency) MarkEmergency();
+        }
+    }
+
+    /// <summary>緊急通報の時刻を残す。書けなくてもかけるのは止めない</summary>
+    void MarkEmergency()
+    {
+        try
+        {
+            emergencies.Mark();
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "緊急通報の時刻を残せませんでした");
         }
     }
 
@@ -123,7 +136,7 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
     /// </summary>
     async Task BridgeAsync(ISipDialog caller, MediaLeg callerMedia, MediaLeg calleeMedia, IReadOnlyList<(string Address, Func<string, SipInvite> Invite)> targets, TimeSpan? ring, CancellationToken ct)
     {
-        if (callerMedia.Answer(caller.RemoteSdp!) is not { } callerAnswer)
+        if (caller.RemoteSdp is not { } offer || callerMedia.Answer(offer) is not { } callerAnswer)
         {
             await RejectAsync(caller, 488);
             return;

@@ -61,7 +61,8 @@ public sealed partial class PhoneSwitch
         {
             await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = config.LocalAddress.ToString() };
             await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true);
-            if (hgwMedia.Answer(hgw.RemoteSdp!) is not { } answer)
+            // SDP の無い INVITE (遅い申し出) は受けない
+            if (hgw.RemoteSdp is not { } offer || hgwMedia.Answer(offer) is not { } answer)
             {
                 await RejectAsync(hgw, 488);
                 return;
@@ -143,7 +144,7 @@ public sealed partial class PhoneSwitch
             {
                 greeting = await File.ReadAllBytesAsync(calling.Greeting, ct);
             }
-            catch (IOException ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 log.LogWarning("留守電の案内を読めません。切ります: {Message}", ex.Message);
                 await RejectAsync(hgw, 480);
@@ -244,6 +245,8 @@ public sealed partial class PhoneSwitch
                             var toHgw = MediaPump.RunAsync(phoneMedia.Rtp, hgwMedia.Rtp, log, token);
                             var first = await Task.WhenAny(toPhone, toHgw);
                             if (!token.IsCancellationRequested) events.Writer.TryWrite((null, new MediaEnded(await first == PumpEnd.Fax)));
+                            // 替えるときに古い音を送らないよう、もう片方も止まるまで (media を止めるまで) 待つ
+                            await Task.WhenAll(toPhone, toHgw);
                         }, CancellationToken.None));
                         break;
                     case SipAnswered when from is not null:

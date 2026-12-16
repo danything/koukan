@@ -249,8 +249,9 @@ public sealed class PhoneSwitchTests
         // 案内 (μ-law の 0xFF は 0) の後にピー
         var hgwRtp = rig.Opened(0);
         Assert.AreEqual(0, await hgwRtp.Sent.Reader.ReadAsync(Ct));
-        // 録れるだけ待ってから HGW が切る (案内 20 ms・ピー 0.5 秒・録音 1 秒より長く)
-        await Task.Delay(1800, Ct);
+        // 1 秒 (WAV で 16,044 バイト) 録れるまで待ってから HGW が切る
+        var wav = Path.Combine(rig.Spool, "voicemail");
+        for (var i = 0; i < 500 && !(Directory.Exists(wav) && Directory.EnumerateFiles(wav).Any(p => new FileInfo(p).Length >= 16_044)); i++) await Task.Delay(20, Ct);
         hgw.Raise(new SipEnded(SipEndReason.RemoteHangUp));
         var call = await rig.CompletedAsync(Ct);
         Assert.AreEqual(Outcomes.Voicemail, call.Outcome);

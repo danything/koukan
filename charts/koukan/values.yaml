@@ -6,10 +6,6 @@ image:
     repository: ghcr.io/danything/koukan
     tag: latest
     digest: ""
-  asterisk:
-    repository: ghcr.io/danything/koukan-asterisk
-    tag: latest
-    digest: ""
   # 留守電と FAX を文字にするモデル (transcription.enabled のとき image volume で /models に付ける)
   models:
     repository: ghcr.io/danything/koukan-models
@@ -27,8 +23,7 @@ oidc:
 # chart は Secret を作らない。名前だけを渡す (キーは README.md)
 secrets:
   koukan: koukan
-  asterisk: koukan-asterisk
-  # 内線のパスワード (password-201 など)・クライアント証明書 (cert-201.crt など) と、それを出す CA (client-ca.crt)
+  # 内線のパスワード (password-201 など)・クライアント証明書 (cert-201.crt など) と、それを出す CA (client-ca.crt)、HGW のパスワード (hgw-password)
   sip: koukan-sip
 
 # 内線の SIP の TLS (koukan の 5061) の証明書の Secret (kubernetes.io/tls)。無いと koukan は起動しない
@@ -49,13 +44,13 @@ transcription:
 # koukan の画面の待ち受け (PORT)。hostNetwork なのでノードのポートになる
 port: 8080
 
-# koukan と Asterisk の Pod の fsGroup。録音のフォルダ (fax/) を両方が書くので同じにする
+# koukan の Pod の fsGroup (spool と DB を書く)
 fsGroup: 1000
 
 # koukan に足す環境変数 (EXTENSIONS・RING_SECONDS など。README.md の表)
 extraEnv: []
 
-# 両方の Deployment に付ける注釈 (Reloader の reloader.stakater.com/auto など)
+# Deployment に付ける注釈 (Reloader の reloader.stakater.com/auto など)
 deploymentAnnotations: {}
 
 persistence:
@@ -66,7 +61,7 @@ persistence:
     size: 1Gi
     # 作るときに中身を埋める元 (VolSync の ReplicationDestination など)
     dataSourceRef: {}
-  # Asterisk の /var/spool/asterisk (留守電・FAX)。両方の Pod が使う
+  # 留守電と FAX (/var/spool/koukan)
   spool:
     size: 10Gi
     dataSourceRef: {}
@@ -89,13 +84,14 @@ resources:
     limits:
       # FAX を送るときに PDF を絵にする子と、文字にする子のプロセスもここに入る
       memory: 1536Mi
-  asterisk:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      memory: 256Mi
 
 sip:
   # 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ。空なら LAN の住所だけ
   externalAddress: ""
+
+# HGW (ひかり電話のホームゲートウェイ)。koukan はこの内線として UDP の 5060 で登録する。パスワードは secrets.sip の hgw-password
+hgw:
+  # 必須。HGW の LAN の住所 (IP)
+  address: ""
+  # 必須。HGW に設定した内線の番号 (ユーザー)
+  user: ""

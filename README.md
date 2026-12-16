@@ -2,7 +2,7 @@
 
 家のひかり電話の PBX。ホームゲートウェイの内線として登録し、スマホの内線で受けてかけます。留守電と FAX は画面 (PWA) で見られ、届いたら通知します。
 
-くわしくは [設計](docs/architecture.md) を見てください。
+くわしくは [設計](docs/architecture.md) を、HGW とつなぐときは [HGW](docs/hgw.md) を見てください。
 
 ## 環境変数
 
@@ -17,7 +17,7 @@
 | `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
 | `HGW_USER` | (`HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
 | `EXTENSIONS` | `201,202,203,204` | 内線の番号 (2〜9 から始まる数字。着信で全部鳴らす) |
-| `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。緊急通報はどの内線からもかけられる |
+| `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。空にするとどの内線も外へかけられない。緊急通報はどの内線からもかけられる |
 | `SIP_ADDRESS` | (`HGW_ADDRESS` があれば必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |
 | `SIP_EXTERNAL_ADDRESS` | (無し) | 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
 | `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 内線の TLS の証明書 (`tls.crt`・`tls.key`)、クライアント証明書を出す CA (`client-ca.crt`)、内線ごとの証明書 (`cert-<内線>.crt`。指紋で引き、起動のときに読む)、パスワード (`password-<内線>`)、HGW のパスワード (`hgw-password`。登録のたびに読む) |
