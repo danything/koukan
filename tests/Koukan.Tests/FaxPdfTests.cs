@@ -74,7 +74,7 @@ public sealed partial class FaxPdfTests
     [TestMethod]
     public void TIFFの1ページを1ページにし符号は描き直さない()
     {
-        // FillOrder 2 (前の履歴の TIFF にある並び) は、バイトの中のビットの順を戻して入れる
+        // FillOrder 2 (spandsp が書く並び) は、バイトの中のビットの順を戻して入れる
         var tiff = Tiff(
             (Tags(3, 0, 2), G3.Select(Reverse).ToArray()),
             (Tags(4, 1, 1), [0x12, 0x34]));
