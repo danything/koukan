@@ -121,10 +121,10 @@ RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /r
 # 配信用のイメージにはシェルが無いので、DB の置き場もここで作っておく
 RUN mkdir -p /out/data
 # 実行ファイルに入る .NET の実行環境と NuGet のパッケージ、隣の libe_sqlite3.so の表示 (licenses/dotnet/<パッケージ>/)。
-# nuspec と同梱のライセンスを写し、文を同梱しないもの (RazorSlices・IdentityModel・SQLitePCLRaw) は文を取る
+# nuspec と同梱のライセンスを写し、文を同梱しないものは上流のタグから文を取る (Microsoft のものは .NET の LICENSE と同じ MIT)
 RUN cd /root/.nuget/packages && for d in */*/; do \
       p="/out/licenses/dotnet/${d%%/*}" && mkdir -p "$p" && cp "$d"*.nuspec "$p/" \
-      && find "$d" -maxdepth 1 -type f \( -iname 'license*' -o -iname '*notice*' \) -exec cp {} "$p/" \; || exit 1; \
+      && find "$d" -maxdepth 1 -type f \( -iname 'license*' -o -iname '*notice*' \) -exec cp -t "$p/" {} + || exit 1; \
     done
 ADD --chmod=644 --checksum=sha256:df1ead8112405db9f2abd4714c3cb90e4615246da5bb345431ed25c198647492 https://raw.githubusercontent.com/DamianEdwards/RazorSlices/v0.12.2/LICENSE /out/licenses/dotnet/razorslices/
 ADD --chmod=644 --checksum=sha256:cba03f5387b05405e56b688376421acae396136af4b5116738dc6e5160f87ddd https://raw.githubusercontent.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/8.19.2/LICENSE.txt /out/licenses/dotnet/microsoft.identitymodel/
