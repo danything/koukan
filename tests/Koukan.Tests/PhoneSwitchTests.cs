@@ -166,6 +166,24 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    [DataRow(false, DisplayName = "音を渡せなくなった")]
+    [DataRow(true, DisplayName = "200 を送れなかった")]
+    public async Task 通話の途中で失敗したら両側を切る(bool acceptFails)
+    {
+        await using var rig = new Rig();
+        rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7")];
+        await rig.StartAsync(Ct);
+        var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer) { AcceptFails = acceptFails };
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
+        var (invite, phone) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        phone.Raise(new SipAnswered(PhoneAnswer(invite.Sdp)));
+        Assert.AreEqual("accept", (await trunk.NextAsync(Ct)).Action);
+        if (!acceptFails) rig.Opened(IPAddress.Any).ReadFails = true;
+        Assert.AreEqual("hangup", (await trunk.NextAsync(Ct)).Action);
+        Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
+    }
+
+    [TestMethod]
     public async Task 登録が無ければ480()
     {
         await using var rig = new Rig();

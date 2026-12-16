@@ -274,15 +274,24 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         {
             await send();
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException) when (!ct.IsCancellationRequested)
         {
             // 相手が取り消した (CANCEL)。着信なら終わりは相手の事件で届く。re-INVITE なら前の設定に戻して続ける
-            cancelled?.Invoke();
+            try
+            {
+                cancelled?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                log.LogWarning(ex, "取り消された re-INVITE の前の設定に戻せませんでした");
+                writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
+            }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
+            // 止めるとき。両側は BridgeAsync が切る
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
             log.LogWarning(ex, "応答を送れませんでした");
             writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
@@ -316,7 +325,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                 to.Send(frame);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -328,7 +337,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         {
             await dtmf;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
         }
         catch (Exception ex)
