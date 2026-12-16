@@ -151,7 +151,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 回線が来てから確かめることは [hgw.md](hgw.md)。
 
-- HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After か、30 秒から倍にして 10 分までの待ち時間の後に登録し直す (32 条の 4)。HGW への INVITE も 401・407 に答え、From は `HGW_USER` にする
+- HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After と、30 秒から倍にして 10 分までの待ち時間の長いほうの後に登録し直す (32 条の 4)。HGW への INVITE も 401・407 に答え、From は `HGW_USER` にする
 - UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)。`Privacy` に id・user・header があるか From が anonymous (か anonymous.invalid) なら非通知とし、番号と名前を使わない (履歴・通知・画面・ログに残さず、内線には anonymous と見せる)
 - HGW との RTP は μ-law と telephone-event の RTP/AVP。ポートは内線と同じ `RTP_PORTS` から取り、HGW から来たものだけ受ける
 - 番号の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す
@@ -184,7 +184,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 
 進め方:
 
-1. 段階 3・4 を HGW の内線のまま動かす
+1. 段階 4 のまま (HGW の内線で) 動かす
 2. NTT に事前相談し、適合検査を申し込む ([法律と認証](legal.md#ひかり電話に直接つなぐとき))。合格してから HGW を外す。インターネットの側も、HGW の代わりのルーターが要る
 3. 回線でしか確かめられないこと: HGW 以外の機械にも DHCP が番号を返すか、REGISTER と INVITE の実物、ふくそうの信号 (記入要領の例では Warning 399) と緊急の呼び返しの見分け方
 

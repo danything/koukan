@@ -3,7 +3,7 @@
     <AssemblyName>Koukan</AssemblyName>
     <!-- Native AOT で publish する (イメージは runtime-deps の chiseled)。ビルドでも AOT とトリムの解析が効き、警告は TreatWarningsAsErrors で落ちる -->
     <PublishAot>true</PublishAot>
-    <!-- ネイティブのライブラリ (PDFium・libtiff・ONNX Runtime) を呼ぶのに要る -->
+    <!-- ネイティブのライブラリを呼ぶのに要る -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <!--

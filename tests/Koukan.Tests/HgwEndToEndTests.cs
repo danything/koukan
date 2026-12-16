@@ -17,7 +17,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Koukan.Tests;
 
 /// <summary>
-/// 段階 4 の通し: 本物の koukan (SIP・RTP・spandsp) を、偽の HGW (UDP、ダイジェスト認証を求める) と偽の内線 (TLS とクライアント証明書・SRTP) で挟む。
+/// 通し: 本物の koukan (SIP・RTP・spandsp) を、偽の HGW (UDP、ダイジェスト認証を求める) と偽の内線 (TLS とクライアント証明書・SRTP) で挟む。
 /// HGW は 127.0.0.2、内線の RTP は 127.0.0.3、koukan は 127.0.0.1 (5060/UDP・5061/TCP は決まったポートなので並べて動かさない)
 /// </summary>
 [TestClass]
