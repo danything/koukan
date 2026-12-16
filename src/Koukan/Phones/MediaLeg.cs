@@ -96,7 +96,7 @@ public sealed class MediaLeg(IRtpSession rtp, IReadOnlyList<CodecInfo> codecs, b
     int Why(SessionDescription offer)
     {
         var live = offer.Media.Where(m => m.Port != 0).ToList();
-        if (live.Count > 0 && live.All(m => !IPAddress.TryParse(m.Address ?? offer.Address, out var ip) || ip.AddressFamily != rtp.LocalEndPoint.AddressFamily)) return 300;
+        if (live.Count > 0 && live.All(m => IPAddress.TryParse(m.Address ?? offer.Address, out var ip) && ip.AddressFamily != rtp.LocalEndPoint.AddressFamily)) return 300;
         var audio = live.Where(m => m.Kind == "audio").ToList();
         return audio.Count == 0 ? 304 : audio.Any(m => m.Protocol == Protocol) ? 305 : 302;
     }
