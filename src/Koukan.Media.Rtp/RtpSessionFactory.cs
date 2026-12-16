@@ -13,13 +13,17 @@ public sealed class RtpSessionFactory : IRtpSessionFactory
     readonly int _count;
     int _cursor = -1;
 
-    public RtpSessionFactory(int minPort, int maxPort)
+    readonly int _dscp;
+
+    /// <param name="dscp">IP の頭に付ける DSCP (ひかり電話の網へは最優先クラスの 46)。0 なら付けない</param>
+    public RtpSessionFactory(int minPort, int maxPort, int dscp = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(minPort, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxPort, IPEndPoint.MaxPort);
         _first = minPort + (minPort & 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxPort, _first);
         _count = (maxPort - _first) / 2 + 1;
+        _dscp = dscp;
     }
 
     public ValueTask<IRtpSession> OpenAsync(IPAddress localAddress, CancellationToken ct)
@@ -33,6 +37,7 @@ public sealed class RtpSessionFactory : IRtpSessionFactory
             try
             {
                 socket.Bind(new IPEndPoint(localAddress, port));
+                if (_dscp != 0 && localAddress.AddressFamily == AddressFamily.InterNetwork) socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.TypeOfService, _dscp << 2);
                 return ValueTask.FromResult<IRtpSession>(new RtpSession(socket));
             }
             catch (SocketException e)

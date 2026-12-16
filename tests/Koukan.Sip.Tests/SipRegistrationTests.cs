@@ -77,6 +77,10 @@ public sealed class SipRegistrationTests
         Assert.AreEqual("<sip:3@127.0.0.1:5070>", first.Headers.Get("Contact"));
         Assert.AreEqual("3600", first.Headers.Get("Expires"));
         Assert.AreEqual(SipDigestResult.Missing, Verify(first));
+        // HGW へは今までどおり (rport を付け、Supported と Allow は書かない)
+        Assert.Contains(";rport", first.Headers.Get("Via")!);
+        Assert.IsNull(first.Headers.Get("Supported"));
+        Assert.IsNull(first.Headers.Get("Allow"));
         h.Udp.Deliver(Challenge(first));
 
         var authorized = await NextRequestAsync(h.Udp);
@@ -305,5 +309,49 @@ public sealed class SipRegistrationTests
         var refused = await h.Ua.InviteAsync(new SipInvite("sip:0312345678@192.0.2.1", h.Account.Peer, "3", null, "v=0\r\n", h.Account), default);
         h.Udp.Deliver(Challenge(await ReauthorizedAsync(refused), 407));
         Assert.AreEqual(new SipEnded(SipEndReason.Rejected, 407), await refused.Events.ReadAsync(cts.Token));
+    }
+
+    [TestMethod]
+    public async Task 網へはドメインで名乗りrportを付けず423で延ばしServiceRouteで発信する()
+    {
+        var udp = new FakeTransport(SipTransportKind.Udp) { From = HgwAddress };
+        await using var ua = new SipUserAgent([udp], new SipRegistrar(new TestCredentials(), new SipBans(), "koukan"), SipTransactionTests.Slow) { Rport = false };
+        // 網は問わないのでパスワードは無い。番号は架空
+        var account = new SipAccount(HgwAddress, "0300000000", () => null, "example.ne.jp");
+        var registration = ua.Register(account, Fast);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var run = registration.RunAsync(stop.Token);
+
+        var first = await NextRequestAsync(udp);
+        Assert.AreEqual("sip:example.ne.jp", first.RequestUri);
+        Assert.AreEqual("<sip:0300000000@example.ne.jp>", first.Headers.Get("To"));
+        Assert.StartsWith("<sip:0300000000@example.ne.jp>;tag=", first.Headers.Get("From")!);
+        Assert.DoesNotContain("rport", first.Headers.Get("Via")!);
+        Assert.AreEqual("path", first.Headers.Get("Supported"));
+        var brief = SipBuild.Response(first, 423);
+        brief.Headers.Add("Min-Expires", "7200");
+        udp.Deliver(brief);
+
+        var longer = await NextRequestAsync(udp);
+        Assert.AreEqual("7200", longer.Headers.Get("Expires"));
+        var ok = Ok(longer, 7200);
+        ok.Headers.Add("Service-Route", "<sip:orig@192.0.2.1;lr>");
+        udp.Deliver(ok);
+        await Until(() => registration.Registered);
+        Assert.AreSequenceEqual(new[] { "<sip:orig@192.0.2.1;lr>" }, registration.ServiceRoute.ToArray());
+
+        await ua.InviteAsync(new SipInvite("sip:0311112222@example.ne.jp", account.Peer, account.User, null, "v=0\r\n", account, registration.ServiceRoute), default);
+        var invite = await NextRequestAsync(udp);
+        Assert.AreEqual("<sip:orig@192.0.2.1;lr>", invite.Headers.Get("Route"));
+        Assert.StartsWith("<sip:0300000000@example.ne.jp>;tag=", invite.Headers.Get("From")!);
+        Assert.DoesNotContain("rport", invite.Headers.Get("Via")!);
+        await stop.CancelAsync();
+        await run;
+    }
+
+    async Task Until(Func<bool> done)
+    {
+        for (var i = 0; i < 100 && !done(); i++) await Task.Delay(20, TestContext.CancellationToken);
+        Assert.IsTrue(done());
     }
 }

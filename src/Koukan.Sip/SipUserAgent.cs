@@ -228,8 +228,11 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
     internal static string ContactUri(ISipTransport t, string user) =>
         t.Kind == SipTransportKind.Tls ? $"sip:{user}@{t.Host}:{t.LocalEndPoint.Port};transport=tls" : $"sip:{user}@{t.Host}:{t.LocalEndPoint.Port}";
 
-    internal static string Via(ISipTransport t) =>
-        $"SIP/2.0/{(t.Kind == SipTransportKind.Tls ? "TLS" : "UDP")} {t.Host}:{t.LocalEndPoint.Port};branch={SipBuild.NewBranch()};rport";
+    /// <summary>Via に rport を付けるか (RFC 3581)。ひかり電話の網へは付けない (資料に無いパラメータは使わない)</summary>
+    public bool Rport { get; init; } = true;
+
+    internal string Via(ISipTransport t) =>
+        $"SIP/2.0/{(t.Kind == SipTransportKind.Tls ? "TLS" : "UDP")} {t.Host}:{t.LocalEndPoint.Port};branch={SipBuild.NewBranch()}{(Rport ? ";rport" : "")}";
 
     internal static string Quote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
