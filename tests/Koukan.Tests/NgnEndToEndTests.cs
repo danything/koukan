@@ -132,6 +132,7 @@ public sealed partial class HgwEndToEndTests
             var ngnInvite = await toNgn;
             Assert.AreEqual($"sip:0451234567@{NgnDomain}", ngnInvite.RequestUri);
             Assert.AreEqual("id", ngnInvite.Headers.Get("Privacy"));
+            Assert.AreEqual($"<sip:{NgnNumber}@{NgnDomain}>", ngnInvite.Headers.Get("P-Preferred-Identity"));
             await using var ngnSide = new MediaLeg(await rig.Ngn.Rtp.OpenAsync(NgnNet.Hgw, Ct), [UlawCodec.Codec], secure: false) { Address = NgnNet.Hgw.ToString() };
             await rig.Ngn.AnswerAsync(ngnInvite, ngnSide.Answer(Encoding.UTF8.GetString(ngnInvite.Body.Span))!, Ct);
             var answer = await phone.FinalAsync(outgoing, Ct);

@@ -125,6 +125,8 @@ internal sealed class SipDialog : ISipDialog
         m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, i.FromUser)}>");
         m.Headers.Add("Allow", SipUserAgent.Allow);
         if (ua.SessionTimers) SipSessionTimer.Offer(m, SipSessionTimer.DefaultInterval, withRefresher: false);
+        // 網は P-Preferred-Identity の無い発信を 403 で断る (公開の実装 3 つで同じ)。名乗りは登録と同じ番号
+        if (i.Account?.Domain is { } domain) m.Headers.Add("P-Preferred-Identity", $"<sip:{i.FromUser}@{domain}>");
         if (i.Privacy is { } privacy) m.Headers.Add("Privacy", privacy);
         m.Headers.Add("Content-Type", "application/sdp");
         m.Body = SipUserAgent.Body(i.Sdp);
@@ -629,7 +631,7 @@ internal sealed class SipDialog : ISipDialog
             // 断られた INVITE の 1xx の tag は使わない
             remoteHeader = $"<{invite.RequestUri}>";
             var m = NewRequest("INVITE", ++localCseq);
-            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "Privacy", "Content-Type"])
+            foreach (var name in (string[])["Contact", "Allow", "Supported", "Session-Expires", "P-Preferred-Identity", "Privacy", "Content-Type"])
                 if (invite.Headers.Get(name) is { } value) m.Headers.Add(name, value);
             m.Headers.Add(auth.Name, auth.Value);
             m.Body = invite.Body;
