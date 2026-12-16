@@ -195,7 +195,11 @@ public sealed class PhoneSwitchTests
         secondDialog.Raise(new SipAnswered(PhoneAnswer(second.Sdp)));
         Assert.AreEqual("ring", (await hgw.NextAsync(Ct)).Action);
         Assert.AreEqual("accept", (await hgw.NextAsync(Ct)).Action);
-        Assert.AreEqual("hangup", (await secondDialog.NextAsync(Ct)).Action);
+        // どちらが先に届くかは決まらないので、後のほうが切られる
+        using var other = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var cut = await Task.WhenAny(firstDialog.NextAsync(other.Token), secondDialog.NextAsync(other.Token));
+        Assert.AreEqual("hangup", (await cut).Action);
+        await other.CancelAsync();
     }
 
     [TestMethod]
