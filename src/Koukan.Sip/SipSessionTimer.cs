@@ -42,7 +42,7 @@ internal static class SipSessionTimer
 
     /// <summary>
     /// 届いた要求 (INVITE・re-INVITE・UPDATE) への 2xx に Supported: timer を書き (UNI 別表 1 の付表 ii-10 の 8、ii-11 の 4、ii-12 の 3)、
-    /// <paramref name="start"/> ならタイマのヘッダーも付ける (RFC 4028 の 9 章)。張らないか、相手が timer を持たず Session-Expires も無ければ null。
+    /// タイマのヘッダーを付ける (RFC 4028 の 9 章)。<paramref name="start"/> でない (出る前の UPDATE) か、相手が timer を持たず Session-Expires も無ければ張らずに null。
     /// refresher は要求のものに従い、無ければ相手 (uac)。
     /// 相手が timer を持たないのに Session-Expires がある (途中の要素が足した) なら、こちらが更新する (uas、Require は付けない)
     /// </summary>
@@ -51,12 +51,12 @@ internal static class SipSessionTimer
         ok.Headers.Add("Supported", "timer");
         var asked = Parse(request);
         var supported = Supports(request);
-        if (!start || (!supported && asked is null)) return null;
+        if (!supported && asked is null) return null;
         var interval = asked?.Interval ?? DefaultInterval;
         var refresher = supported ? asked?.Refresher ?? "uac" : "uas";
         ok.Headers.Add("Session-Expires", $"{interval.ToString(CultureInfo.InvariantCulture)};refresher={refresher}");
         if (supported) ok.Headers.Add("Require", "timer");
-        return (interval, refresher == "uas");
+        return start ? (interval, refresher == "uas") : null;
     }
 
     /// <summary>こちらが送る要求 (INVITE・更新の UPDATE) に付ける</summary>

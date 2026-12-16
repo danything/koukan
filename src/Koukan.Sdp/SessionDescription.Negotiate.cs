@@ -107,7 +107,7 @@ public sealed partial record SessionDescription
                 Tokens(formats),
                 Reverse(offer.Direction),
                 Crypto: answerCrypto is null ? null : [answerCrypto],
-                // 送るのはいつも 20 ms なので、申し出に a=ptime があるときだけ 20 と書く (網は 20 を申し出る。30 などを写すと嘘になる)
+                // 答えの a=ptime は受けたい長さ。音は 20 ms ごとに回すので、申し出にあるときだけ 20 と書く (網は 20 を申し出るので同じ値になる)
                 Ptime: offer.Ptime is null ? null : FrameMilliseconds);
         }
         return null;

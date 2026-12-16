@@ -251,6 +251,7 @@ public sealed partial class HgwEndToEndTests
             await rig.Ngn.NextRequestAsync("BYE", Ct);
         }
 
+        Assert.IsGreaterThan(1, rig.Ngn.Registrations, "網が指した期限で登録し直していない");
         lock (rig.Ngn.Problems) Assert.IsEmpty(rig.Ngn.Problems, string.Join("\n", rig.Ngn.Problems));
     }
 
@@ -404,6 +405,9 @@ public sealed partial class HgwEndToEndTests
 
         static string Uri(SipMessage m, string header) => SipSyntax.ParseNameAddr(m.Headers.Get(header)!)!.Uri;
 
+        /// <summary>網への登録 (期限 0 を除く) の回数</summary>
+        public int Registrations => Volatile.Read(ref registered);
+
         public async Task RegisteredAsync(CancellationToken ct)
         {
             for (var i = 0; i < 200 && Volatile.Read(ref registered) == 0; i++) await Task.Delay(25, ct);
@@ -500,6 +504,7 @@ public sealed partial class HgwEndToEndTests
             m.Headers.Add("To", invite.Headers.Get("From")!);
             m.Headers.Add("Call-ID", invite.Headers.Get("Call-ID")!);
             m.Headers.Add("CSeq", "1 UPDATE");
+            m.Headers.Add("Supported", "timer");
             m.Headers.Add("Contact", "<sip:127.0.5.2:5060>");
             m.Headers.Add("Content-Type", "application/sdp");
             m.Body = Encoding.UTF8.GetBytes(sdp);
@@ -507,6 +512,7 @@ public sealed partial class HgwEndToEndTests
             var ok = await TakeAsync(r => !r.IsRequest && r.Headers.Get("Call-ID") == m.Headers.Get("Call-ID") && SipBuild.CSeq(r).Method == "UPDATE", ct);
             Assert.AreEqual(200, ok.StatusCode);
             Assert.AreEqual("timer", ok.Headers.Get("Supported"));
+            Assert.AreEqual("timer", ok.Headers.Get("Require"));
             SameAsOffer(sdp, Encoding.UTF8.GetString(ok.Body.Span));
             return Encoding.UTF8.GetString(ok.Body.Span);
         }
