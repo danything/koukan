@@ -53,9 +53,9 @@ internal static class SipDigestClient
         {
             password = account.Password();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception)
         {
-            // 秘密のファイルが読めない。答えられないものとして扱う (登録は後で試し直す)
+            // 秘密のファイルが読めないなど。答えられないものとして扱う (登録は後で試し直す)
             return null;
         }
         // 問いが並んでいれば (SHA-256 と MD5 など)、答えられる最初のもの

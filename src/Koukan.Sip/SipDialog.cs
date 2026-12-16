@@ -549,10 +549,11 @@ internal sealed class SipDialog : ISipDialog
     /// <summary>401・407 に 1 回だけ答えて INVITE を送り直す (同じ Call-ID と From の tag、CSeq は次)。答えられない・もう答えた・切ったなら false</summary>
     bool Reauthorize(SipMessage challenge)
     {
+        // 秘密のファイルを読むので、ロックの外で答えを作る
+        if (account is null || SipDigestClient.Authorize(challenge, "INVITE", invite!.RequestUri!, account) is not { } auth) return false;
         lock (gate)
         {
-            if (account is null || authorized || cancelRequested || state != State.Early
-                || SipDigestClient.Authorize(challenge, "INVITE", invite!.RequestUri!, account) is not { } auth) return false;
+            if (authorized || cancelRequested || state != State.Early) return false;
             authorized = true;
             provisional = false;
             // 断られた INVITE の 1xx の tag は使わない

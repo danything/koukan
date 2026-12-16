@@ -180,7 +180,7 @@ public sealed class SipRegistrationTests
     public async Task 答えられないINVITEの401は断られたとして終える(bool unreadable)
     {
         await using var h = new Harness();
-        SipAccount? account = unreadable ? new(HgwAddress, "3", () => throw new IOException("読めない")) : null;
+        SipAccount? account = unreadable ? new(HgwAddress, "3", () => throw new InvalidOperationException("読めない")) : null;
         var d = await h.Ua.InviteAsync(new SipInvite("sip:0312345678@192.0.2.1", new SipPeer(SipTransportKind.Udp, HgwAddress), "3", null, "v=0\r\n", account), default);
         h.Udp.Deliver(Challenge(await NextRequestAsync(h.Udp)));
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
@@ -219,6 +219,28 @@ public sealed class SipRegistrationTests
         Assert.DoesNotContain("qop", value);
         Assert.IsNull(SipDigestClient.Answer("Digest realm=\"r\", nonce=\"n\", algorithm=SHA-256", "REGISTER", "sip:h", "u", "p"));
         Assert.IsNull(SipDigestClient.Answer("Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\"", "REGISTER", "sip:h", "u", "p"));
+    }
+
+    [TestMethod]
+    public async Task 期限0の200とパスワードを読めないのは失敗として待ってから登録し直す()
+    {
+        await using var h = new Harness();
+        var registration = h.Ua.Register(new SipAccount(HgwAddress, "3", () => throw new InvalidOperationException("読めない")), Fast);
+        var reasons = new List<string>();
+        registration.Changed += (_, reason) => reasons.Add(reason);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var run = registration.RunAsync(stop.Token);
+
+        h.Udp.Deliver(Ok(await NextRequestAsync(h.Udp), 0));
+        Assert.IsNull(await h.Udp.NothingAsync(200));
+        h.Udp.Deliver(Challenge(await NextRequestAsync(h.Udp)));
+        Assert.IsNull(await h.Udp.NothingAsync(400));
+        Assert.AreEqual("REGISTER", (await NextRequestAsync(h.Udp)).Method);
+        Assert.IsFalse(registration.Registered);
+        Assert.AreSequenceEqual(new[] { "200 で期限が 0", "401 Unauthorized" }, reasons);
+
+        await stop.CancelAsync();
+        await run;
     }
 
     [TestMethod]

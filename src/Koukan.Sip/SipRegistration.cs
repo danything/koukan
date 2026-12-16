@@ -13,7 +13,7 @@ internal sealed record SipRegistrationTimers(TimeSpan RetryBase, TimeSpan RetryM
 /// <summary>
 /// 登録先 (HGW) へ内線として登録する (UAC の REGISTER。RFC 3261 の 10.2)。401・407 にダイジェストで答え、期限の半分で登録し直す。
 /// 失敗したら、Retry-After と決めた待ち時間 (30 秒から倍にして 10 分まで) の長いほうの後に登録し直す (端末設備等規則 32 条の 4)。
-/// <see cref="RunAsync"/> を止めると登録を消す (Expires: 0)
+/// <see cref="RunAsync"/> を止めると、一度でも登録できていれば消す (Expires: 0)
 /// </summary>
 public sealed class SipRegistration
 {
@@ -42,7 +42,7 @@ public sealed class SipRegistration
 
     bool everRegistered;
 
-    /// <summary>止めるまで登録し続ける。止めると登録を消すので、UA を閉じる前にこれの終わりを待つ</summary>
+    /// <summary>止めるまで登録し続ける。止めると (一度でも登録できていれば) 登録を消すので、UA を閉じる前にこれの終わりを待つ</summary>
     public async Task RunAsync(CancellationToken ct)
     {
         var failures = 0;
@@ -52,12 +52,14 @@ public sealed class SipRegistration
             {
                 var (expires, retryAfter, reason) = await RegisterAsync(RequestedExpires, ct);
                 TimeSpan wait;
-                if (expires is { } granted)
+                // 期限 0 の 200 は登録できていない (すぐ送り直さない)
+                if (expires is { } granted && granted > 0)
                 {
                     failures = 0;
                     Set(true, $"期限 {granted} 秒");
                     // 登録先は求めた期限を延ばせない (RFC 3261 の 10.3)
-                    wait = TimeSpan.FromSeconds(Math.Clamp(granted, 2, RequestedExpires) / 2);
+                    var half = TimeSpan.FromSeconds(Math.Min(granted, RequestedExpires) / 2.0);
+                    wait = half > timers.RetryBase ? half : timers.RetryBase;
                 }
                 else
                 {
@@ -122,7 +124,7 @@ public sealed class SipRegistration
             var response = await SendAsync(request, ct);
             if (response is null) return (null, null, "応答がありません");
             var code = response.StatusCode;
-            if (code is >= 200 and < 300) return (Granted(response, request) ?? expires, null, "");
+            if (code is >= 200 and < 300) return (Granted(response, request) ?? expires, null, "200 で期限が 0");
             // 問いには 1 回だけ答える (答えてもまた来たらパスワードが違う)
             if (code is 401 or 407 && auth is null && SipDigestClient.Authorize(response, "REGISTER", request.RequestUri!, account) is { } a)
             {
