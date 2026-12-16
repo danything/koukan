@@ -239,6 +239,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | 用途 | 決めたもの | 比べたもの |
 |---|---|---|
 | Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
+| 網の DHCP | 自前 (DHCP の読み書き・AF_PACKET・netlink を libc で。1000 行ほど) | Talos の DHCP (55 が固定で 120・125 を求められない)・BusyBox の udhcpc (GPL-2.0)・dhcpcd (BSD-2)・ISC dhclient (2022 年に保守終了)。どれもコマンドで、受けた値 (125 など) を渡すのにシェルの script が要り、distroless のイメージに入らない。.NET の DHCP の端末のライブラリは保守されているものが無い |
 | FAX の PDF (受けた FAX を見る) | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
 | PDF を絵にする (FAX を送る) | PDFium (bblanchon/pdfium-binaries の Linux 用、9 MB ほど。同梱のライセンスもイメージに入れる) を自前の P/Invoke (`LibraryImport`。使う関数は 10 個ほど) | Docnet.Core (MIT、PDFium の包み、2023 年から止まっている)・PDFtoImage (MIT、PDFium に SkiaSharp を足すので大きい)・MuPDF.NET (Artifex 公式、AGPL。SkiaSharp や ONNX Runtime まで引き込み大きい)・Ghostscript (AGPL、コマンドをイメージに足す、大きい)・pdf.js (ブラウザで描く、画面に 1.7 MB の JS が要る)。自前で PDF を描くのは重すぎる |
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
