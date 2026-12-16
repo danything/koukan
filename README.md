@@ -24,7 +24,7 @@
 | `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。空にするとどの内線も外へかけられない。緊急通報はどの内線からもかけられる |
 | `SIP_ADDRESS` | (`HGW_ADDRESS` があるか `LINE=ngn` なら必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |
 | `SIP_EXTERNAL_ADDRESS` | (無し) | 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
-| `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 証明書・鍵・パスワードのファイルの置き場。中身は [chart の README](charts/koukan/README.md) の Secret の表 |
+| `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 証明書・鍵・パスワードのファイルの置き場。中身は [chart の README](charts/koukan/README.md) の Secret の表の `koukan-sip` と `koukan-sip-tls` |
 | `RTP_PORTS` | `10000-10039` | RTP のポート (1 つの通話で内線の側と HGW の側の 2 つ。内線の側は HGW で開ける) |
 | `RING_SECONDS` | `20` | 留守電に回すまで |
 | `GREETING` | `sounds/vm-intro.ulaw` | 留守電の案内。8 kHz の μ-law の生のファイル (イメージに日本語の案内が入っている) |
