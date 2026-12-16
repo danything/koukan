@@ -159,9 +159,6 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
         _ => null,
     };
 
-    static int ParseInt(string value, string line) =>
-        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : throw new FormatException($"SDP の数が読めない: {line}");
-
     /// <summary>m= 1 つ分の行を集めて <see cref="MediaDescription"/> にする</summary>
     sealed class MediaReader
     {
@@ -197,51 +194,50 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
                 throw new FormatException($"SDP の m= が読めない: {value}");
             }
             kind = parts[0];
-            port = ParseInt(parts[1].Split('/')[0], value);
+            port = TryInt(parts[1].Split('/')[0], out var p) ? p : throw new FormatException($"SDP の m= が読めない: {value}");
             protocol = parts[2];
             tokens = parts[3..];
         }
 
+        /// <summary>a= を 1 つ読む。形の崩れたものは知らない属性と同じく読み捨てる</summary>
         public void Attribute(string value)
         {
             var colon = value.IndexOf(':', StringComparison.Ordinal);
             var name = colon < 0 ? value : value[..colon];
             var rest = colon < 0 ? "" : value[(colon + 1)..];
+            var parts = rest.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
             switch (name)
             {
-                case "rtpmap":
+                case "rtpmap" when parts.Length == 2 && TryInt(parts[0], out var pt):
                     {
                         // <pt> <name>/<clock>[/<channels>]
-                        var (pt, encoding) = SplitPayloadType(rest, value);
-                        var e = encoding.Split('/');
-                        if (e.Length is < 2 or > 3)
+                        var e = parts[1].Trim().Split('/');
+                        var channels = 1;
+                        if (e.Length is 2 or 3 && TryInt(e[1], out var clock) && (e.Length == 2 || TryInt(e[2], out channels)))
                         {
-                            throw new FormatException($"SDP の rtpmap が読めない: {value}");
+                            rtpmaps[pt] = (e[0], clock, channels);
                         }
-                        rtpmaps[pt] = (e[0], ParseInt(e[1], value), e.Length == 3 ? ParseInt(e[2], value) : 1);
                         break;
                     }
-                case "fmtp":
-                    {
-                        var (pt, parameters) = SplitPayloadType(rest, value);
-                        fmtps[pt] = parameters;
-                        break;
-                    }
+                case "fmtp" when parts.Length == 2 && TryInt(parts[0], out var pt):
+                    fmtps[pt] = parts[1].Trim();
+                    break;
                 case "crypto":
                     {
                         // <tag> <suite> inline:<key||lifetime|MKI> [session-params]。
                         // 鍵が複数のものと session-params の付いたものは扱わないので読み捨てる (選べなければ答えない)
-                        var parts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                        if (parts.Length == 3
-                            && parts[2].StartsWith("inline:", StringComparison.Ordinal)
-                            && !parts[2].Contains(';', StringComparison.Ordinal))
+                        var c = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        if (c.Length == 3
+                            && TryInt(c[0], out var tag)
+                            && c[2].StartsWith("inline:", StringComparison.Ordinal)
+                            && !c[2].Contains(';', StringComparison.Ordinal))
                         {
-                            crypto.Add(new SdpCrypto(ParseInt(parts[0], value), parts[1], parts[2]["inline:".Length..]));
+                            crypto.Add(new SdpCrypto(tag, c[1], c[2]["inline:".Length..]));
                         }
                         break;
                     }
-                case "ptime":
-                    ptime = ParseInt(rest, value);
+                case "ptime" when TryInt(rest, out var ms):
+                    ptime = ms;
                     break;
                 default:
                     direction = ParseDirection(value) ?? direction;
@@ -249,15 +245,7 @@ public sealed partial record SessionDescription(ulong SessionId, ulong Version, 
             }
         }
 
-        static (int, string) SplitPayloadType(string rest, string line)
-        {
-            var space = rest.IndexOf(' ', StringComparison.Ordinal);
-            if (space < 0)
-            {
-                throw new FormatException($"SDP の属性が読めない: {line}");
-            }
-            return (ParseInt(rest[..space], line), rest[(space + 1)..].Trim());
-        }
+        static bool TryInt(string value, out int n) => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n);
 
         public MediaDescription Build(MediaDirection sessionDirection)
         {

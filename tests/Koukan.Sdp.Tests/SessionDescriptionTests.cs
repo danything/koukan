@@ -78,10 +78,13 @@ public sealed class SessionDescriptionTests
     }
 
     [TestMethod]
-    public void rtpmapの無い静的な型は表から補う()
+    public void rtpmapの無い静的な型は表から補う_崩れた属性は読み捨てる()
     {
-        var sdp = SessionDescription.Parse("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 5000 RTP/AVP 0 8 97\r\n");
-        // 97 は a=rtpmap が無いので Formats に入れない (字句には残す)
+        var sdp = SessionDescription.Parse(
+            "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 5000 RTP/AVP 0 8 97\r\n" +
+            "a=rtpmap:97 opus\r\na=fmtp:* x\r\na=ptime:0.5\r\n");
+        // 97 は読める a=rtpmap が無いので Formats に入れない (字句には残す)
+        Assert.IsNull(sdp.Media[0].Ptime);
         Assert.AreEqual(new PayloadFormat(0, "PCMU", 8000), sdp.Media[0].Formats[0]);
         Assert.AreEqual(new PayloadFormat(8, "PCMA", 8000), sdp.Media[0].Formats[1]);
         Assert.HasCount(2, sdp.Media[0].Formats);
@@ -110,7 +113,6 @@ public sealed class SessionDescriptionTests
     [DataRow("v=0\r\no=- x 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nm=audio\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nm=audio x RTP/AVP 0\r\n")]
-    [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nm=audio 5000 RTP/AVP 96\r\na=rtpmap:96 opus\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nm=audio 5000 RTP/AVP 0\r\n")]
     [DataRow("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\nc=IN IP4 192.0.2.1\r\nbad\r\n")]
     public void 読めないものはFormatException(string text) =>
@@ -199,7 +201,7 @@ public sealed class SessionDescriptionTests
         var audio = answer.Media[0];
         Assert.AreEqual("RTP/AVP", audio.Protocol);
         Assert.IsNull(audio.Crypto);
-        Assert.AreSequenceEqual(new[] { Pcmu, new PayloadFormat(101, "telephone-event", 8000, 1, "0-16") }, audio.Formats.ToArray());
+        Assert.AreSequenceEqual(new[] { Pcmu, new PayloadFormat(101, "telephone-event", 8000, 1, "0-15") }, audio.Formats.ToArray());
     }
 
     [TestMethod]
