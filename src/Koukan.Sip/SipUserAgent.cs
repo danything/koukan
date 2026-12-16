@@ -28,6 +28,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         layer = new SipTransactionLayer(transports, timers);
         layer.Error += e => Error?.Invoke(e);
         foreach (var tls in transports.OfType<TlsSipTransport>()) tls.ConnectionClosed += OnConnectionClosed;
+        registrar.Registered += OnRegistered;
         layer.Start(this);
     }
 
@@ -72,6 +73,14 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         List<SipDialog> affected;
         lock (gate) affected = [.. dialogs.Values.Where(d => d.Peer.ConnectionId == connectionId)];
         foreach (var d in affected) d.OnConnectionClosed(connectionId);
+    }
+
+    /// <summary>内線がつなぎ直して登録したら、その証明書の通話も新しいつながりへ送る</summary>
+    void OnRegistered(SipPeer peer)
+    {
+        List<SipDialog> all;
+        lock (gate) all = [.. dialogs.Values];
+        foreach (var d in all) d.Rebind(peer);
     }
 
     /// <summary>同じ相手か (同じトランスポートで、TLS なら同じクライアント証明書)</summary>
@@ -220,10 +229,14 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
 
     public async ValueTask DisposeAsync()
     {
+        registrar.Registered -= OnRegistered;
         List<SipDialog> open;
         lock (gate) open = [.. dialogs.Values];
-        foreach (var d in open) await d.DisposeAsync();
+        foreach (var d in open) d.Abort();
         incoming.Writer.TryComplete();
+        // BYE と CANCEL の応答を少し待つ (止めると送り直さないので、通話が相手に残らないように)
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (layer.Waiting && System.Diagnostics.Stopwatch.GetElapsedTime(started) < layer.Timers.T2) await Task.Delay(20, CancellationToken.None);
         await layer.DisposeAsync();
     }
 }

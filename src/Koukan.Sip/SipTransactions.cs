@@ -223,6 +223,15 @@ internal sealed class SipTransactionLayer : IAsyncDisposable
         }
     }
 
+    /// <summary>最終の応答を待っている送ったトランザクションがあるか</summary>
+    internal bool Waiting
+    {
+        get
+        {
+            lock (gate) return clients.Values.Any(c => c.Waiting);
+        }
+    }
+
     internal int Count
     {
         get
@@ -476,6 +485,14 @@ internal sealed class SipClientTransaction
 
     bool Reliable => Peer.Transport == SipTransportKind.Tls;
 
+    internal bool Waiting
+    {
+        get
+        {
+            lock (gate) return !abandoned && state is State.Calling or State.Proceeding;
+        }
+    }
+
     /// <summary>
     /// 最終の応答を待つのをやめて消す (2xx のほかは応答も失敗も上へ渡さない)。
     /// INVITE は 1xx の後に時間切れが無いので、CANCEL の後 64*T1 で 487 が来なければ UA が呼ぶ (RFC 3261 の 9.1)
@@ -553,7 +570,7 @@ internal sealed class SipClientTransaction
         {
             // INVITE の 3xx〜6xx には ACK だけ返す。2xx は UA が ACK と BYE を出せるよう上へ
             if (IsInvite && code >= 300) _ = layer.SendQuietlyAsync(AckFor(response), Peer);
-            else if (code is >= 200 and < 300) onResponse(response);
+            else if (code is >= 200 and < 300) onResponse(received);
             return;
         }
         var t = layer.Timers;

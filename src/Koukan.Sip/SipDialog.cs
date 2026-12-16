@@ -154,8 +154,8 @@ internal sealed class SipDialog : ISipDialog
             if (state != State.Ended) events.Writer.TryWrite(e);
     }
 
-    /// <summary>終える (<see cref="SipEnded"/> を出して閉じる)。前の状態を返す (もう終わっていたら Ended)</summary>
-    State End(SipEndReason reason, int? code = null)
+    /// <summary>終える (<see cref="SipEnded"/> を出して閉じる)。前の状態を返す (もう終わっていたら Ended)。earlyOnly なら Early のときだけ終える</summary>
+    State End(SipEndReason reason, int? code = null, bool earlyOnly = false)
     {
         State was;
         SipServerTransaction? pendingReoffer;
@@ -163,7 +163,7 @@ internal sealed class SipDialog : ISipDialog
         lock (gate)
         {
             was = state;
-            if (was == State.Ended) return was;
+            if (was == State.Ended || (earlyOnly && was != State.Early)) return was;
             state = State.Ended;
             pendingReoffer = reoffer;
             reoffer = null;
@@ -217,7 +217,14 @@ internal sealed class SipDialog : ISipDialog
         var tx = IncomingTx();
         lock (gate)
             if (state != State.Early || tx.IsFinal) return;
-        await tx.RespondAsync(InviteResponse(tx, 180), ct);
+        try
+        {
+            await tx.RespondAsync(InviteResponse(tx, 180), ct);
+        }
+        catch (InvalidOperationException)
+        {
+            // CANCEL か AcceptAsync と行き違って、もう最終の応答を返した
+        }
     }
 
     public async ValueTask AcceptAsync(string sdp, CancellationToken ct)
@@ -232,17 +239,24 @@ internal sealed class SipDialog : ISipDialog
             ackCseq = SipBuild.CSeq(tx.Request).Number;
             ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
+        await SendOkAsync(tx, ok, wait);
+        // 再送と時間切れは呼ぶ側の ct で止めない。終わったら (BYE・切った) 待たない
+        await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
+    }
+
+    /// <summary>2xx を送る。呼ぶ側の ct では止めない (止めると ACK を待ったまま残る)。送れなければ Failed で終える</summary>
+    async Task SendOkAsync(SipServerTransaction tx, SipMessage ok, TaskCompletionSource<bool> wait)
+    {
         try
         {
-            await tx.RespondAsync(ok, ct);
+            await tx.RespondAsync(ok, layer.Stopping);
         }
-        catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException)
+        catch
         {
+            wait.TrySetResult(false);
             End(SipEndReason.Failed);
             throw;
         }
-        // 再送と時間切れは呼ぶ側の ct で止めない。終わったら (BYE・切った) 待たない
-        await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
 
     /// <summary>2xx を ACK が来るまで再送する (RFC 3261 の 13.3.1.4。TLS でも)。来なければ BYE で切る</summary>
@@ -303,10 +317,8 @@ internal sealed class SipDialog : ISipDialog
     {
         if (canceled == InviteTransaction)
         {
-            lock (gate)
-                if (state != State.Early) return;
-            // End が 487 を返す。AcceptAsync と行き違ったら、200 が先に出ていて何もしない
-            End(SipEndReason.RemoteHangUp);
+            // End が 487 を返す。AcceptAsync と行き違ったら、200 が先に出ていて何もしない (状態を見るのは End のロックの中)
+            End(SipEndReason.RemoteHangUp, earlyOnly: true);
             return;
         }
         lock (gate)
@@ -391,11 +403,18 @@ internal sealed class SipDialog : ISipDialog
             ackWait = wait = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         var ok = InviteResponse(tx, 200, sdp);
-        await tx.RespondAsync(ok, ct);
+        await SendOkAsync(tx, ok, wait);
         await Task.WhenAny(WaitAckAsync(ok, wait), ended.Task).WaitAsync(ct);
     }
 
-    /// <summary>TLS のつながりが切れた。64*T1 のうちに内線がつなぎ直して要求を送ってこなければ Failed にする</summary>
+    /// <summary>同じ証明書の内線が別のつながりで登録した (つなぎ直した)。そちらへ送る</summary>
+    internal void Rebind(SipPeer p)
+    {
+        lock (gate)
+            if (peer.ClientCertificate is { } c && p.ClientCertificate?.Thumbprint == c.Thumbprint) peer = p;
+    }
+
+    /// <summary>TLS のつながりが切れた。64*T1 のうちに内線がつなぎ直さなければ Failed にする</summary>
     internal void OnConnectionClosed(string connectionId) =>
         _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, () =>
         {
@@ -503,6 +522,15 @@ internal sealed class SipDialog : ISipDialog
 
     public ValueTask HangUpAsync(CancellationToken ct)
     {
+        HangUp(waitAck: true);
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>止めるとき。ACK を待たずに BYE を送る</summary>
+    internal void Abort() => HangUp(waitAck: false);
+
+    void HangUp(bool waitAck)
+    {
         var cancel = false;
         lock (gate)
         {
@@ -519,11 +547,10 @@ internal sealed class SipDialog : ISipDialog
         {
             // 2xx を送った後は ACK (か時間切れ) を待ってから BYE (RFC 3261 の 15 章)
             var wait = ackWait;
-            if (wait is { Task.IsCompleted: false }) _ = ByeAfterAckAsync(wait.Task);
+            if (waitAck && wait is { Task.IsCompleted: false }) _ = ByeAfterAckAsync(wait.Task);
             else SendBye();
         }
         else if (cancel) SendCancel();
-        return ValueTask.CompletedTask;
     }
 
     async Task ByeAfterAckAsync(Task<bool> ack)
@@ -532,5 +559,5 @@ internal sealed class SipDialog : ISipDialog
         if (!layer.Stopping.IsCancellationRequested) SendBye();
     }
 
-    public async ValueTask DisposeAsync() => await HangUpAsync(CancellationToken.None);
+    public ValueTask DisposeAsync() => HangUpAsync(CancellationToken.None);
 }

@@ -11,7 +11,7 @@ public sealed class SipTransactionTests
     internal static readonly SipTimers Fast = new(TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(80), TimeSpan.FromMilliseconds(50));
 
     /// <summary>64*T1 (12.8 秒) の間に CI が遅れても切れない</summary>
-    static readonly SipTimers Slow = new(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(800), TimeSpan.FromMilliseconds(500));
+    internal static readonly SipTimers Slow = new(TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(800), TimeSpan.FromMilliseconds(500));
 
     sealed class User : ISipTransactionUser
     {
@@ -252,7 +252,7 @@ public sealed class SipTransactionTests
         var responses = Channel.CreateUnbounded<SipMessage>();
         var failed = false;
         var invite = Outgoing("INVITE");
-        var tx = layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r), () => failed = true);
+        var tx = layer.Send(invite, t.Peer, r => responses.Writer.TryWrite(r.Message), () => failed = true);
         await t.NextAsync();
         t.Deliver(SipBuild.Response(invite, 180, "p1"));
         await Read(responses);

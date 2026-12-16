@@ -10,10 +10,10 @@ public sealed class SipUserAgentTests
 
     sealed class Harness : IAsyncDisposable
     {
-        public Harness()
+        public Harness(SipTimers? timers = null)
         {
             Registrar = new SipRegistrar(new TestCredentials(), new SipBans(), "koukan");
-            Ua = new SipUserAgent([Trunk, Phone], Registrar, SipTransactionTests.Fast);
+            Ua = new SipUserAgent([Trunk, Phone], Registrar, timers ?? SipTransactionTests.Fast);
         }
 
         /// <summary>Asterisk (UDP)</summary>
@@ -340,7 +340,8 @@ public sealed class SipUserAgentTests
     [TestMethod]
     public async Task 一xxの前に切ると届いてからCANCELを送る()
     {
-        await using var h = new Harness();
+        // タイマー B (64*T1) より先に 180 を届ける
+        await using var h = new Harness(SipTransactionTests.Slow);
         var (_, d, invite) = await CallPhoneAsync(h);
         await d.HangUpAsync(default);
         Assert.IsNull(await h.Phone.NothingAsync());
@@ -404,6 +405,46 @@ public sealed class SipUserAgentTests
         reg.Headers.Add("CSeq", "1 REGISTER");
         h.Trunk.Deliver(reg);
         Assert.AreEqual(405, (await h.Trunk.NextAsync()).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task 二百を送れなければFailedで終えて残さない()
+    {
+        await using var h = new Harness();
+        h.Trunk.Deliver(Invite());
+        var d = await NextIncomingAsync(h);
+        h.Trunk.Broken = true;
+        await Assert.ThrowsExactlyAsync<IOException>(async () => await d.AcceptAsync("v=0\r\n", default));
+        Assert.AreEqual(new SipEnded(SipEndReason.Failed), await NextEventAsync(d));
+        Assert.AreEqual(0, h.Ua.DialogCount);
+    }
+
+    [TestMethod]
+    public async Task 内線がつなぎ直して登録したら通話もそちらへ送る()
+    {
+        await using var h = new Harness();
+        var (_, d, invite) = await CallPhoneAsync(h);
+        h.Phone.Deliver(PhoneResponse(invite, 200, Sdp));
+        await NextEventAsync(d);
+        await h.Phone.NextAsync();
+        h.Phone.ConnectionId = "c2";
+        var reg = new SipMessage { Method = "REGISTER", RequestUri = "sip:koukan.test" };
+        reg.Headers.Add("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKreg1");
+        reg.Headers.Add("From", "<sip:201@koukan.test>;tag=r1");
+        reg.Headers.Add("To", "<sip:201@koukan.test>");
+        reg.Headers.Add("Call-ID", "reg-1");
+        reg.Headers.Add("CSeq", "1 REGISTER");
+        reg.Headers.Add("Contact", "<sip:201@10.0.0.2:50001;transport=tls>");
+        h.Phone.Deliver(reg);
+        var challenge = await h.Phone.NextAsync();
+        reg.Headers.Set("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKreg2");
+        reg.Headers.Set("CSeq", "2 REGISTER");
+        reg.Headers.Add("Authorization", DigestClient.Answer(challenge.Headers.Get("WWW-Authenticate")!, "201", "pw-201", "REGISTER", "sip:koukan.test"));
+        h.Phone.Deliver(reg);
+        Assert.AreEqual(200, (await h.Phone.NextAsync()).StatusCode);
+        await d.HangUpAsync(default);
+        Assert.AreEqual("BYE", (await h.Phone.NextAsync()).Method);
+        Assert.AreEqual("c2", h.Phone.LastTo!.ConnectionId);
     }
 }
 
