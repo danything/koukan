@@ -118,7 +118,7 @@ public sealed class HgwEndToEndTests
             san.AddDnsName(name);
             req.CertificateExtensions.Add(san.Build());
         }
-        using var cert = req.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), RandomNumberGenerator.GetBytes(8));
+        using var cert = req.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), ca.NotAfter, RandomNumberGenerator.GetBytes(8));
         // SslStream は鍵を持つ証明書を PFX から作ったものでないと使えないことがあるので、作り直す
         return X509CertificateLoader.LoadPkcs12(cert.CopyWithPrivateKey(key).Export(X509ContentType.Pfx), null);
     }

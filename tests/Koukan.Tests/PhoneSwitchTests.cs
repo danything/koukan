@@ -532,6 +532,23 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task Opusでも8000のtelephone_eventを選ぶ()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var offer = PhoneOffer().Replace("telephone-event/48000", "telephone-event/8000", StringComparison.Ordinal);
+        var phone = FromPhone("201", "0312345678", offer);
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(phone, Ct);
+        var (_, hgw) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
+        hgw.Raise(new SipAnswered(HgwOffer));
+        Assert.AreEqual("accept", (await phone.NextAsync(Ct)).Action);
+        var p = rig.Opened(0).Parameters!;
+        Assert.AreEqual("opus", p.Codec.Info.Name);
+        Assert.AreEqual(101, p.DtmfPayloadType);
+        Assert.AreEqual(8000, p.DtmfClockRate);
+    }
+
+    [TestMethod]
     public async Task 内線のSRTPでない呼びは488()
     {
         await using var rig = new Rig();

@@ -131,6 +131,27 @@ public sealed class RtpSessionTests
     }
 
     [TestMethod]
+    public async Task DTMFの長さはtelephone_eventの時計で数える()
+    {
+        await using var a = await Open();
+        using var r = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        r.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        a.Configure(Parameters((IPEndPoint)r.LocalEndPoint!) with { DtmfClockRate = 16000 });
+        await a.SendDtmfAsync('7', TestContext.CancellationToken);
+        var buffer = new byte[2048];
+        while (true)
+        {
+            var n = await r.ReceiveAsync(buffer, TestContext.CancellationToken).AsTask().WaitAsync(TimeSpan.FromSeconds(3), TestContext.CancellationToken);
+            Assert.IsTrue(RtpPacket.TryRead(buffer.AsSpan(0, n), out var header, out var range));
+            var payload = buffer.AsSpan(0, n)[range];
+            if (header.PayloadType != DtmfPayloadType || (payload[1] & 0x80) == 0) continue;
+            // 5 枚 × 20 ms を 16000 の時計で
+            Assert.AreEqual(1600, BinaryPrimitives.ReadUInt16BigEndian(payload[2..]));
+            return;
+        }
+    }
+
+    [TestMethod]
     public async Task 保留から戻った最初のパケットにmarkerを立てる()
     {
         await using var a = await Open();

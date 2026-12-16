@@ -15,7 +15,7 @@ public sealed partial record SessionDescription
 
     /// <summary>
     /// この申し出への答え (RFC 3264)。音声の m= 1 つに <paramref name="supported"/> の中から最初に合うもの (名前 (大文字と小文字は区別しない)・時計・音の数で比べ、
-    /// ペイロード型は申し出のもの、a=fmtp はこちらのもの) と、同じ時計の telephone-event (0-15) を選ぶ。ほかの m= は同じ書式のまま Port 0 で返す。
+    /// ペイロード型は申し出のもの、a=fmtp はこちらのもの) と、同じ時計 (無ければ 8000) の telephone-event (0-15) を選ぶ。ほかの m= は同じ書式のまま Port 0 で返す。
     /// 向きは逆にする (sendonly なら recvonly)。合うものが無ければ null (488 で断る)。
     /// o= の sess-id は新しく作る。同じ通話の 2 度目からは、呼ぶ側が前の SessionId と Version + 1 を with で入れる
     /// </summary>
@@ -38,7 +38,7 @@ public sealed partial record SessionDescription
     }
 
     /// <summary>
-    /// 申し出を作る (内線と Asterisk のトランクへかけるとき)。<paramref name="formats"/> の順に並べ、その時計ごとに telephone-event (0-15) を足す。
+    /// 申し出を作る (内線と HGW へかけるとき)。<paramref name="formats"/> の順に並べ、その時計ごとに telephone-event (0-15) を足す。
     /// <paramref name="crypto"/> があれば RTP/SAVP、無ければ RTP/AVP
     /// </summary>
     /// <param name="formats">申し出るもの (良いものから)。PayloadType はそのまま使う。telephone-event はここで足すので入れない</param>
@@ -91,8 +91,9 @@ public sealed partial record SessionDescription
                 continue;
             }
             List<PayloadFormat> formats = [codec with { Fmtp = s.Fmtp }];
-            var dtmf = offer.Formats.FirstOrDefault(f =>
-                string.Equals(f.Name, TelephoneEvent, StringComparison.OrdinalIgnoreCase) && f.ClockRate == codec.ClockRate);
+            // 同じ時計のものが無ければ 8000 (Opus でも 8000 しか持たない電話機がある)
+            var events = offer.Formats.Where(f => string.Equals(f.Name, TelephoneEvent, StringComparison.OrdinalIgnoreCase)).ToList();
+            var dtmf = events.FirstOrDefault(f => f.ClockRate == codec.ClockRate) ?? events.FirstOrDefault(f => f.ClockRate == 8000);
             if (dtmf is not null)
             {
                 formats.Add(dtmf with { Fmtp = DtmfEvents });

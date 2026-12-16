@@ -36,14 +36,20 @@ public interface IRtpSession : IAsyncDisposable
 /// <param name="Remote">相手の住所とポート (SRTP なら、確かめて届いた住所に替える)</param>
 /// <param name="PayloadType">音のペイロード型</param>
 /// <param name="Codec">音のコーデック (セッションが持ち、違うものに替えたら前のものを Dispose する)</param>
-/// <param name="DtmfPayloadType">telephone-event のペイロード型 (時計は音と同じもので申し出る)。相手が持たなければ null</param>
+/// <param name="DtmfPayloadType">telephone-event のペイロード型。相手が持たなければ null</param>
 /// <param name="SendKey">送る SRTP の鍵 (こちらの a=crypto)。RTP/AVP なら null</param>
 /// <param name="ReceiveKey">受ける SRTP の鍵 (相手の a=crypto)。RTP/AVP なら null</param>
 /// <param name="Direction">こちらから見た向き (SDP の a=sendonly など)。RecvOnly と Inactive (保留) なら音も DTMF も送らない</param>
+/// <param name="DtmfClockRate">telephone-event の時計 (長さの単位)。null なら音と同じ。Opus でも 8000 しか持たない電話機がある</param>
 public sealed record RtpParameters(IPEndPoint Remote, int PayloadType, IAudioCodec Codec, int? DtmfPayloadType, SrtpKey? SendKey, SrtpKey? ReceiveKey,
-    RtpDirection Direction = RtpDirection.SendRecv)
+    RtpDirection Direction = RtpDirection.SendRecv, int? DtmfClockRate = null)
 {
     internal bool Sends => Direction is RtpDirection.SendRecv or RtpDirection.SendOnly;
+
+    internal int DtmfClock => DtmfClockRate ?? Codec.Info.ClockRate;
+
+    /// <summary>telephone-event の 1 枚 (20 ms) の長さ</summary>
+    internal int DtmfStep => DtmfClock * AudioFrame.Milliseconds / 1000;
 }
 
 /// <summary>こちらから見た向き</summary>

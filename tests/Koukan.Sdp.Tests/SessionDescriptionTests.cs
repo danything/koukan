@@ -27,11 +27,11 @@ public sealed class SessionDescriptionTests
         "m=video 4002 RTP/SAVP 96\r\n" +
         "a=rtpmap:96 H264/90000\r\n";
 
-    // Asterisk に似せた申し出 (トランク。行の終わりは LF だけにしてある)
-    const string Asterisk =
+    // RTP/AVP と μ-law だけの申し出 (HGW のようなもの。行の終わりは LF だけにしてある)
+    const string Plain =
         "v=0\n" +
         "o=- 1234567 1234568 IN IP4 127.0.0.1\n" +
-        "s=Asterisk\n" +
+        "s=-\n" +
         "c=IN IP4 127.0.0.1\n" +
         "t=0 0\n" +
         "m=audio 10000 RTP/AVP 0 101\n" +
@@ -196,9 +196,17 @@ public sealed class SessionDescriptionTests
     }
 
     [TestMethod]
-    public void Asteriskへの答えはPCMU()
+    public void Opusと同じ時計のtelephone_eventが無ければ8000のものを付ける()
     {
-        var answer = SessionDescription.Parse(Asterisk).Answer([Pcmu], "127.0.0.1", 30000, null)!;
+        var offer = Groundwire.Replace("telephone-event/48000", "telephone-event/16000", StringComparison.Ordinal);
+        var answer = SessionDescription.Parse(offer).Answer(Supported, "198.51.100.1", 20000, Ours)!;
+        Assert.AreSequenceEqual(new[] { "111", "102" }, answer.Media[0].FormatTokens.ToArray());
+    }
+
+    [TestMethod]
+    public void 平文の申し出への答えはPCMU()
+    {
+        var answer = SessionDescription.Parse(Plain).Answer([Pcmu], "127.0.0.1", 30000, null)!;
         var audio = answer.Media[0];
         Assert.AreEqual("RTP/AVP", audio.Protocol);
         Assert.IsNull(audio.Crypto);
@@ -208,9 +216,9 @@ public sealed class SessionDescriptionTests
     [TestMethod]
     public void sendonlyにはrecvonlyで答える()
     {
-        var hold = Asterisk.Replace("a=sendrecv", "a=sendonly", StringComparison.Ordinal);
+        var hold = Plain.Replace("a=sendrecv", "a=sendonly", StringComparison.Ordinal);
         Assert.AreEqual(MediaDirection.RecvOnly, SessionDescription.Parse(hold).Answer([Pcmu], "127.0.0.1", 30000, null)!.Media[0].Direction);
-        var inactive = Asterisk.Replace("a=sendrecv", "a=inactive", StringComparison.Ordinal);
+        var inactive = Plain.Replace("a=sendrecv", "a=inactive", StringComparison.Ordinal);
         Assert.AreEqual(MediaDirection.Inactive, SessionDescription.Parse(inactive).Answer([Pcmu], "127.0.0.1", 30000, null)!.Media[0].Direction);
     }
 
@@ -218,9 +226,9 @@ public sealed class SessionDescriptionTests
     public void 合うものが無ければnull()
     {
         // コーデックが合わない
-        Assert.IsNull(SessionDescription.Parse(Asterisk).Answer([Opus], "127.0.0.1", 30000, null));
+        Assert.IsNull(SessionDescription.Parse(Plain).Answer([Opus], "127.0.0.1", 30000, null));
         // SRTP を求めるのに RTP/AVP
-        Assert.IsNull(SessionDescription.Parse(Asterisk).Answer([Pcmu], "127.0.0.1", 30000, Ours));
+        Assert.IsNull(SessionDescription.Parse(Plain).Answer([Pcmu], "127.0.0.1", 30000, Ours));
         // SRTP を求めないのに RTP/SAVP
         Assert.IsNull(SessionDescription.Parse(Groundwire).Answer(Supported, "198.51.100.1", 20000, null));
         // 扱える方式の a=crypto が無い (AES_CM_128_HMAC_SHA1_32 は扱わない)

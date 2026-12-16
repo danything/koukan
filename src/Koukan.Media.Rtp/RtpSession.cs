@@ -125,7 +125,7 @@ internal sealed class RtpSession : IRtpSession
     public async ValueTask SendDtmfAsync(char digit, CancellationToken ct)
     {
         var code = DtmfEvent.ToEventCode(digit) ?? throw new ArgumentException($"DTMF でない: {digit}", nameof(digit));
-        int payloadType, step;
+        int payloadType, step, eventStep;
         uint timestamp;
         lock (_sendLock)
         {
@@ -136,6 +136,7 @@ internal sealed class RtpSession : IRtpSession
             _sendingDtmf = true;
             payloadType = pt;
             step = p.Codec.Info.TimestampStep;
+            eventStep = p.DtmfStep;
             timestamp = _timestamp;
         }
         var sent = 0;
@@ -145,7 +146,7 @@ internal sealed class RtpSession : IRtpSession
             while (sent < DtmfFrames)
             {
                 sent++;
-                SendDtmfPacket(payloadType, timestamp, code, step * sent, end: false, marker: sent == 1);
+                SendDtmfPacket(payloadType, timestamp, code, eventStep * sent, end: false, marker: sent == 1);
                 await timer.WaitForNextTickAsync(ct);
             }
         }
@@ -155,7 +156,7 @@ internal sealed class RtpSession : IRtpSession
             for (var i = 0; i < 3; i++)
             {
                 if (i > 0) await timer.WaitForNextTickAsync(CancellationToken.None);
-                SendDtmfPacket(payloadType, timestamp, code, step * sent, end: true, marker: false);
+                SendDtmfPacket(payloadType, timestamp, code, eventStep * sent, end: true, marker: false);
             }
             lock (_sendLock)
             {
@@ -276,7 +277,7 @@ internal sealed class RtpSession : IRtpSession
     void Receive(Span<byte> data, IPEndPoint from)
     {
         if (_parameters is not { } p || _disposed) return;
-        // 平文は SDP の相手からだけ受ける (Asterisk と HGW は NAT の内側にいない)
+        // 平文は SDP の相手からだけ受ける (HGW は NAT の内側にいない)
         if (_receiveSrtp is null && !from.Address.Equals(p.Remote.Address)) return;
         var length = data.Length;
         var newest = false;
@@ -298,7 +299,7 @@ internal sealed class RtpSession : IRtpSession
             if ((payload[1] & 0x80) != 0 && _lastDtmfTimestamp != header.Timestamp && DtmfEvent.FromEventCode(payload[0]) is { } digit)
             {
                 _lastDtmfTimestamp = header.Timestamp;
-                var duration = TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt16BigEndian(payload[2..]) / (double)p.Codec.Info.ClockRate);
+                var duration = TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt16BigEndian(payload[2..]) / (double)p.DtmfClock);
                 _dtmf.Writer.TryWrite(new DtmfEvent(digit, duration));
             }
         }
