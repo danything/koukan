@@ -103,7 +103,10 @@ public sealed class CallPartsTests
         }
     }
 
-    static FakeRtp Rtp(short level) => new(new IPEndPoint(IPAddress.Loopback, 10000), level);
+    /// <summary>20 ms の 1 枚を 2 ms で流す (留守電の長さと無音は枚数で数える)</summary>
+    static readonly FastTime Fast = new(10);
+
+    static FakeRtp Rtp(short level) => new(new IPEndPoint(IPAddress.Loopback, 10000), level, Fast);
 
     /// <summary>案内 (40 ms) と「ピー」(0.5 秒) は 27 枚</summary>
     static readonly byte[] Greeting = Enumerable.Repeat((byte)0x80, 320).ToArray();

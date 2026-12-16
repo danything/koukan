@@ -22,7 +22,8 @@ internal sealed class RtpSession : IRtpSession
     readonly Socket _socket;
     readonly CancellationTokenSource _stop = new();
     readonly Task _receiving;
-    readonly PeriodicTimer _clock = new(Frame);
+    readonly TimeProvider _time;
+    readonly PeriodicTimer _clock;
     readonly Channel<DtmfEvent> _dtmf = Channel.CreateBounded<DtmfEvent>(new BoundedChannelOptions(32) { FullMode = BoundedChannelFullMode.DropOldest });
 
     // 送る側と受ける側で別の鍵を持つ。Configure と Dispose は両方を取る (送る側が先)
@@ -50,9 +51,11 @@ internal sealed class RtpSession : IRtpSession
     int _pcmCount;
     uint? _lastDtmfTimestamp;
 
-    public RtpSession(Socket socket)
+    public RtpSession(Socket socket, TimeProvider time)
     {
         _socket = socket;
+        _time = time;
+        _clock = new PeriodicTimer(Frame, time);
         LocalEndPoint = (IPEndPoint)socket.LocalEndPoint!;
         _receiving = ReceiveLoopAsync();
     }
@@ -140,7 +143,7 @@ internal sealed class RtpSession : IRtpSession
             timestamp = _timestamp;
         }
         var sent = 0;
-        using var timer = new PeriodicTimer(Frame);
+        using var timer = new PeriodicTimer(Frame, _time);
         try
         {
             while (sent < DtmfFrames)

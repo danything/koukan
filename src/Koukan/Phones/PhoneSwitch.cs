@@ -17,8 +17,11 @@ namespace Koukan.Phones;
 /// 音は両側の RTP を 1 つずつ持ち、片方の ReadAsync をもう片方の Send に渡す (Opus・SRTP と μ-law を変換する)
 /// </summary>
 public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSessionFactory rtp, PhoneConfig config, CallLog callLog, EmergencyLog emergencies,
-    IFaxSessionFactory faxes, CallFlowConfig calling, ILogger<PhoneSwitch> log) : BackgroundService
+    IFaxSessionFactory faxes, CallFlowConfig calling, ILogger<PhoneSwitch> log, TimeProvider? time = null) : BackgroundService
 {
+    /// <summary>鳴らす時間と呼び直すまでの時計 (テストで速める)</summary>
+    readonly TimeProvider time = time ?? TimeProvider.System;
+
     /// <summary>内線どうしを鳴らす長さ</summary>
     static readonly TimeSpan ExtensionRing = TimeSpan.FromSeconds(30);
 
@@ -349,11 +352,11 @@ public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, 
     /// <summary>通話の中の知らせ (鳴らす時間が過ぎた)。From は null で流す</summary>
     sealed record RingTimedOut : SipDialogEvent;
 
-    static async Task SignalAfterAsync(TimeSpan delay, SipDialogEvent signal, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    async Task SignalAfterAsync(TimeSpan delay, SipDialogEvent signal, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
         try
         {
-            await Task.Delay(delay, ct);
+            await Task.Delay(delay, time, ct);
             writer.TryWrite((null, signal));
         }
         catch (OperationCanceledException)

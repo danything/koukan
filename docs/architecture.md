@@ -145,7 +145,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | Koukan.Fax | `IFaxSession`・`IFaxToneDetector` (spandsp の T.30) | Codecs |
 | Koukan | 通話の制御 (上をつなぐ)、画面 | 全部 |
 
-- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `build`)
+- テストは部品ごと (`tests/Koukan.*.Tests`)。libopus と spandsp を読むテスト (Codecs・Fax と、通話の音を回す Koukan) は Dockerfile の `test` の段で流す (CI は check.yml の `test`。イメージを組む `build` と並べて走らせる)
 
 ### HGW との話し方
 

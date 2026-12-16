@@ -27,7 +27,7 @@ public static class PhoneServices
             var certificate = sp.GetRequiredService<ServerCertificate>();
             var credentials = sp.GetRequiredService<ISipCredentials>();
             // 外した端末の証明書は握手で断る (締め出しは SIP で 403。緊急通報は締め出し中でも通すので、ここでは見ない)
-            return new TlsSipTransport(new IPEndPoint(IPAddress.Any, PhoneConfig.TlsPort), certificate.Host, certificate.Get,
+            return new TlsSipTransport(new IPEndPoint(IPAddress.Any, config.TlsPort), certificate.Host, certificate.Get,
                 [config.ClientCa()], c => credentials.ExtensionOf(c) is not null);
         });
         services.AddSingleton(sp =>
