@@ -28,7 +28,7 @@ internal sealed class AppHost : IAsyncDisposable
                 PublicUrl = new Uri($"http://127.0.0.1:{port}"),
                 DbPath = temp.Path("koukan.db"),
                 Oidc = new(idp.Issuer, idp.ClientId, "secret", "user"),
-                Calls = new(["201", "202"], TimeSpan.FromSeconds(30), temp.Path("spool"), "sounds/vm-intro.ulaw", 180, TimeSpan.FromMilliseconds(50)),
+                Calls = new(TimeSpan.FromSeconds(30), temp.Path("spool"), "sounds/vm-intro.ulaw", 180),
             };
             if (change is not null) config = change(config);
             var app = Koukan.App.Build(config, b =>

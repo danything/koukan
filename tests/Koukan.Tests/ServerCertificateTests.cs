@@ -38,7 +38,7 @@ public sealed class ServerCertificateTests
         }
         Write("pbx.example");
         var time = new ManualTime();
-        var certificate = new ServerCertificate(new PhoneConfig(["201"], IPAddress.Loopback, null, temp.Dir, (10000, 10039)), NullLogger<ServerCertificate>.Instance, time);
+        var certificate = new ServerCertificate(new PhoneConfig(["201"], [], IPAddress.Loopback, null, temp.Dir, (10000, 10039), IPAddress.Loopback, "3"), NullLogger<ServerCertificate>.Instance, time);
         Assert.AreEqual("pbx.example", certificate.Host);
         var first = certificate.Get();
         Assert.AreSame(first, certificate.Get());

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using Koukan.Ari;
 using Koukan.Calls;
 using Koukan.Phones;
 
@@ -25,10 +24,7 @@ public sealed record Config
 
     public required OidcConfig Oidc { get; init; }
 
-    /// <summary>ARI の接続先。無ければ着信の流れを動かさない (画面だけ)</summary>
-    public AriConfig? Ari { get; init; }
-
-    /// <summary>内線 (SIP の TLS と Asterisk とのトランク)。ARI を使うときだけ</summary>
+    /// <summary>内線と HGW。無ければ通話を動かさない (画面だけ)</summary>
     public PhoneConfig? Phones { get; init; }
 
     public required CallFlowConfig Calls { get; init; }
@@ -45,31 +41,30 @@ public sealed record Config
         int Int(string name, int fallback) => Get(name) is { } v
             ? int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : throw new InvalidOperationException($"{name} が正の整数ではありません: {v}")
             : fallback;
+        string[] List(string name, string fallback) => (Get(name) ?? fallback).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var required = new List<string> { "PUBLIC_URL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET" };
-        // ARI は揃えるか、どれも入れない (ARI を使えば内線も受ける)
-        if (Get("ARI_URL") is not null) required.AddRange(["ARI_USER", "ARI_PASSWORD", "SIP_ADDRESS"]);
+        // HGW は揃えるか、どれも入れない (HGW を使えば内線も受ける)
+        if (Get("HGW_ADDRESS") is not null) required.AddRange(["HGW_USER", "SIP_ADDRESS"]);
         var missing = required.Where(n => Get(n) is null).ToList();
         if (missing.Count > 0)
             throw new InvalidOperationException($"環境変数が足りません: {string.Join(", ", missing)}");
         if (!Uri.TryCreate(Get("PUBLIC_URL"), UriKind.Absolute, out var publicUrl) || publicUrl.Scheme is not ("http" or "https") || publicUrl.AbsolutePath != "/")
             throw new InvalidOperationException($"PUBLIC_URL が http(s) の origin (パスなし) ではありません: {Get("PUBLIC_URL")}");
-        var extensions = (Get("EXTENSIONS") ?? "201,202,203,204").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        AriConfig? ari = null;
         PhoneConfig? phones = null;
-        if (Get("ARI_URL") is { } ariUrl)
+        if (Address("HGW_ADDRESS") is { } hgw)
         {
-            if (!Uri.TryCreate(ariUrl.TrimEnd('/') + "/", UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
-                throw new InvalidOperationException($"ARI_URL が http(s) の URL ではありません: {ariUrl}");
-            ari = new AriConfig(url, Get("ARI_USER")!, Get("ARI_PASSWORD")!, Get("ARI_APP") ?? "koukan");
-            // 内線の番号はファイル名と SIP の宛先に使うので数字だけ
-            if (extensions.FirstOrDefault(e => !e.All(char.IsAsciiDigit)) is { } bad)
-                throw new InvalidOperationException($"EXTENSIONS の内線が数字ではありません: {bad}");
-            // 内線の側だけが使う (Asterisk の側は 127.0.0.1 で OS が選ぶ)。内線 1 台の通話で 1 つ
+            // 内線の番号はファイル名と SIP の宛先に使うので数字だけ。0 と 1 から始まる番号 (外線・緊急通報) と重ねない
+            var extensions = List("EXTENSIONS", "201,202,203,204");
+            var outbound = Get("OUTBOUND_EXTENSIONS") is null ? extensions : List("OUTBOUND_EXTENSIONS", "");
+            if (extensions.Concat(outbound).FirstOrDefault(e => !e.All(char.IsAsciiDigit) || e[0] is '0' or '1') is { } bad)
+                throw new InvalidOperationException($"EXTENSIONS か OUTBOUND_EXTENSIONS の内線が 2〜9 から始まる数字ではありません: {bad}");
+            // 1 つの通話で 2 つ (内線の側と HGW の側) 使う
             var rtpPorts = (Get("RTP_PORTS") ?? "10000-10039").Split('-');
             if (rtpPorts is not [var min, var max] || !int.TryParse(min, CultureInfo.InvariantCulture, out var lo) || !int.TryParse(max, CultureInfo.InvariantCulture, out var hi)
                 || lo is < 1024 or > 65535 || hi is < 1024 or > 65535 || lo % 2 != 0 || hi - lo < 2)
                 throw new InvalidOperationException($"RTP_PORTS が「偶数-数」の範囲ではありません: {Get("RTP_PORTS")}");
-            phones = new PhoneConfig(extensions, Address("SIP_ADDRESS")!, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip", (lo, hi));
+            phones = new PhoneConfig(extensions, outbound, Address("SIP_ADDRESS")!, Address("SIP_EXTERNAL_ADDRESS"), Get("SIP_SECRETS_DIR") ?? "/run/secrets/koukan-sip",
+                (lo, hi), hgw, Get("HGW_USER")!);
         }
         return new Config
         {
@@ -77,15 +72,12 @@ public sealed record Config
             PublicUrl = publicUrl,
             DbPath = Get("DB_PATH") ?? "data/koukan.db",
             Oidc = new(Get("OIDC_ISSUER")!.TrimEnd('/'), Get("OIDC_CLIENT_ID")!, Get("OIDC_CLIENT_SECRET")!, Get("OIDC_ROLE") ?? "user"),
-            Ari = ari,
             Phones = phones,
             Calls = new CallFlowConfig(
-                Extensions: extensions,
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
                 SpoolDir: Get("SPOOL_DIR") ?? "spool",
                 Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",
-                VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180),
-                PollInterval: TimeSpan.FromSeconds(2)),
+                VoicemailMaxSeconds: Int("VOICEMAIL_MAX_SECONDS", 180)),
         };
     }
 }

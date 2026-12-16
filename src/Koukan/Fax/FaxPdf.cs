@@ -5,7 +5,7 @@ using System.Text;
 namespace Koukan.Fax;
 
 /// <summary>
-/// FAX の TIFF (Asterisk の ReceiveFax が書く、CCITT G3/G4) を PDF にする。絵は描き直さず、圧縮したままのデータを
+/// FAX の TIFF (spandsp が書く、CCITT G3/G4) を PDF にする。絵は描き直さず、圧縮したままのデータを
 /// PDF の CCITTFaxDecode に入れる (設計の「依存」)。ビットの順 (FillOrder) だけは PDF に合わせて直す。
 /// TIFF の IFD 1 つが 1 ページ。ストリップ 1 つを 1 枚の絵にして、ページの上から並べる (G4 はストリップごとに符号が切れるため)。
 /// </summary>

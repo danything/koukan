@@ -1,21 +1,30 @@
 using System.Net;
 using System.Runtime.CompilerServices;
-using System.Net.Sockets;
 using System.Threading.Channels;
+using Koukan.Calls;
 using Koukan.Codecs;
+using Koukan.Data;
+using Koukan.Fax;
 using Koukan.Media.Rtp;
 using Koukan.Sip;
 
 namespace Koukan.Phones;
 
 /// <summary>
-/// 内線と Asterisk の間の通話 (B2BUA。docs/architecture.md の「段階 3 の Asterisk とのつなぎ」)。
-/// Asterisk から (トランクの UDP) の INVITE は、宛先の内線の登録先へ全部同時に INVITE を出し、最初に出たものとつなぐ。
-/// 内線から (TLS) の INVITE は、Asterisk の <c>from-koukan</c> へ INVITE を出す。
-/// 音は両側の RTP を 1 つずつ持ち、片方の ReadAsync をもう片方の Send に渡す (内線の側の Opus・SRTP と、Asterisk の側の μ-law を変換する)
+/// 通話 (B2BUA)。内線は SIP の TLS・SRTP、HGW は UDP・μ-law。
+/// 内線から (TLS) の INVITE は <see cref="DialPlan"/> で行き先を決め、内線の登録先か HGW へ INVITE を出す。
+/// HGW から (UDP) の着信は PhoneSwitch.Incoming.cs (内線を鳴らし、留守電と FAX)。
+/// 音は両側の RTP を 1 つずつ持ち、片方の ReadAsync をもう片方の Send に渡す (Opus・SRTP と μ-law を変換する)
 /// </summary>
-public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSessionFactory rtp, PhoneConfig config, ILogger<PhoneSwitch> log) : BackgroundService
+public sealed partial class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSessionFactory rtp, PhoneConfig config, CallLog callLog, EmergencyLog emergencies,
+    IFaxSessionFactory faxes, CallFlowConfig calling, ILogger<PhoneSwitch> log) : BackgroundService
 {
+    /// <summary>内線どうしを鳴らす長さ</summary>
+    static readonly TimeSpan ExtensionRing = TimeSpan.FromSeconds(30);
+
+    /// <summary>外へかけて鳴らす長さ (緊急通報は切らない)</summary>
+    static readonly TimeSpan OutsideRing = TimeSpan.FromSeconds(120);
+
     /// <summary>登録先が全部断ったときは、話し中・断ったを先に返す (ほかは最初に来た応答)</summary>
     static readonly int[] Busy = [486, 600, 603];
 
@@ -54,7 +63,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
     {
         try
         {
-            if (dialog.Peer.Transport == SipTransportKind.Udp) await FromAsteriskAsync(dialog, ct);
+            if (dialog.Peer.Transport == SipTransportKind.Udp) await FromHgwAsync(dialog, ct);
             else await FromPhoneAsync(dialog, ct);
         }
         catch (Exception ex)
@@ -69,56 +78,50 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
     }
 
-    /// <summary>Asterisk (ARI が <c>PJSIP/&lt;内線&gt;@koukan</c> で呼んだ) から内線へ</summary>
-    async Task FromAsteriskAsync(ISipDialog trunk, CancellationToken ct)
-    {
-        // トランクは 127.0.0.1 だけで待つ。念のため送り元も見る
-        if (!IPAddress.IsLoopback(trunk.Peer.EndPoint.Address))
-        {
-            await RejectAsync(trunk, 403);
-            return;
-        }
-        var extension = trunk.LocalUser;
-        if (!config.Extensions.Contains(extension))
-        {
-            await RejectAsync(trunk, 404);
-            return;
-        }
-        var contacts = registrar.Lookup(extension);
-        if (contacts.Count == 0)
-        {
-            await RejectAsync(trunk, 480);
-            return;
-        }
-        await using var trunkMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Loopback, ct), [UlawCodec.Codec], secure: false);
-        await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true);
-        var targets = contacts.Select(c => (Address: AddressFor(c.Peer), Invite: (Func<string, SipInvite>)(sdp =>
-            new SipInvite(c.Uri, c.Peer, trunk.RemoteUser, trunk.RemoteDisplayName, sdp)))).ToList();
-        await BridgeAsync(trunk, trunkMedia, phoneMedia, targets, ct);
-    }
-
-    /// <summary>内線 (登録で認証済み) から Asterisk の <c>from-koukan</c> へ。外線・内線どうし・緊急通報の決まりは dialplan が持つ</summary>
+    /// <summary>内線 (登録で認証済み) から。行き先は <see cref="DialPlan"/> で決める</summary>
     async Task FromPhoneAsync(ISipDialog phone, CancellationToken ct)
     {
-        // from-koukan は数字だけを受ける
-        var number = phone.LocalUser;
-        if (number.Length == 0 || !number.All(char.IsAsciiDigit))
+        var route = DialPlan.Route(phone.LocalUser, config.Extensions, config.OutboundExtensions.Contains(phone.RemoteUser));
+        if (route is Refused refused)
         {
-            await RejectAsync(phone, 404);
+            await RejectAsync(phone, refused.StatusCode);
             return;
         }
-        await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true) { Address = AddressFor(phone.Peer) };
-        await using var trunkMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Loopback, ct), [UlawCodec.Codec], secure: false);
-        var asterisk = new SipPeer(SipTransportKind.Udp, config.Asterisk);
-        await BridgeAsync(phone, phoneMedia, trunkMedia, [(trunkMedia.Address, sdp =>
-            new SipInvite($"sip:{number}@{config.Asterisk}", asterisk, phone.RemoteUser, null, sdp))], ct);
+        await using var phoneMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true) { Address = config.AddressFor(phone.Peer) };
+        if (route is ToExtension { Extension: var extension })
+        {
+            var contacts = registrar.Lookup(extension);
+            if (contacts.Count == 0)
+            {
+                await RejectAsync(phone, 480);
+                return;
+            }
+            await using var calleeMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), AudioCodecs.Preferred, secure: true);
+            await BridgeAsync(phone, phoneMedia, calleeMedia, [.. contacts.Select(c => (config.AddressFor(c.Peer), (Func<string, SipInvite>)(sdp =>
+                new SipInvite(c.Uri, c.Peer, phone.RemoteUser, null, sdp))))], ExtensionRing, ct);
+            return;
+        }
+        var (number, emergency) = (ToHgw)route;
+        var hgw = config.Hgw;
+        await using var hgwMedia = new MediaLeg(await rtp.OpenAsync(IPAddress.Any, ct), [UlawCodec.Codec], secure: false) { Address = config.LocalAddress.ToString() };
+        // 緊急通報は、かけたときと切れたときの時刻を残す (呼び返しに出るため。時間を切らない)
+        if (emergency) emergencies.Mark();
+        try
+        {
+            await BridgeAsync(phone, phoneMedia, hgwMedia, [(hgwMedia.Address, sdp =>
+                new SipInvite($"sip:{number}@{hgw.Host}", hgw.Peer, hgw.User, null, sdp, hgw))], emergency ? null : OutsideRing, ct);
+        }
+        finally
+        {
+            if (emergency) emergencies.Mark();
+        }
     }
 
     /// <summary>
     /// 着信の側 (<paramref name="caller"/>) の申し出に答えを用意し、相手の側へ全部同時に INVITE を出し、最初に出たものとつなぐ。
-    /// どちらかが切るまで音を渡す
+    /// どちらかが切るまで音を渡す。<paramref name="ring"/> の間に誰も出なければ 480 で断る (null なら切らない)
     /// </summary>
-    async Task BridgeAsync(ISipDialog caller, MediaLeg callerMedia, MediaLeg calleeMedia, IReadOnlyList<(string Address, Func<string, SipInvite> Invite)> targets, CancellationToken ct)
+    async Task BridgeAsync(ISipDialog caller, MediaLeg callerMedia, MediaLeg calleeMedia, IReadOnlyList<(string Address, Func<string, SipInvite> Invite)> targets, TimeSpan? ring, CancellationToken ct)
     {
         if (callerMedia.Answer(caller.RemoteSdp!) is not { } callerAnswer)
         {
@@ -156,6 +159,7 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
                 await RejectAsync(caller, 480);
                 return;
             }
+            if (ring is { } limit) _ = SignalAfterAsync(limit, new RingTimedOut(), events.Writer, watch.Token);
             await RunAsync(caller, callerMedia, callerAnswer, calleeMedia, forks, pumps, answered, events, ct, media.Token);
         }
         catch (Exception ex)
@@ -191,6 +195,14 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
         await foreach (var (from, e) in events.Reader.ReadAllAsync(ct))
         {
+            if (e is RingTimedOut)
+            {
+                // 誰も出なかった
+                if (callee is not null) continue;
+                await RejectAsync(caller, 480);
+                foreach (var d in ringing) await HangUpAsync(d, ct);
+                return;
+            }
             if (from is null)
             {
                 // 音を渡せなくなった
@@ -315,51 +327,24 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         }
     }, CancellationToken.None);
 
-    /// <summary>片側の音をもう片側へ渡す (受ける側の 20 ms の時計で回る)。DTMF も渡す</summary>
+    /// <summary>片側の音をもう片側へ渡す。渡せなくなったら null で知らせる</summary>
     async Task PumpAsync(IRtpSession from, IRtpSession to, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
     {
-        var dtmf = Task.Run(async () =>
-        {
-            await foreach (var d in from.Dtmf.ReadAllAsync(ct))
-            {
-                try
-                {
-                    await to.SendDtmfAsync(d.Digit, ct);
-                }
-                catch (InvalidOperationException ex)
-                {
-                    // 相手が telephone-event を持たない。ボタンは捨て、次も試す
-                    log.LogInformation("DTMF を渡せませんでした: {Message}", ex.Message);
-                }
-            }
-        }, ct);
+        if (await MediaPump.RunAsync(from, to, log, ct) == PumpEnd.Failed) writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
+    }
+
+    /// <summary>通話の中の知らせ (鳴らす時間が過ぎた)。From は null で流す</summary>
+    sealed record RingTimedOut : SipDialogEvent;
+
+    static async Task SignalAfterAsync(TimeSpan delay, SipDialogEvent signal, ChannelWriter<(ISipDialog? From, SipDialogEvent Event)> writer, CancellationToken ct)
+    {
         try
         {
-            var frame = new short[AudioFrame.Samples];
-            while (!ct.IsCancellationRequested)
-            {
-                await from.ReadAsync(frame, ct);
-                to.Send(frame);
-            }
+            await Task.Delay(delay, ct);
+            writer.TryWrite((null, signal));
         }
-        catch (Exception) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
-        }
-        catch (Exception ex)
-        {
-            log.LogWarning(ex, "音を渡せなくなりました");
-            writer.TryWrite((null, new SipEnded(SipEndReason.Failed)));
-        }
-        try
-        {
-            await dtmf;
-        }
-        catch (Exception) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            log.LogWarning(ex, "DTMF を渡せなくなりました");
         }
     }
 
@@ -397,18 +382,5 @@ public sealed class PhoneSwitch(ISipUserAgent ua, IRegistrar registrar, IRtpSess
         {
             log.LogInformation("{CallId} を切れませんでした: {Message}", dialog.CallId, ex.Message);
         }
-    }
-
-    /// <summary>内線の SDP に書くこちらの住所。LAN の中の相手には LAN の住所、外 (SIPIS) からは外から見た住所</summary>
-    string AddressFor(SipPeer peer) =>
-        (config.ExternalAddress is { } external && !IsPrivate(peer.EndPoint.Address) ? external : config.LocalAddress).ToString();
-
-    static bool IsPrivate(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip)) return true;
-        if (ip.AddressFamily != AddressFamily.InterNetwork) return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal;
-        var b = ip.GetAddressBytes();
-        return b[0] == 10 || (b[0] == 172 && (b[1] & 0xF0) == 16) || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && (b[1] & 0xC0) == 64);
     }
 }

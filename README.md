@@ -14,18 +14,18 @@
 | `OIDC_ROLE` | `user` | 通すアプリのロール (ID トークンの `roles`) |
 | `PORT` / `HOST` | `8080` / `0.0.0.0` | 待ち受け |
 | `DB_PATH` | `data/koukan.db` | SQLite のファイル。同じフォルダの `keys/` にログインの鍵を置く |
-| `ARI_URL` | (無し) | Asterisk の HTTP (`http://127.0.0.1:8088`)。無ければ着信の流れを動かさない |
-| `ARI_USER` / `ARI_PASSWORD` | (`ARI_URL` があれば必須) | ARI のユーザー (`ari.conf`) |
-| `ARI_APP` | `koukan` | Stasis のアプリの名前 |
-| `EXTENSIONS` | `201,202,203,204` | 内線の番号 (着信で全部鳴らす。`extensions.conf` の `from-ext` と揃え、外線を許すなら `OUTBOUND_EXTENSIONS` にも足す) |
-| `SIP_ADDRESS` | (`ARI_URL` があれば必須) | LAN の内線に SDP で見せる住所 (ノードの住所) |
+| `HGW_ADDRESS` | (無し) | HGW の住所 (IP)。無ければ通話を動かさない (画面だけ)。UDP の SIP はこの住所からだけ受ける |
+| `HGW_USER` | (`HGW_ADDRESS` があれば必須) | HGW に登録する内線の番号 (HGW の内線の設定のユーザー)。パスワードは `SIP_SECRETS_DIR` の `hgw-password` |
+| `EXTENSIONS` | `201,202,203,204` | 内線の番号 (2〜9 から始まる数字。着信で全部鳴らす) |
+| `OUTBOUND_EXTENSIONS` | (`EXTENSIONS` と同じ) | 外へかけられる内線。緊急通報はどの内線からもかけられる |
+| `SIP_ADDRESS` | (`HGW_ADDRESS` があれば必須) | ノードの LAN の住所。HGW の SIP を UDP の 5060 で待ち、LAN の内線と HGW に SDP で見せる |
 | `SIP_EXTERNAL_ADDRESS` | (無し) | 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
-| `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 内線の TLS の証明書 (`tls.crt`・`tls.key`)、クライアント証明書を出す CA (`client-ca.crt`)、内線ごとの証明書 (`cert-<内線>.crt`。指紋で引き、起動のときに読む)、パスワード (`password-<内線>`) |
-| `RTP_PORTS` | `10000-10039` | 内線の RTP のポート (HGW で開ける。Asterisk の rtp.conf と重ねない) |
+| `SIP_SECRETS_DIR` | `/run/secrets/koukan-sip` | 内線の TLS の証明書 (`tls.crt`・`tls.key`)、クライアント証明書を出す CA (`client-ca.crt`)、内線ごとの証明書 (`cert-<内線>.crt`。指紋で引き、起動のときに読む)、パスワード (`password-<内線>`)、HGW のパスワード (`hgw-password`。登録のたびに読む) |
+| `RTP_PORTS` | `10000-10039` | RTP のポート (1 つの通話で内線の側と HGW の側の 2 つ。内線の側は HGW で開ける) |
 | `RING_SECONDS` | `20` | 留守電に回すまで |
 | `GREETING` | `sounds/vm-intro.ulaw` | 留守電の案内。8 kHz の μ-law の生のファイル (イメージに日本語の案内が入っている) |
 | `VOICEMAIL_MAX_SECONDS` | `180` | 留守電の長さの上限 |
-| `SPOOL_DIR` | `spool` | Asterisk の録音のフォルダ (同じ PVC)。留守電は `voicemail/`、FAX は `fax/` (送るものは `fax/out/`) |
+| `SPOOL_DIR` | `spool` | 留守電 (`voicemail/`) と FAX (`fax/`、送るものは `fax/out/`) のフォルダ |
 
 `/healthz` はログインなしで `ok` を返します。
 

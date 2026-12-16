@@ -4,7 +4,7 @@ using Koukan.Fax;
 
 namespace Koukan.Media;
 
-/// <summary>留守電の WAV と FAX の PDF。ファイルは SPOOL_DIR (Asterisk と同じ PVC) から、履歴にある着信のものだけ出す</summary>
+/// <summary>留守電の WAV と FAX の PDF。ファイルは SPOOL_DIR から、履歴にある着信のものだけ出す</summary>
 public static class MediaEndpoints
 {
     /// <summary>履歴の file を SPOOL_DIR の中の絶対パスにする。外に出るものと、無いファイルは null</summary>
