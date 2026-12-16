@@ -128,7 +128,7 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
-    public async Task CANCELと行き違いに出た登録先も切る()
+    public async Task 二つの登録先がほぼ同時に出たら片方を切る()
     {
         await using var rig = new Rig();
         rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7"), Contact("201", "192.168.1.20")];
@@ -137,14 +137,13 @@ public sealed class PhoneSwitchTests
         await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
         var (first, firstDialog) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
         var (second, secondDialog) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        secondDialog.AnswerOnCancel = PhoneAnswer(second.Sdp);
+        // 切る前に、どちらの答えも届いている
         firstDialog.Raise(new SipAnswered(PhoneAnswer(first.Sdp)));
+        secondDialog.Raise(new SipAnswered(PhoneAnswer(second.Sdp)));
         Assert.AreEqual("accept", (await trunk.NextAsync(Ct)).Action);
-        // 1 度目は呼び出しを止め (CANCEL)、出ていたと分かったらもう 1 度切る (BYE)
-        Assert.AreEqual("hangup", (await secondDialog.NextAsync(Ct)).Action);
-        Assert.AreEqual("hangup", (await secondDialog.NextAsync(Ct)).Action);
-        trunk.Raise(new SipEnded(SipEndReason.RemoteHangUp));
-        Assert.AreEqual("hangup", (await firstDialog.NextAsync(Ct)).Action);
+        // どちらが先に読まれても、後のほうは切る (BYE)。つないだほうには何もしない
+        var hung = await Task.WhenAny(firstDialog.NextAsync(Ct), secondDialog.NextAsync(Ct));
+        Assert.AreEqual("hangup", (await hung).Action);
     }
 
     [TestMethod]
@@ -219,7 +218,7 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
-    public async Task Asteriskが呼び出しを止めたら内線も止め行き違いに出たら切る()
+    public async Task Asteriskが呼び出しを止めたら内線へのINVITEも止める()
     {
         await using var rig = new Rig();
         rig.Registrar.Contacts["201"] = [Contact("201", "198.51.100.7")];
@@ -227,10 +226,7 @@ public sealed class PhoneSwitchTests
         var trunk = new FakeDialog(Asterisk, "0312345678", "201", AsteriskOffer);
         await rig.Ua.IncomingChannel.Writer.WriteAsync(trunk, Ct);
         var (invite, phone) = await rig.Ua.Invites.Reader.ReadAsync(Ct);
-        phone.AnswerOnCancel = PhoneAnswer(invite.Sdp);
         trunk.Raise(new SipEnded(SipEndReason.RemoteHangUp));
-        Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
-        // 行き違いに出ていたら、もう一度切る (BYE)
         Assert.AreEqual("hangup", (await phone.NextAsync(Ct)).Action);
     }
 
