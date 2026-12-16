@@ -40,7 +40,7 @@ sealed unsafe partial class FaxSession : IFaxSession
             if (options.Sending) Native.T30SetTxFile(t30, options.TiffPath, -1, -1);
             else Native.T30SetRxFile(t30, options.TiffPath, -1);
             if (options.LocalIdent is { } ident && Native.T30SetTxIdent(t30, ident) < 0)
-                throw new ArgumentException("端末の ID は 20 文字までの数字・+・空白", nameof(options));
+                throw new ArgumentException("端末の ID は 20 バイトまで", nameof(options));
             Native.T30SetEcmCapability(t30, true);
             Native.T30SetSupportedModems(t30, ModemsV27terV29V17);
             Native.T30SetPhaseEHandler(t30, &OnPhaseE, GCHandle.ToIntPtr(self));
