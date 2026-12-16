@@ -1,0 +1,2 @@
+# RFC 4475 の付録のまま (CRLF と 8 bit を変えない)
+*.dat binary

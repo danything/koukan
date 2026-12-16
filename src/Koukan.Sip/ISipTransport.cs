@@ -24,8 +24,11 @@ public interface ISipTransport : IAsyncDisposable
 {
     SipTransportKind Kind { get; }
 
-    /// <summary>Via と Contact に書く住所</summary>
+    /// <summary>待ち受けている住所とポート (ポートは Via と Contact にも書く)</summary>
     IPEndPoint LocalEndPoint { get; }
+
+    /// <summary>Via と Contact に書く名前か住所 (TLS は証明書の名前、UDP は待ち受けの住所)</summary>
+    string Host { get; }
 
     ChannelReader<SipReceived> Received { get; }
 
