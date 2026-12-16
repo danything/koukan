@@ -149,7 +149,7 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
                             try
                             {
                                 if (media.Answer(r.Sdp) is { } answer) await dialog.AnswerReofferAsync(answer, ring.Token);
-                                else await dialog.RejectReofferAsync(488, ring.Token);
+                                else await dialog.RejectReofferAsync(488, media.Refusal, ring.Token);
                             }
                             catch (InvalidOperationException)
                             {
