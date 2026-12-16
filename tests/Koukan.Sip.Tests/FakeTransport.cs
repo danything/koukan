@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Channels;
 
@@ -21,7 +22,10 @@ sealed class FakeTransport(SipTransportKind kind = SipTransportKind.Udp) : ISipT
 
     public ChannelReader<SipReceived> Received => received.Reader;
 
-    public SipPeer Peer => Phone with { Transport = kind, ConnectionId = kind == SipTransportKind.Tls ? "c1" : null };
+    /// <summary>TLS の相手のクライアント証明書</summary>
+    public X509Certificate2? Certificate { get; set; }
+
+    public SipPeer Peer => Phone with { Transport = kind, ConnectionId = kind == SipTransportKind.Tls ? "c1" : null, ClientCertificate = Certificate };
 
     /// <summary>相手から届いたことにする (一度バイト列にして読み直す)</summary>
     public void Deliver(string raw) => Deliver(Encoding.UTF8.GetBytes(raw.ReplaceLineEndings("\r\n")));

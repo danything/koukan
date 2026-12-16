@@ -1,0 +1,237 @@
+using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Channels;
+
+namespace Koukan.Sip;
+
+/// <summary>
+/// TLS の SIP (内線と SIPIS、5061)。クライアント証明書を求め、自前の CA だけで確かめる。
+/// 証明書が無い・合わないつながりは、SIP を 1 つも読まずに切る (パスワードを試させない)。締め出し中の住所はつないだらすぐ切る
+/// </summary>
+public sealed class TlsSipTransport : ISipTransport
+{
+    /// <summary>TLS の握手を待つ長さ</summary>
+    static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>同時のつながりの上限</summary>
+    const int MaxConnections = 256;
+
+    sealed class Connection(SslStream stream, SipPeer peer)
+    {
+        public SslStream Stream => stream;
+
+        public SipPeer Peer => peer;
+
+        public SemaphoreSlim WriteLock { get; } = new(1, 1);
+    }
+
+    readonly TcpListener listener;
+    readonly Func<X509Certificate2> serverCertificate;
+    readonly X509Certificate2Collection clientCa;
+    readonly SipBans bans;
+    readonly ConcurrentDictionary<string, Connection> connections = new();
+    readonly Channel<SipReceived> received = Channel.CreateBounded<SipReceived>(new BoundedChannelOptions(1024) { FullMode = BoundedChannelFullMode.Wait });
+    readonly CancellationTokenSource stop = new();
+    readonly Task loop;
+    long nextId;
+    int open;
+
+    /// <param name="bind">待ち受ける住所とポート (5061)</param>
+    /// <param name="host">Via と Contact に書く名前 (証明書の名前)</param>
+    /// <param name="serverCertificate">サーバーの証明書 (鍵つき)。つながりごとに呼ぶので、cert-manager が更新したものに替えられる</param>
+    /// <param name="clientCa">内線のクライアント証明書を出す自前の CA (これだけを信じる)</param>
+    public TlsSipTransport(IPEndPoint bind, string host, Func<X509Certificate2> serverCertificate, X509Certificate2Collection clientCa, SipBans bans)
+    {
+        this.serverCertificate = serverCertificate;
+        this.clientCa = clientCa;
+        this.bans = bans;
+        Host = host;
+        listener = new TcpListener(bind);
+        listener.Start();
+        LocalEndPoint = (IPEndPoint)listener.LocalEndpoint;
+        loop = AcceptLoopAsync();
+    }
+
+    public SipTransportKind Kind => SipTransportKind.Tls;
+
+    public IPEndPoint LocalEndPoint { get; }
+
+    public string Host { get; }
+
+    public ChannelReader<SipReceived> Received => received.Reader;
+
+    /// <summary>つながりが切れた (<see cref="SipPeer.ConnectionId"/>)。登録を消すのに使う</summary>
+    public event Action<string>? ConnectionClosed;
+
+    async Task AcceptLoopAsync()
+    {
+        var handlers = new List<Task>();
+        while (!stop.IsCancellationRequested)
+        {
+            Socket socket;
+            try
+            {
+                socket = await listener.AcceptSocketAsync(stop.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (SocketException)
+            {
+                continue;
+            }
+            var remote = (IPEndPoint)socket.RemoteEndPoint!;
+            if (bans.IsBanned(remote.Address))
+            {
+                socket.Dispose();
+                continue;
+            }
+            if (Interlocked.Increment(ref open) > MaxConnections)
+            {
+                Interlocked.Decrement(ref open);
+                socket.Dispose();
+                continue;
+            }
+            handlers.RemoveAll(t => t.IsCompleted);
+            handlers.Add(HandleAsync(socket, remote));
+        }
+        await Task.WhenAll(handlers);
+        received.Writer.TryComplete();
+    }
+
+    async Task HandleAsync(Socket socket, IPEndPoint remote)
+    {
+        var id = Interlocked.Increment(ref nextId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await using var stream = new SslStream(new NetworkStream(socket, ownsSocket: true));
+        try
+        {
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
+            {
+                timeout.CancelAfter(HandshakeTimeout);
+                await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = serverCertificate(),
+                    ClientCertificateRequired = true,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+                    RemoteCertificateValidationCallback = (_, cert, _, _) => cert is not null && Trusted(cert),
+                }, timeout.Token);
+            }
+        }
+        catch (Exception e) when (e is AuthenticationException or IOException or OperationCanceledException or SocketException or Win32Exception)
+        {
+            if (!stop.IsCancellationRequested) bans.Fail(remote.Address);
+            Interlocked.Decrement(ref open);
+            return;
+        }
+        var cert = stream.RemoteCertificate as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(stream.RemoteCertificate!.GetRawCertData());
+        var connection = new Connection(stream, new SipPeer(SipTransportKind.Tls, remote, id, cert));
+        connections[id] = connection;
+        try
+        {
+            await ReadLoopAsync(connection);
+        }
+        finally
+        {
+            connections.TryRemove(id, out _);
+            Interlocked.Decrement(ref open);
+            ConnectionClosed?.Invoke(id);
+        }
+    }
+
+    /// <summary>自前の CA だけを根にして、クライアント認証に使える証明書か</summary>
+    bool Trusted(X509Certificate certificate)
+    {
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.AddRange(clientCa);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.ApplicationPolicy.Add(new System.Security.Cryptography.Oid("1.3.6.1.5.5.7.3.2"));
+        var cert = certificate as X509Certificate2 ?? X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
+        return chain.Build(cert);
+    }
+
+    async Task ReadLoopAsync(Connection connection)
+    {
+        var buffer = new byte[SipWire.MaxMessageSize + 4096];
+        var filled = 0;
+        var address = connection.Peer.EndPoint.Address;
+        try
+        {
+            while (true)
+            {
+                var n = await connection.Stream.ReadAsync(buffer.AsMemory(filled), stop.Token);
+                if (n == 0) return;
+                filled += n;
+                while (true)
+                {
+                    var length = SipWire.FrameLength(buffer.AsSpan(0, filled), out var skip);
+                    // RFC 5626 のキープアライブ (CRLF 2 つ) には CRLF 1 つで答える
+                    if (skip >= 4) await WriteAsync(connection, "\r\n"u8.ToArray(), stop.Token);
+                    if (length < 0) return;
+                    if (length == 0)
+                    {
+                        if (skip > 0)
+                        {
+                            buffer.AsSpan(skip, filled - skip).CopyTo(buffer);
+                            filled -= skip;
+                        }
+                        break;
+                    }
+                    // 締め出された住所 (認証に続けて失敗した) は切る
+                    if (bans.IsBanned(address)) return;
+                    if (SipWire.Parse(buffer.AsSpan(skip, length), datagram: false) is not { } message) return;
+                    await received.Writer.WriteAsync(new(message, connection.Peer), stop.Token);
+                    var used = skip + length;
+                    buffer.AsSpan(used, filled - used).CopyTo(buffer);
+                    filled -= used;
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+        }
+    }
+
+    static async Task WriteAsync(Connection connection, byte[] bytes, CancellationToken ct)
+    {
+        await connection.WriteLock.WaitAsync(ct);
+        try
+        {
+            await connection.Stream.WriteAsync(bytes, ct);
+            await connection.Stream.FlushAsync(ct);
+        }
+        finally
+        {
+            connection.WriteLock.Release();
+        }
+    }
+
+    public async ValueTask SendAsync(SipMessage message, SipPeer to, CancellationToken ct)
+    {
+        if (to.ConnectionId is not { } id || !connections.TryGetValue(id, out var connection))
+            throw new IOException("TLS のつながりが無い");
+        try
+        {
+            await WriteAsync(connection, SipWire.Serialize(message), ct);
+        }
+        catch (ObjectDisposedException e)
+        {
+            throw new IOException("TLS のつながりが切れた", e);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await stop.CancelAsync();
+        listener.Stop();
+        foreach (var c in connections.Values) c.Stream.Close();
+        await loop;
+        stop.Dispose();
+    }
+}
