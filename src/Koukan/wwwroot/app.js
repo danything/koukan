@@ -105,6 +105,7 @@ faxForm?.addEventListener("submit", async (event) => {
     if (!res.ok) {
       const text = await res.text();
       // 本文を出すのは koukan が返す 400 だけ (前に置いたプロキシの英語や HTML を出さない)
+      if (res.status === 401) throw new Shown("ログインが切れました。ページを読み込み直してください");
       if (res.status === 413) throw new Shown("ファイルが大きすぎます (20 MB まで)");
       throw res.status === 400 && text ? new Shown(text) : new Error(`${res.status}`);
     }
