@@ -45,7 +45,7 @@ public static class Format
     };
 
     /// <summary>
-    /// FAX を送れなかったわけを短い日本語に。spandsp の T.30 の完了の文 (英語)・FaxSender が切れた理由から書いた文と、前の履歴に残る Asterisk の文 (hungup) を読む。
+    /// FAX を送れなかったわけを短い日本語に。spandsp の T.30 の完了の文 (英語) と、FaxSender が切れた理由から書いた文を読む。
     /// 当てはまらなければ null (画面は「送れず」だけ。元の文はログと DB に残る)
     /// </summary>
     public static string? FaxReason(string? error) => error?.ToLowerInvariant() switch
@@ -55,7 +55,7 @@ public static class Format
         var e when e.Contains("断られ", StringComparison.Ordinal) => "断られた",
         // T0・T1 の時間切れ: 相手が FAX の信号を返さない (人や留守電が出た)
         var e when e.Contains("waiting for initial communication", StringComparison.Ordinal) || e.Contains("waiting for the first message", StringComparison.Ordinal) => "相手が FAX でない",
-        var e when e.Contains("hungup", StringComparison.Ordinal) || e.Contains("dropped", StringComparison.Ordinal) || e.Contains("途中で", StringComparison.Ordinal) => "途中で切れた",
+        var e when e.Contains("dropped", StringComparison.Ordinal) || e.Contains("途中で", StringComparison.Ordinal) => "途中で切れた",
         _ => null,
     };
 }
