@@ -34,7 +34,7 @@ public sealed class ScreensTests
         log.StartFax("out.1", "0312345678", "fax/out/out.1.pdf", at + 120_000);
         log.FinishFax("out.1", Outcomes.FaxSent, 2, null, at + 180_000);
         log.StartFax("out.2", "0451234567", "fax/out/out.2.pdf", at + 240_000);
-        log.FinishFax("out.2", Outcomes.FaxSendFailed, 1, "remote channel hungup", at + 300_000);
+        log.FinishFax("out.2", Outcomes.FaxSendFailed, 1, "The call dropped prematurely", at + 300_000);
         log.Start("evil.1", "", "", at);
         log.SetOutcome("evil.1", Outcomes.Voicemail, "../koukan.db");
         await host.FollowAsync("/", ct);
@@ -62,9 +62,9 @@ public sealed class ScreensTests
         Assert.Contains("<a class=\"item\" href=\"/fax/out.1.pdf\">", fax);
         Assert.Contains("<span>0312345678 へ</span>", fax);
         Assert.Contains("10:07・送信 (2 枚)", fax);
-        // 前の履歴に残る Asterisk の英語も出さず、短い日本語にする
+        // spandsp の英語を出さず、短い日本語にする
         Assert.Contains("送れず (途中で切れた)", fax);
-        Assert.DoesNotContain("remote channel hungup", fax);
+        Assert.DoesNotContain("The call dropped prematurely", fax);
         Assert.Contains("<a class=\"button\" href=\"/fax/send\">FAX を送る</a>", fax);
 
         var send = await host.Http.GetStringAsync("/fax/send", Ct);
@@ -90,7 +90,6 @@ public sealed class ScreensTests
     static void CollectionEqual(byte[] expected, byte[] actual) => Assert.AreEqual(Convert.ToHexString(expected), Convert.ToHexString(actual));
 
     [TestMethod]
-    [DataRow("remote channel hungup", "途中で切れた")]
     [DataRow("The call dropped prematurely", "途中で切れた")]
     [DataRow("送っている途中で koukan が止まりました", "途中で切れた")]
     [DataRow("Timed out waiting for initial communication", "相手が FAX でない")]

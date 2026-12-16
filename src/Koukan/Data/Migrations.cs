@@ -12,7 +12,7 @@ public static class Migrations
     /// <summary>i 番目 (0 から) が版 i + 1。</summary>
     public static readonly IReadOnlyList<string> Steps =
     [
-        // 版 1: 着信の履歴。留守電と FAX も同じ行 (outcome と file)
+        // 版 1: 着信の履歴 (留守電と FAX も同じ行。送った FAX の枚数と理由、文字にしたもの)・設定 (VAPID の鍵・緊急通報の時刻)・Web Push の購読
         """
         CREATE TABLE call (
           id TEXT PRIMARY KEY,
@@ -22,12 +22,12 @@ public static class Migrations
           endedAt INTEGER,
           answeredBy TEXT,
           outcome TEXT NOT NULL,
-          file TEXT
+          file TEXT,
+          pages INTEGER,
+          error TEXT,
+          transcript TEXT
         );
         CREATE INDEX call_started ON call(startedAt);
-        """,
-        // 版 2: Web Push の購読と、VAPID の鍵などの設定
-        """
         CREATE TABLE setting (
           key TEXT PRIMARY KEY,
           value TEXT NOT NULL
@@ -40,13 +40,6 @@ public static class Migrations
           createdAt INTEGER NOT NULL
         );
         """,
-        // 版 3: 送った FAX の枚数と、送れなかった理由
-        """
-        ALTER TABLE call ADD COLUMN pages INTEGER;
-        ALTER TABLE call ADD COLUMN error TEXT;
-        """,
-        // 版 4: 留守電と受けた FAX を文字にしたもの
-        "ALTER TABLE call ADD COLUMN transcript TEXT;",
     ];
 
     public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");
