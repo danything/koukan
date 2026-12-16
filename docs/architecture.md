@@ -157,7 +157,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 Asterisk がしていたことを koukan に移し、Asterisk に関わるものは全部消した。回線が来てから確かめることは [hgw.md](hgw.md)。
 
 - HGW へ登録する (UDP。`SIP_ADDRESS` の 5060 で待ち、HGW の住所は `HGW_ADDRESS`、内線番号は `HGW_USER`、パスワードは秘密の `hgw-password`)。401・407 にダイジェストで 1 回だけ答え、期限の半分で登録し直す。答えてもまた 401・407 が来るなど失敗したら Retry-After か、30 秒から倍にして 10 分までの待ち時間の後に登録し直す (32 条の 4)。HGW への INVITE も 401・407 に答え、From は `HGW_USER` にする
-- UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)
+- UDP は `HGW_ADDRESS` からだけ受け、INVITE は Request-URI のユーザーを見ずに着信にする。相手の番号は P-Asserted-Identity から (無ければ From)。`Privacy` に id・user・header があるか From が anonymous なら非通知とし、番号と名前を使わない (履歴・通知・画面・ログに残さず、内線には anonymous と見せる)
 - HGW との RTP は μ-law と telephone-event の RTP/AVP。ポートは内線と同じ `RTP_PORTS` から取り、HGW から来たものだけ受ける
 - 番号の決まり (内線どうし・外線を許す内線 (`OUTBOUND_EXTENSIONS`、既定は全部)・緊急通報・断る番号) は koukan の表 1 つにし、FAX を送るときも外線を許した内線として通す。緊急通報をかけたときと切れたときの時刻は SQLite に残す
 - 留守電は HGW の側の RTP で案内と「ピー」を送り、届いた音を WAV に録る
