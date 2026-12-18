@@ -51,7 +51,7 @@ sealed class TestCerts
             san.AddDnsName("koukan.test");
             req.CertificateExtensions.Add(san.Build());
         }
-        using var cert = req.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30), RandomNumberGenerator.GetBytes(8));
+        using var cert = req.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(29), RandomNumberGenerator.GetBytes(8));
         return cert.CopyWithPrivateKey(key);
     }
 }
