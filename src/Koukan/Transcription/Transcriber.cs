@@ -125,6 +125,7 @@ public sealed class TranscribeProcess(string fileName, IReadOnlyList<string> pre
         // 子は外から来たファイルを読むので、秘密 (OIDC_CLIENT_SECRET など) の入った環境変数を渡さない
         start.Environment.Clear();
         foreach (var a in prefix.Append(kind).Append(file).Append(modelsDir)) start.ArgumentList.Add(a);
+        // nosemgrep: csharp_injection_rule-CommandInjection -- シェルを通さない (UseShellExecute=false + ArgumentList)。実行ファイルは koukan 自身
         using var child = Process.Start(start)!;
         var stderr = child.StandardError.ReadToEndAsync(CancellationToken.None);
         var lines = new List<string>();
