@@ -27,9 +27,6 @@ concurrency:
 env:
   REGISTRY: ghcr.io
 
-# ジョブごとに permissions を書く (一番上は何も渡さない)
-permissions: {}
-
 jobs:
   build-and-push:
     # 手で回すのは main だけ (レビューしていないコードのイメージを置かない)
