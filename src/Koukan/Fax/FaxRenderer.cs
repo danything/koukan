@@ -70,6 +70,7 @@ public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, T
     {
         try
         {
+            // nosemgrep: csharp_injection_rule-CommandInjection -- シェルを通さない (UseShellExecute=false + ArgumentList)。実行ファイルは koukan 自身
             return Process.Start(start)!;
         }
         catch (Win32Exception ex)
