@@ -5,7 +5,7 @@
 | | 必須 | 推奨 | 合わないとき |
 |---|---|---|---|
 | OS | Linux (コンテナ) | Talos か、ほかの Kubernetes のノード | イメージは linux だけ。chart は Linux のノードにしか置かれない |
-| CPU | x86-64 (amd64) | 4 コア以上 | イメージは amd64 だけ。chart は amd64 のノードにしか置かれない。要る命令が無ければ koukan が起動のときに止まる |
+| CPU | x86-64 (amd64) | | イメージは amd64 だけ。chart は amd64 のノードにしか置かれない。要る命令が無ければ koukan が起動のときに止まる |
 | メモリ | koukan に 1 GiB (コンテナの上限も含む) | 1.5 GiB (chart の既定の上限) | 通話を動かす設定なら、koukan が理由をログに出して起動しない |
 | ディスク | DB に 1 GiB、留守電と FAX に置く分 | 留守電と FAX に 10 GiB (chart の既定) | chart は PVC で求める。取れなければ Pod が始まらない |
 | Kubernetes | 文字起こしを使うなら 1.35 以上 (それより前は ImageVolume の feature gate) | | モデルのイメージを付けられず、Pod が始まらない |
