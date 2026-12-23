@@ -6,11 +6,6 @@ image:
     repository: ghcr.io/danything/koukan
     tag: latest
     digest: ""
-  # 留守電と FAX を文字にするモデル (transcription.enabled のとき image volume で /models に付ける)
-  models:
-    repository: ghcr.io/danything/koukan-models
-    tag: latest
-    digest: ""
 
 # 外から見た URL (PUBLIC_URL。必須)
 publicUrl: ""
@@ -36,10 +31,6 @@ tls:
       kind: ClusterIssuer
       name: letsencrypt
     dnsNames: []
-
-# 留守電と FAX を文字にする (docs/architecture.md の「文字起こし」)。外すとモデルを付けず、文字にしない
-transcription:
-  enabled: true
 
 # koukan の画面の待ち受け (PORT)。hostNetwork なのでノードのポートになる
 port: 8080

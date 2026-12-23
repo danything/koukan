@@ -9,8 +9,6 @@ on:
     paths-ignore:
       - "docs/**"
       - "tests/**"
-      # モデルのイメージは models.yml が組む
-      - "models/**"
       # chart は chart.yml が出す
       - "charts/**"
       - "*.md"

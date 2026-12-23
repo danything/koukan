@@ -1,6 +1,6 @@
 name: Chart
 
-# charts/koukan。PR では描いて確かめるだけ。main では chart か 2 つのイメージが変わるたびに
+# charts/koukan。PR では描いて確かめるだけ。main では chart かイメージが変わるたびに
 # oci://ghcr.io/danything/charts/koukan に出す (版は 0.1.<実行の番号>)。イメージはその時点の latest の digest で固定する
 on:
   pull_request:
@@ -14,7 +14,7 @@ on:
       - "charts/**"
       - ".github/workflows/chart.yml"
   workflow_run:
-    workflows: ["Build and Push Docker Image", "Models image"]
+    workflows: ["Build and Push Docker Image"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -41,11 +41,9 @@ jobs:
           helm template koukan charts/koukan -n koukan $req \
             --set tls.certificate.enabled=true --set 'tls.certificate.dnsNames[0]=sip.example' \
             --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=gw' > out/full.yaml
-          helm template koukan charts/koukan -n koukan $req --set transcription.enabled=false > out/nomodels.yaml
           # 網に直接 (line-dhcp の sidecar と、HGW の値が要らないこと)
           helm template koukan charts/koukan -n koukan $req --set line=ngn --set ngn.interface=enp2s0 --set hgw.address= > out/ngn.yaml
           grep -q line-dhcp out/ngn.yaml
-          if grep -q koukan-models out/nomodels.yaml; then exit 1; fi
           # 要る値が無ければ描かずに止まる
           if helm template koukan charts/koukan >/dev/null 2>&1; then exit 1; fi
           if helm template koukan charts/koukan $req --set hgw.address= >/dev/null 2>&1; then exit 1; fi
@@ -59,7 +57,7 @@ jobs:
             -strict -summary
             -schema-location default
             -schema-location https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-            out/min.yaml out/full.yaml out/nomodels.yaml out/ngn.yaml
+            out/min.yaml out/full.yaml out/ngn.yaml
 
   chart-publish:
     # 手で回すのは main だけ。workflow_run は main への push でイメージを出し終えたときだけ
@@ -93,16 +91,14 @@ jobs:
           fi
 
       # helm と yq はランナーに入っているものを使う
-      - name: Pin image digests
+      - name: Pin image digest
         if: steps.src.outputs.skip != 'true'
         run: |
           set -eu
-          for name in koukan models; do
-            repo=$(yq ".image.$name.repository" charts/koukan/values.yaml)
-            digest=$(docker buildx imagetools inspect "$repo:latest" --format '{{json .Manifest}}' | jq -r .digest)
-            echo "$repo@$digest"
-            yq -i ".image.$name.digest = \"$digest\"" charts/koukan/values.yaml
-          done
+          repo=$(yq .image.koukan.repository charts/koukan/values.yaml)
+          digest=$(docker buildx imagetools inspect "$repo:latest" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "$repo@$digest"
+          yq -i ".image.koukan.digest = \"$digest\"" charts/koukan/values.yaml
 
       - name: Package and push
         id: push

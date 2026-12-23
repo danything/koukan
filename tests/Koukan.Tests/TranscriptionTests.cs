@@ -186,7 +186,7 @@ public sealed class TranscriptionTests
         }
 
         /// <summary>子の代わり。$2 (ファイル) の名前を順に log に書き、"bad" なら落ちる</summary>
-        public Transcriber Transcriber(string script, string? models = null) => new(Calls, Temp.Path("spool"), models ?? Temp.Dir,
+        public Transcriber Transcriber(string script) => new(Calls, Temp.Path("spool"), Temp.Dir,
             Fake($"echo \"$2\" >> {Temp.Path("log")}; " + script, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5)), NullLogger<Transcriber>.Instance);
 
         public string[] Log() => File.Exists(Temp.Path("log")) ? [.. File.ReadAllLines(Temp.Path("log")).Select(l => Path.GetFileName(l))] : [];
@@ -241,19 +241,5 @@ public sealed class TranscriptionTests
         Assert.IsNull(await slow.FirstLineAsync("vm2", TimeSpan.FromMilliseconds(200), Ct));
         await slow.StopAsync(Ct);
         await t.StopAsync(Ct);
-    }
-
-    [TestMethod]
-    public async Task モデルのフォルダが無ければ何もしない()
-    {
-        using var s = new Setup();
-        s.Add("vm", Outcomes.Voicemail, 1);
-        using var t = s.Transcriber("echo 'text x'", models: s.Temp.Path("none"));
-        await t.StartAsync(Ct);
-        t.Enqueue(s.Calls.Get("vm")!);
-        Assert.IsNull(await t.FirstLineAsync("vm", TimeSpan.FromSeconds(1), Ct));
-        await t.StopAsync(Ct);
-        Assert.IsEmpty(s.Log());
-        Assert.IsNull(s.Calls.Get("vm")!.Transcript);
     }
 }
