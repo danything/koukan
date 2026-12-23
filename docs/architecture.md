@@ -71,7 +71,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 3. FAX: TIFF を libtiff で開き、normal (98 dpi) は縦に 2 倍にしてから、PP-OCRv6 small の検出と認識を ONNX Runtime (4 スレッド) で動かす。前後の処理 (縮め・枠を拾う・CTC の復号・縦長の枠を回す・読む順に並べる) は自前で、400 行ほど。1 ページ目の上の端の帯 (相手の機械が刷る日時と番号) は除く
 4. 留守電と受けた FAX の Web Push は、文字起こしを 30 秒まで待ち、間に合えば 1 行目 (60 字まで) を本文に付けて送る (暗号化して送るが、ロック画面には出る)。間に合わなければ文字なしで送り、2 度目は送らない
 
-モデルは koukan のイメージに入れず、取ってくるコードも持たない。`ghcr.io/danything/koukan-models` (`models/Dockerfile`、このリポジトリの CI で組む。中身はモデルとライセンスのファイルだけで 200 MB ほど。版と sha256 は Dockerfile で固定) を、chart が Pod に image volume (読むだけ。Kubernetes 1.35 から既定で使える) で `/models` に付ける。digest は koukan と同じく chart.yml が出すときに書く。values で外せる。`/models` が無いときは文字起こしをせず、順番待ちにも入れず、Push も待たない (NULL のまま残り、付けた後の起動で入れ直す)。
+モデルはイメージの `/models` にライセンスと一緒に入れる (この層だけで、圧縮で 150 MB ほど。版と sha256 は Dockerfile で固定)。コードだけの更新では層が変わらないので、落とし直さない。
 
 合成の音 (VOICEVOX の声を電話の音にしたもの) と紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 は RapidOCR で動かした):
 

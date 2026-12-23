@@ -145,7 +145,7 @@ spec:
             periodSeconds: 30
           resources:
             {{- toYaml .Values.resources.koukan | nindent 12 }}
-          # 書けるのは DB (data)・spool (留守電と FAX)・/tmp (画面から受けたファイル) だけ。/models は読むだけ
+          # 書けるのは DB (data)・spool (留守電と FAX)・/tmp (画面から受けたファイル) だけ
           volumeMounts:
             - name: data
               mountPath: /usr/src/app/data
@@ -156,11 +156,6 @@ spec:
             - name: sip
               mountPath: /run/secrets/koukan-sip
               readOnly: true
-            {{- if .Values.transcription.enabled }}
-            - name: models
-              mountPath: /models
-              readOnly: true
-            {{- end }}
             {{- if eq .Values.line "ngn" }}
             - name: line
               mountPath: /run/koukan-line
@@ -194,13 +189,6 @@ spec:
                   items:
                     - { key: tls.crt, path: tls.crt }
                     - { key: tls.key, path: tls.key }
-        {{- if .Values.transcription.enabled }}
-        # 文字にするモデルのイメージ (読むだけ)
-        - name: models
-          image:
-            reference: {{ include "koukan.image" .Values.image.models | quote }}
-            pullPolicy: IfNotPresent
-        {{- end }}
 ---
 apiVersion: v1
 kind: Service

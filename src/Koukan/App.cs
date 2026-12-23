@@ -45,7 +45,7 @@ public static class App
             builder.Services.AddPhones(phones);
             builder.Services.AddSingleton(sp => FaxRenderer.Self(sp.GetRequiredService<ILogger<FaxRenderer>>()));
             builder.Services.AddSingleton<FaxSender>();
-            // モデルは chart が image volume で /models に付ける (docs/architecture.md の「文字起こし」)
+            // モデルはイメージの /models (Dockerfile の models の段)
             builder.Services.AddSingleton(sp => new Transcriber(sp.GetRequiredService<CallLog>(), config.Calls.SpoolDir, "/models", TranscribeProcess.Self(), sp.GetRequiredService<ILogger<Transcriber>>()));
             builder.Services.AddHostedService(sp => sp.GetRequiredService<Transcriber>());
         }

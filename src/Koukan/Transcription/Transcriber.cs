@@ -5,7 +5,7 @@ namespace Koukan.Transcription;
 
 /// <summary>
 /// 留守電と受けた FAX を文字にする順番待ち (docs/architecture.md の「文字起こし」)。新しいものから 1 件ずつ、子のプロセスで文字にして
-/// 履歴の transcript に書く (できなければ空の文字列)。モデルのフォルダが無ければ何もしない。
+/// 履歴の transcript に書く (できなければ空の文字列)。
 /// 起動のときは、transcript が NULL の留守電と FAX を入れ直す
 /// </summary>
 public sealed class Transcriber(CallLog calls, string spoolDir, string modelsDir, TranscribeProcess process, ILogger<Transcriber> log) : BackgroundService
@@ -20,12 +20,10 @@ public sealed class Transcriber(CallLog calls, string spoolDir, string modelsDir
     readonly Dictionary<string, Job> jobs = [];
     readonly SemaphoreSlim added = new(0);
 
-    public bool Enabled => Directory.Exists(modelsDir);
-
     /// <summary>結果の決まった着信を順番待ちに入れる。留守電と受けた FAX だけ</summary>
     public void Enqueue(Call call)
     {
-        if (!Enabled || call.Outcome is not (Outcomes.Voicemail or Outcomes.Fax) || call.File is null) return;
+        if (call.Outcome is not (Outcomes.Voicemail or Outcomes.Fax) || call.File is null) return;
         lock (gate)
             if (!jobs.TryAdd(call.Id, new Job(call))) return;
         added.Release();
@@ -49,11 +47,6 @@ public sealed class Transcriber(CallLog calls, string spoolDir, string modelsDir
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (!Enabled)
-        {
-            log.LogInformation("{Dir} が無いので、留守電と FAX を文字にしません", modelsDir);
-            return;
-        }
         foreach (var call in calls.ListUntranscribed()) Enqueue(call);
         while (!ct.IsCancellationRequested)
         {
