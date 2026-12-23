@@ -109,9 +109,10 @@ ADD --chmod=644 --checksum=sha256:3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d
 # ReazonSpeech の README は許諾の名前だけなので、Apache-2.0 の本文も入れる
 ADD --chmod=644 --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://www.apache.org/licenses/LICENSE-2.0.txt /licenses/reazonspeech-k2-v2/
 
-# 組み直しても層の digest が変わらないように、時刻をそろえる (ADD が作るフォルダは組んだ時刻になる)。変わると、更新のたびに落とし直しになる
+# フォルダは ADD の --chmod で 644 になるので、一般ユーザーが入れるように x を足す。
+# 時刻は、組み直しても層の digest が変わらないようにそろえる (変わると、更新のたびに落とし直しになる)
 FROM ${SDK_IMAGE} AS models
-RUN --mount=from=models-files,target=/files mkdir /out && cp -r /files /out/models && find /out -exec touch -d @0 {} +
+RUN --mount=from=models-files,target=/files mkdir /out && cp -r /files /out/models && chmod -R a+rX /out && find /out -exec touch -d @0 {} +
 
 # libopus と spandsp を使うテスト (Koukan.Codecs・Koukan.Fax・Koukan.Tests)。CI の check.yml が組む
 FROM native AS test
