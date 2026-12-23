@@ -2,7 +2,7 @@
 
 家のひかり電話の PBX。ホームゲートウェイの内線として登録し、スマホの内線で受けてかけます。留守電と FAX は画面 (PWA) で見られ、届いたら通知します。
 
-くわしくは [設計](docs/architecture.md) を、HGW とつなぐときは [HGW](docs/hgw.md) を、クラスタに出すときは [出すときの手順](docs/deploy.md) を、要る機械と配布物の署名の確かめ方は [動かす条件](docs/requirements.md) を見てください。[版ごとの利用者数の数え方](docs/usage-report.md) はまだ設計だけです。
+くわしくは [設計](docs/architecture.md) を、HGW とつなぐときは [HGW](docs/hgw.md) を、クラスタに出すときは [出すときの手順](docs/deploy.md) を、要る機械と配布物の署名の確かめ方は [動かす条件](docs/requirements.md) を見てください。[ソフトフォン適合検査に足りないもの](docs/conformity.md) と、[版ごとの利用者数の数え方](docs/usage-report.md) (まだ設計だけ) もあります。
 
 ## 環境変数
 
