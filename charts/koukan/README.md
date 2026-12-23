@@ -10,6 +10,7 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 
 ## 動かす前に
 
+- 要る機械と、chart とイメージの署名の確かめ方は [動かす条件](../../docs/requirements.md)
 - **namespace の PSA は `privileged`。** Pod は `hostNetwork` (SIP と RTP を NAT させない) で、baseline に通らない
 - ノードで待つポート: `port` (既定 8080。平文の HTTP なので、使うのは Gateway の HTTPS から)・5060/UDP (HGW の SIP。LAN だけ)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP。内線の側と HGW の側)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([設計](../../docs/architecture.md#外からの接続))
 - HGW の内線の設定に koukan を足しておく (`hgw.user` とパスワード。[HGW](../../docs/hgw.md))

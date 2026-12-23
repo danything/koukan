@@ -30,6 +30,10 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       enableServiceLinks: false
       automountServiceAccountToken: false
+      # 配るイメージは linux/amd64 だけ (docs/requirements.md)
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
       securityContext:
         fsGroup: {{ .Values.fsGroup }}
         fsGroupChangePolicy: OnRootMismatch

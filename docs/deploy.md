@@ -9,7 +9,7 @@
 3. DNS に画面の名前と、内線が引く SIP の名前を足す。SIP の名前は CDN を通さず、`sip.externalAddress` (HGW の静的 IP マスカレードの住所) を指す
 4. HGW の画面で koukan の内線を作る ([HGW](hgw.md))
 5. Secret `koukan` と `koukan-sip` を作り、暗号化して gitops に置く (キーは chart の README)。TLS の証明書は `tls.certificate.enabled` で cert-manager に取らせる (`dnsNames` は 3 の SIP の名前)
-6. chart の Application を置く。版は固定する。values は [chart の README](../charts/koukan/README.md#values)
+6. chart の Application を置く。版は固定し、入れる前に署名を確かめる ([確かめ方](requirements.md#配布物の確かめ方))。values は [chart の README](../charts/koukan/README.md#values)
 7. ノードの防火壁と HGW のポートを開ける ([chart の README](../charts/koukan/README.md#動かす前に))
 8. 戻せるように、`data` と `spool` の PVC のバックアップ (VolSync など) を置く
 
