@@ -74,6 +74,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # 署名 (attest)
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -102,6 +105,7 @@ jobs:
           done
 
       - name: Package and push
+        id: push
         if: steps.src.outputs.skip != 'true'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -110,4 +114,14 @@ jobs:
           v="0.1.${{ github.run_number }}"
           echo "$TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
           helm package charts/koukan --version "$v" --app-version "${{ github.event.workflow_run.head_sha || github.sha }}"
-          helm push "koukan-$v.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+          helm push "koukan-$v.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: //p' push.log)
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # 確かめ方は docs/requirements.md
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        if: steps.src.outputs.skip != 'true'
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/charts/koukan
+          subject-digest: ${{ steps.push.outputs.digest }}

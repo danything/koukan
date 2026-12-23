@@ -15,6 +15,7 @@ string? Env(string name) => Environment.GetEnvironmentVariable(name);
 var lease = LineLease.Wait(Env);
 // 空の環境変数は Config では「無い」なので、ファイルの値を隠さない (空に意味がある OUTBOUND_EXTENSIONS などはファイルに無いので空のまま)
 var config = Config.From(n => Env(n) is { Length: > 0 } v ? v : lease?.Get(n) ?? Env(n));
+if (config.Phones is not null) SystemRequirements.Check();
 App.Build(config, b =>
 {
     if (lease is not null) b.Services.AddSingleton(lease).AddHostedService<LineLeaseWatch>();
