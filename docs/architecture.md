@@ -30,6 +30,8 @@ HGW ──SIP/UDP・μ-law──▶ koukan (.NET) ◀──SIP/TLS・SRTP── 
                          └ 画面 (履歴・留守電・FAX の一覧、OIDC。PWA)
 ```
 
+回線から端末までは[接続の構成図](connection.md)にある。
+
 - koukan は 1 つの Pod で `hostNetwork` にする (SIP と RTP を NAT させない)
 - 録音と FAX のファイルは PVC (`SPOOL_DIR`) に置く
 
