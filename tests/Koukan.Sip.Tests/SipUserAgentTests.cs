@@ -444,34 +444,88 @@ public sealed class SipUserAgentTests
     }
 
     [TestMethod]
-    public async Task 内線がつなぎ直して登録したら通話もそちらへ送る()
+    public async Task 分かれた先の2つ目の2xxはその宛先とRouteでACKしてBYEで切る()
     {
         await using var h = new Harness();
+        var (_, d, invite) = await CallPhoneAsync(h);
+        var ok = PhoneResponse(invite, 200, Sdp);
+        ok.Headers.Add("Record-Route", "<sip:p1@10.0.0.1;lr>");
+        h.Phone.Deliver(ok);
+        await NextEventAsync(d);
+        Assert.AreEqual("<sip:p1@10.0.0.1;lr>", (await h.Phone.NextAsync()).Headers.Get("Route"));
+
+        var fork = SipBuild.Response(invite, 200, "ph2");
+        fork.Headers.Add("Contact", "<sip:201@10.0.0.3:50000;transport=tls>");
+        fork.Headers.Add("Record-Route", "<sip:p2@10.0.0.1;lr>, <sip:p3@10.0.0.1;lr>");
+        h.Phone.Deliver(fork);
+        SipMessage[] sent = [await h.Phone.NextAsync(), await h.Phone.NextAsync()];
+        Assert.AreSequenceEqual(new[] { "ACK", "BYE" }, sent.Select(m => m.Method!).Order().ToArray());
+        foreach (var m in sent)
+        {
+            Assert.AreEqual("sip:201@10.0.0.3:50000;transport=tls", m.RequestUri);
+            Assert.AreEqual("ph2", SipSyntax.ParseNameAddr(m.Headers.Get("To")!)!.Tag);
+            Assert.AreSequenceEqual(new[] { "<sip:p3@10.0.0.1;lr>", "<sip:p2@10.0.0.1;lr>" }, m.Headers.GetAll("Route").ToArray());
+        }
+
+        // 出た通話の宛先と Route は変わらない
+        await d.HangUpAsync(default);
+        var bye = await h.Phone.NextAsync();
+        Assert.AreEqual("sip:201@10.0.0.2:50000;transport=tls", bye.RequestUri);
+        Assert.AreEqual("<sip:p1@10.0.0.1;lr>", bye.Headers.Get("Route"));
+    }
+
+    [TestMethod]
+    [DataRow("phone", false, "c2", DisplayName = "切れたと気づく前に同じ端末がつなぎ直した")]
+    [DataRow("sipis", false, "c1", DisplayName = "通話中の端末が生きている間に SIPIS が登録し直した")]
+    [DataRow("other", true, "c2", DisplayName = "切れた後なら、Call-ID を替えて登録し直しても移る")]
+    public async Task 登録した端末の通話だけを新しいつながりへ送る(string device, bool closed, string expected)
+    {
+        await using var h = new Harness();
+        await RegisterAsync(h, "c1", "phone");
         var (_, d, invite) = await CallPhoneAsync(h);
         h.Phone.Deliver(PhoneResponse(invite, 200, Sdp));
         await NextEventAsync(d);
         await h.Phone.NextAsync();
-        await ReconnectAsync(h);
+        if (closed) ((SipDialog)d).OnConnectionClosed("c1");
+        await RegisterAsync(h, "c2", device);
         await d.HangUpAsync(default);
         Assert.AreEqual("BYE", (await h.Phone.NextAsync()).Method);
-        Assert.AreEqual("c2", h.Phone.LastTo!.ConnectionId);
+        Assert.AreEqual(expected, h.Phone.LastTo!.ConnectionId);
     }
 
-    /// <summary>内線 201 が新しいつながり (c2) で登録し直す</summary>
-    static async Task ReconnectAsync(Harness h)
+    [TestMethod]
+    public async Task SIPISへ移った通話も端末がつなぎ直せば戻る()
     {
-        h.Phone.ConnectionId = "c2";
+        await using var h = new Harness();
+        // 登録より先にかけた通話も、後の登録で端末が分かる
+        var (_, d, invite) = await CallPhoneAsync(h);
+        h.Phone.Deliver(PhoneResponse(invite, 200, Sdp));
+        await NextEventAsync(d);
+        await h.Phone.NextAsync();
+        await RegisterAsync(h, "c1", "phone");
+        ((SipDialog)d).OnConnectionClosed("c1");
+        await RegisterAsync(h, "c2", "sipis");
+        await RegisterAsync(h, "c3", "phone");
+        await d.HangUpAsync(default);
+        Assert.AreEqual("BYE", (await h.Phone.NextAsync()).Method);
+        Assert.AreEqual("c3", h.Phone.LastTo!.ConnectionId);
+    }
+
+    /// <summary>内線 201 の証明書の端末 (REGISTER の Call-ID で見分ける) が、このつながりで登録する</summary>
+    static async Task RegisterAsync(Harness h, string connection, string device)
+    {
+        h.Phone.ConnectionId = connection;
         var reg = new SipMessage { Method = "REGISTER", RequestUri = "sip:koukan.test" };
-        reg.Headers.Add("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKreg1");
+        reg.Headers.Add("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=" + SipBuild.NewBranch());
         reg.Headers.Add("From", "<sip:201@koukan.test>;tag=r1");
         reg.Headers.Add("To", "<sip:201@koukan.test>");
-        reg.Headers.Add("Call-ID", "reg-1");
+        reg.Headers.Add("Call-ID", device);
         reg.Headers.Add("CSeq", "1 REGISTER");
         reg.Headers.Add("Contact", "<sip:201@10.0.0.2:50001;transport=tls>");
         h.Phone.Deliver(reg);
         SipMessage challenge;
         do challenge = await h.Phone.NextAsync(); while (challenge.StatusCode != 401);
-        reg.Headers.Set("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=z9hG4bKreg2");
+        reg.Headers.Set("Via", "SIP/2.0/TLS 10.0.0.2:50001;branch=" + SipBuild.NewBranch());
         reg.Headers.Set("CSeq", "2 REGISTER");
         reg.Headers.Add("Authorization", DigestClient.Answer(challenge.Headers.Get("WWW-Authenticate")!, "201", "pw-201", "REGISTER", "sip:koukan.test"));
         h.Phone.Deliver(reg);
@@ -482,6 +536,7 @@ public sealed class SipUserAgentTests
     public async Task re_INVITEの後につなぎ直したら200は新しいつながりへ送り直す()
     {
         await using var h = new Harness();
+        await RegisterAsync(h, "c1", "phone");
         var (_, d, invite) = await CallPhoneAsync(h);
         var ok = PhoneResponse(invite, 200, Sdp);
         h.Phone.Deliver(ok);
@@ -499,7 +554,7 @@ public sealed class SipUserAgentTests
         reinvite.Body = Encoding.UTF8.GetBytes(Sdp);
         h.Phone.Deliver(reinvite);
         Assert.IsInstanceOfType<SipReoffered>(await NextEventAsync(d));
-        await ReconnectAsync(h);
+        await RegisterAsync(h, "c2", "phone");
         h.Phone.BrokenConnection = "c1";
         var answer = d.AnswerReofferAsync(Sdp, default).AsTask();
         SipMessage resent;

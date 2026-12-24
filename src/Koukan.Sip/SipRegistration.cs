@@ -12,7 +12,7 @@ internal sealed record SipRegistrationTimers(TimeSpan RetryBase, TimeSpan RetryM
 
 /// <summary>
 /// 登録先 (HGW) へ内線として登録する (UAC の REGISTER。RFC 3261 の 10.2)。401・407 にダイジェストで答え、期限の半分で登録し直す。
-/// 失敗したら、Retry-After があればそれ、無ければ 30 秒から倍にして 10 分までの後に登録し直す (端末設備等規則 32 条の 4)。
+/// 失敗したら、Retry-After があればそれ (短くても 30 秒)、無ければ 30 秒から倍にして 10 分までの後に登録し直す (端末設備等規則 32 条の 4)。
 /// <see cref="RunAsync"/> を止めると、一度でも登録できていれば消す (Expires: 0。最初の 200 の前に止めたら消さない)
 /// </summary>
 public sealed class SipRegistration
@@ -78,8 +78,8 @@ public sealed class SipRegistration
                 {
                     failures++;
                     Set(false, reason);
-                    // Retry-After (1 日まで) があればそれに従う (32 条の 4 の 1、[資料] 4.1.1 の (3))
-                    wait = retryAfter ?? Backoff(failures);
+                    // Retry-After (1 日まで) があれば、その時間を待つ (32 条の 4 の 1、[資料] 4.1.1 の (3))。0 や 1 で送り続けないよう RetryBase より詰めない
+                    wait = retryAfter is not { } r ? Backoff(failures) : r > timers.RetryBase ? r : timers.RetryBase;
                 }
                 await Task.Delay(wait, ct);
             }
@@ -198,7 +198,7 @@ public sealed class SipRegistration
     bool Owns(SipMessage ok)
     {
         var uris = ok.Headers.GetAll("P-Associated-URI").SelectMany(SipSyntax.SplitList).Select(SipSyntax.ParseNameAddr).OfType<SipNameAddr>().ToList();
-        return uris.Count == 0 || uris.Any(a => National(a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : SipSyntax.ParseUri(a.Uri)?.User) == account.User);
+        return uris.Count == 0 || uris.Any(a => National(SipSyntax.NumberOf(a)) == account.User);
     }
 
     /// <summary>+81 で始まる番号を 0 で始まる形にする</summary>

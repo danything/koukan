@@ -16,6 +16,20 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
 {
     const ushort EthPIp = 0x0800;
 
+    /// <summary><see cref="Unframe"/> が読むもの (断片でない UDP の 68 番宛て) だけを通す BPF。通話の RTP をこのプロセスに写さない。頭は IP から始まる (SOCK_DGRAM)</summary>
+    internal static readonly ulong[] DhcpOnly =
+    [
+        Bpf(0x30, 9), // ldb [9]: プロトコル
+        Bpf(0x15, 17, jf: 6), // jeq UDP
+        Bpf(0x28, 6), // ldh [6]: 断片の印と位置
+        Bpf(0x45, 0x3fff, jt: 4), // jset: 断片
+        Bpf(0xb1, 0), // ldxb 4*([0]&0xf): IP の頭の長さ
+        Bpf(0x48, 2), // ldh [x+2]: 宛先のポート
+        Bpf(0x15, DhcpMessage.ClientPort, jf: 1), // jeq 68
+        Bpf(0x06, 0xffff), // ret: 通す
+        Bpf(0x06, 0), // ret: 捨てる
+    ];
+
     readonly int packet;
     readonly int index;
     readonly Socket udp;
@@ -32,10 +46,10 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
         index = (int)Libc.IfNameToIndex(interfaceName);
         if (index == 0) throw Libc.Error($"NIC {interfaceName} を探すの");
         Mac = ParseMac(File.ReadAllText($"/sys/class/net/{interfaceName}/address"));
-        packet = Libc.Socket(Libc.AfPacket, Libc.SockDgram | Libc.SockCloexec, BinaryPrimitives.ReverseEndianness((short)EthPIp));
+        // プロトコル 0 で開くと、bind するまで何も届かない (フィルタの前のパケットが混ざらない)
+        packet = Libc.Socket(Libc.AfPacket, Libc.SockDgram | Libc.SockCloexec, 0);
         if (packet < 0) throw Libc.Error("AF_PACKET のソケットを開くの");
-        var ll = LinkAddress(index, null);
-        if (Libc.Bind(packet, ll) < 0)
+        if (Libc.AttachFilter(packet, DhcpOnly) < 0 || Libc.Bind(packet, LinkAddress(index, null)) < 0)
         {
             Libc.Close(packet);
             throw Libc.Error("AF_PACKET のソケットを NIC に付けるの");
@@ -50,6 +64,9 @@ public sealed class LinuxDhcpTransport : IDhcpTransport, IDisposable
         reader.Start();
         _ = ReadUdpAsync();
     }
+
+    /// <summary>struct sock_filter (リトルエンディアン)</summary>
+    static ulong Bpf(ushort code, uint k, byte jt = 0, byte jf = 0) => code | (ulong)jt << 16 | (ulong)jf << 24 | (ulong)k << 32;
 
     /// <summary>/sys/class/net/NIC/address の「aa:bb:cc:dd:ee:ff」</summary>
     internal static byte[] ParseMac(string text) =>

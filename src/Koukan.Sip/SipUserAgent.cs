@@ -66,6 +66,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
 
     void Add(SipDialog d)
     {
+        d.Device = registrar.DeviceOn(d.Peer.ConnectionId);
         lock (gate) dialogs[Key(d.CallId, d.LocalTag)] = d;
     }
 
@@ -90,12 +91,12 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
         foreach (var d in affected) d.OnConnectionClosed(connectionId);
     }
 
-    /// <summary>内線がつなぎ直して登録したら、その証明書の通話も新しいつながりへ送る</summary>
-    void OnRegistered(SipPeer peer)
+    /// <summary>内線がつなぎ直して登録したら、その端末の通話も新しいつながりへ送る</summary>
+    void OnRegistered(SipContact contact)
     {
         List<SipDialog> all;
         lock (gate) all = [.. dialogs.Values];
-        foreach (var d in all) d.Rebind(peer);
+        foreach (var d in all) d.Rebind(contact);
     }
 
     /// <summary>同じ相手か (TLS なら同じクライアント証明書、UDP なら同じ住所とポート。ほかの相手に通話を切らせない)</summary>
@@ -187,8 +188,7 @@ public sealed class SipUserAgent : ISipUserAgent, IAsyncDisposable, ISipTransact
             await tx.RespondAsync(SipBuild.Response(request, 488), ct);
             return;
         }
-        if (request.Headers.Get("Contact") is not { } contact || SipSyntax.ParseNameAddr(SipSyntax.SplitList(contact)[0]) is null
-            || SipSyntax.ParseUri(request.RequestUri!) is null)
+        if (SipBuild.ContactUri(request) is null || SipSyntax.ParseUri(request.RequestUri!) is null)
         {
             await tx.RespondAsync(SipBuild.Response(request, 400), ct);
             return;

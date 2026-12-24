@@ -95,7 +95,7 @@ public sealed class PhoneSwitchTests
     }
 
     static SipContact Contact(string ext, string host) =>
-        new(ext, $"sip:{ext}@{host}:5061;transport=tls", new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse(host), 5061), host), DateTimeOffset.UtcNow.AddMinutes(10));
+        new(ext, $"sip:{ext}@{host}:5061;transport=tls", new SipPeer(SipTransportKind.Tls, new IPEndPoint(IPAddress.Parse(host), 5061), host), DateTimeOffset.UtcNow.AddMinutes(10), "reg-" + host);
 
     static FakeDialog FromHgw() => new(Hgw, "0312345678", "3", HgwOffer);
 

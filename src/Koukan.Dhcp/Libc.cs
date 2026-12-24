@@ -24,11 +24,22 @@ internal static unsafe partial class Libc
         public short Revents;
     }
 
+    /// <summary>struct sock_fprog</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SockFprog
+    {
+        public ushort Length;
+        public ulong* Filter;
+    }
+
     [LibraryImport(Lib, EntryPoint = "socket", SetLastError = true)]
     public static partial int Socket(int domain, int type, int protocol);
 
     [LibraryImport(Lib, EntryPoint = "bind", SetLastError = true)]
     public static partial int Bind(int fd, byte* addr, int len);
+
+    [LibraryImport(Lib, EntryPoint = "setsockopt", SetLastError = true)]
+    public static partial int SetSockOpt(int fd, int level, int name, void* value, int len);
 
     [LibraryImport(Lib, EntryPoint = "sendto", SetLastError = true)]
     public static partial nint SendTo(int fd, byte* buf, nuint len, int flags, byte* addr, int addrLen);
@@ -48,6 +59,16 @@ internal static unsafe partial class Libc
     public static int Bind(int fd, ReadOnlySpan<byte> addr)
     {
         fixed (byte* p = addr) return Bind(fd, p, addr.Length);
+    }
+
+    /// <summary>古典の BPF を付ける (SOL_SOCKET 1 の SO_ATTACH_FILTER 26)。命令は struct sock_filter (code・jt・jf・k の 8 バイト)</summary>
+    public static int AttachFilter(int fd, ReadOnlySpan<ulong> program)
+    {
+        fixed (ulong* p = program)
+        {
+            var f = new SockFprog { Length = (ushort)program.Length, Filter = p };
+            return SetSockOpt(fd, 1, 26, &f, sizeof(SockFprog));
+        }
     }
 
     public static nint SendTo(int fd, ReadOnlySpan<byte> buf, ReadOnlySpan<byte> addr)

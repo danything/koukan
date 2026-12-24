@@ -23,16 +23,21 @@ public sealed record DhcpLease(
     /// <summary>NTT の企業番号 (IANA の Private Enterprise Number 210)</summary>
     public const uint NttEnterprise = 210;
 
+    /// <summary>期限の下限</summary>
+    static readonly TimeSpan MinLease = TimeSpan.FromSeconds(60);
+
     /// <summary>ACK から。住所・サーバの識別子・期限のどれかが無ければ null</summary>
     public static DhcpLease? From(DhcpMessage ack)
     {
         if (ack.YourAddress.Equals(IPAddress.Any) || ack.Get(DhcpOption.ServerId) is not [_, _, _, _] server
             || ack.Get(DhcpOption.LeaseTime) is not { Length: 4 } leaseBytes) return null;
         // 短すぎる期限は 60 秒にする (0 だと DISCOVER を止まらずに繰り返す)
-        var lease = TimeSpan.FromSeconds(Math.Max(60, BinaryPrimitives.ReadUInt32BigEndian(leaseBytes)));
+        var lease = TimeSpan.FromSeconds(Math.Max(MinLease.TotalSeconds, BinaryPrimitives.ReadUInt32BigEndian(leaseBytes)));
         TimeSpan? Seconds(byte code) => ack.Get(code) is { Length: 4 } v ? TimeSpan.FromSeconds(BinaryPrimitives.ReadUInt32BigEndian(v)) : null;
         // T1 < T2 < 期限にならなければ既定 (期限の 0.5 と 0.875。RFC 2131 の 4.4.5)
         var renew = Seconds(DhcpOption.RenewalTime) ?? lease * 0.5;
+        // 短すぎる T1 は、いちばん短い期限の半分にする (0 だと延ばす REQUEST を止まらずに繰り返す)
+        if (renew < MinLease / 2) renew = MinLease / 2;
         var rebind = Seconds(DhcpOption.RebindingTime) ?? lease * 0.875;
         if (!(renew < rebind && rebind < lease)) (renew, rebind) = (lease * 0.5, lease * 0.875);
         var prefix = ack.Get(DhcpOption.SubnetMask) is { Length: 4 } mask && PrefixOf(mask) is { } p ? p : 32;

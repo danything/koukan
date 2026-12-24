@@ -270,7 +270,7 @@ public sealed class SipRegistrationTests
     }
 
     [TestMethod]
-    public async Task RetryAfterが短ければすぐ送り書き換えたContactの期限も読む()
+    public async Task RetryAfterが0でも決めた待ち時間は空け書き換えたContactの期限も読む()
     {
         await using var h = new Harness();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
@@ -280,8 +280,9 @@ public sealed class SipRegistrationTests
         var busy = SipBuild.Response(first, 503);
         busy.Headers.Add("Retry-After", "0");
         h.Udp.Deliver(busy);
-        // Retry-After があれば決めた待ち時間より短くても従う (32 条の 4 の 1)
-        var second = await h.Udp.NextAsync(250);
+        // 指された時間は待つが、0 や 1 で送り続けない (RetryBase の 300 ms は空ける)
+        Assert.IsNull(await h.Udp.NothingAsync(200));
+        var second = await NextRequestAsync(h.Udp);
 
         // HGW が Contact に transport を足して返しても、その expires (2 秒) を使う
         var ok = SipBuild.Response(second, 200);

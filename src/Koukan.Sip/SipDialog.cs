@@ -29,6 +29,9 @@ internal sealed class SipDialog : ISipDialog
     uint remoteCseq;
     SipPeer peer;
 
+    /// <summary>最後に切れたつながり</summary>
+    string? closedConnection;
+
     /// <summary>送った 2xx への ACK を待つ (着信の 200 と re-INVITE の 200)</summary>
     TaskCompletionSource<bool>? ackWait;
     uint ackCseq;
@@ -83,15 +86,14 @@ internal sealed class SipDialog : ISipDialog
         var asserted = extension is null && r.Headers.Get("P-Asserted-Identity") is { } pai ? SipSyntax.ParseNameAddr(SipSyntax.SplitList(pai)[0]) : null;
         // 非通知 (Privacy: id・user・header か、From が anonymous) なら、PAI に番号があっても使わない (RFC 3323・3325)
         var withheld = extension is null && Withheld(r, from);
-        var contact = SipSyntax.ParseNameAddr(SipSyntax.SplitList(r.Headers.Get("Contact")!)[0])!;
         return new SipDialog(ua, ua.Layer.Transport(tx.Peer.Transport), tx.Peer, r.Headers.Get("Call-ID")!, localTag,
-            r.Headers.Get("To")! + ";tag=" + localTag, r.Headers.Get("From")!, contact.Uri)
+            r.Headers.Get("To")! + ";tag=" + localTag, r.Headers.Get("From")!, SipBuild.ContactUri(r)!)
         {
             InviteTransaction = tx,
             account = tx.Peer.Transport == SipTransportKind.Udp ? ua.UdpAccount : null,
             remoteCseq = SipBuild.CSeq(r).Number,
             routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList)],
-            RemoteUser = withheld ? "" : extension ?? UserOf(asserted) ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
+            RemoteUser = withheld ? "" : extension ?? (asserted is null ? null : SipSyntax.NumberOf(asserted)) ?? SipSyntax.ParseUri(from.Uri)?.User ?? "",
             RemoteDisplayName = withheld ? null : asserted?.DisplayName ?? from.DisplayName,
             LocalUser = SipSyntax.ParseUri(r.RequestUri!)?.User ?? "",
             RemoteSdp = Encoding.UTF8.GetString(r.Body.Span),
@@ -107,10 +109,6 @@ internal sealed class SipDialog : ISipDialog
         var uri = SipSyntax.ParseUri(from.Uri);
         return string.Equals(uri?.User, "anonymous", StringComparison.OrdinalIgnoreCase) || string.Equals(uri?.Host, "anonymous.invalid", StringComparison.OrdinalIgnoreCase);
     }
-
-    /// <summary>sip: か tel: の URI のユーザー (番号)</summary>
-    static string? UserOf(SipNameAddr? a) =>
-        a is null ? null : a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : SipSyntax.ParseUri(a.Uri)?.User;
 
     /// <summary>送る INVITE から (<see cref="Start"/> で送る)</summary>
     public static SipDialog Outgoing(SipUserAgent ua, SipInvite i)
@@ -145,6 +143,9 @@ internal sealed class SipDialog : ISipDialog
     public string CallId { get; }
 
     public string LocalTag { get; }
+
+    /// <summary>通話を始めた端末 (<see cref="SipContact.CallId"/>)。まだ登録していなければ null</summary>
+    internal string? Device { get; set; }
 
     public string RemoteUser { get; private init; } = "";
 
@@ -182,23 +183,30 @@ internal sealed class SipDialog : ISipDialog
         lock (gate) return SipUserAgent.SameSender(peer, p);
     }
 
+    /// <summary>こちらの Contact</summary>
+    string LocalContact => $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>";
+
+    /// <summary>発信の応答の Record-Route から、要求の Route (逆の順。RFC 3261 の 12.1.2)</summary>
+    static List<string> RoutesOf(SipMessage response) => [.. response.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
+
     /// <summary>2xx への ACK。INVITE と同じ CSeq の番号と資格 (RFC 3261 の 13.2.2.4)</summary>
-    SipMessage Ack(string? to)
+    SipMessage Ack(SipMessage? fork = null)
     {
-        var m = NewRequest("ACK", SipBuild.CSeq(invite!).Number, to);
+        var m = NewRequest("ACK", SipBuild.CSeq(invite!).Number, fork: fork);
         foreach (var name in (string[])["Authorization", "Proxy-Authorization"])
             if (invite!.Headers.Get(name) is { } credentials) m.Headers.Add(name, credentials);
         return m;
     }
 
-    SipMessage NewRequest(string method, uint cseq, string? to = null)
+    /// <param name="fork">別のダイアログを作った 2xx。To・宛先・Route をこのダイアログでなくそこから取る (RFC 3261 の 13.2.2.4)</param>
+    SipMessage NewRequest(string method, uint cseq, string? to = null, SipMessage? fork = null)
     {
-        var m = new SipMessage { Method = method, RequestUri = remoteTarget };
+        var m = new SipMessage { Method = method, RequestUri = (fork is null ? null : SipBuild.ContactUri(fork)) ?? remoteTarget };
         m.Headers.Add("Via", ua.Via(transport));
         m.Headers.Add("Max-Forwards", "70");
-        foreach (var route in routeSet) m.Headers.Add("Route", route);
+        foreach (var route in fork is null ? routeSet : RoutesOf(fork)) m.Headers.Add("Route", route);
         m.Headers.Add("From", localHeader);
-        m.Headers.Add("To", to ?? remoteHeader);
+        m.Headers.Add("To", fork?.Headers.Get("To") ?? to ?? remoteHeader);
         m.Headers.Add("Call-ID", CallId);
         m.Headers.Add("CSeq", $"{cseq} {method}");
         return m;
@@ -262,7 +270,7 @@ internal sealed class SipDialog : ISipDialog
         if (code < 300)
         {
             foreach (var rr in tx.Request.Headers.GetAll("Record-Route")) m.Headers.Add("Record-Route", rr);
-            m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+            m.Headers.Add("Contact", LocalContact);
             // 1xx と 2xx に Allow (UNI 別表 1 の付表 ii-10 の 2)
             m.Headers.Add("Allow", ua.Allows);
         }
@@ -474,10 +482,10 @@ internal sealed class SipDialog : ISipDialog
             {
                 confirmed = state == State.Confirmed;
                 // UPDATE は相手の宛先を替える (RFC 3311 の 5.2)
-                if (confirmed && r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
+                if (confirmed) remoteTarget = SipBuild.ContactUri(r) ?? remoteTarget;
             }
             var ok = SipBuild.Response(r, 200);
-            ok.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+            ok.Headers.Add("Contact", LocalContact);
             var timer = Timers ? SipSessionTimer.Answer(r, ok, confirmed) : null;
             await tx.RespondAsync(ok, ct);
             ApplySessionTimer(timer);
@@ -493,7 +501,7 @@ internal sealed class SipDialog : ISipDialog
             else
             {
                 reoffer = tx;
-                reofferTarget = r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact ? contact.Uri : null;
+                reofferTarget = SipBuild.ContactUri(r);
             }
         }
         if (refuse is { } code)
@@ -560,19 +568,31 @@ internal sealed class SipDialog : ISipDialog
         }
     }
 
-    /// <summary>同じ証明書の内線が別のつながりで登録した (つなぎ直した)。そちらへ送る</summary>
-    internal void Rebind(SipPeer p)
+    /// <summary>
+    /// 同じ証明書の内線が登録した。この通話の端末のつなぎ直しならそちらへ送る。
+    /// SIPIS も同じ証明書で登録し直すので、今のつながりが切れるまではほかの端末へ移さない。
+    /// 網を移った端末は古いつながりが切れたと分かる (TCP のキープアライブで数分) 前に登録し、その後 64*T1 のうちにまた登録するとは限らないので、同じ端末ならすぐ移す
+    /// </summary>
+    internal void Rebind(SipContact c)
     {
         lock (gate)
-            if (peer.ClientCertificate is { } c && p.ClientCertificate?.Thumbprint == c.Thumbprint) peer = p;
+        {
+            if (peer.ClientCertificate is not { } cert || c.Peer.ClientCertificate?.Thumbprint != cert.Thumbprint) return;
+            // 登録より先にかけてきた
+            if (c.Peer.ConnectionId == peer.ConnectionId) Device ??= c.CallId;
+            else if (c.CallId == Device || peer.ConnectionId == closedConnection) peer = c.Peer;
+        }
     }
 
     /// <summary>TLS のつながりが切れた。64*T1 のうちに内線がつなぎ直さなければ Failed にする</summary>
-    internal void OnConnectionClosed(string connectionId) =>
+    internal void OnConnectionClosed(string connectionId)
+    {
+        lock (gate) closedConnection = connectionId;
         _ = layer.AfterAsync(layer.Timers.Timeout, layer.Stopping, () =>
         {
             if (Peer.ConnectionId == connectionId) EndRemotely(SipEndReason.Failed);
         });
+    }
 
     // ---- 発信 (UAC) ----
 
@@ -630,11 +650,11 @@ internal sealed class SipDialog : ISipDialog
             if (ack2xx is null)
             {
                 remoteHeader = toHeader;
-                if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
-                routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
+                remoteTarget = SipBuild.ContactUri(r) ?? remoteTarget;
+                routeSet = RoutesOf(r);
                 // 内線がつなぎ直して別のつながりで答えたら、そちらへ送る
                 if (SipUserAgent.SameSender(peer, received.From)) peer = received.From;
-                ack = ack2xx = Ack(null);
+                ack = ack2xx = Ack();
                 first = true;
                 // 切った後に届いた 2xx は ACK してから BYE で切る
                 hangUp = state == State.Ended;
@@ -642,9 +662,9 @@ internal sealed class SipDialog : ISipDialog
             }
             else if (toTag != SipSyntax.ParseNameAddr(remoteHeader)!.Tag)
             {
-                // 分かれた先 (フォーク) からの 2 つ目の 2xx は、その tag で ACK して BYE で切る
-                ack = Ack(toHeader);
-                forkedBye = NewRequest("BYE", ++localCseq, toHeader);
+                // 分かれた先 (フォーク) からの 2 つ目の 2xx は、その 2xx のダイアログとして ACK して BYE で切る
+                ack = Ack(r);
+                forkedBye = NewRequest("BYE", ++localCseq, fork: r);
             }
             else ack = ack2xx;
         }
@@ -671,8 +691,8 @@ internal sealed class SipDialog : ISipDialog
     /// </summary>
     SipMessage Prack(SipMessage r, uint n)
     {
-        if (r.Headers.Get("Contact") is { } c && SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0]) is { } contact) remoteTarget = contact.Uri;
-        if (r.Headers.GetAll("Record-Route").Any()) routeSet = [.. r.Headers.GetAll("Record-Route").SelectMany(SipSyntax.SplitList).Reverse()];
+        remoteTarget = SipBuild.ContactUri(r) ?? remoteTarget;
+        if (r.Headers.GetAll("Record-Route").Any()) routeSet = RoutesOf(r);
         earlyAnswered |= SipUserAgent.IsSdp(r);
         var m = NewRequest("PRACK", ++localCseq, r.Headers.Get("To"));
         m.Headers.Add("RAck", string.Create(CultureInfo.InvariantCulture, $"{n} {SipBuild.CSeq(invite!).Number} INVITE"));
@@ -805,7 +825,7 @@ internal sealed class SipDialog : ISipDialog
             if (state != State.Confirmed) return;
             m = NewRequest("UPDATE", ++localCseq);
         }
-        m.Headers.Add("Contact", $"<{SipUserAgent.ContactUri(transport, LocalUser.Length > 0 ? LocalUser : "koukan")}>");
+        m.Headers.Add("Contact", LocalContact);
         SipSessionTimer.Offer(m, interval, withRefresher: true);
         if (Volatile.Read(ref minSE) > 0) m.Headers.Add("Min-SE", Volatile.Read(ref minSE).ToString(CultureInfo.InvariantCulture));
         layer.Send(m, Peer, r =>
