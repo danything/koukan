@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -14,14 +15,6 @@ namespace Koukan.Push;
 public static class WebPush
 {
     const int RecordSize = 4096;
-
-    public static string Base64Url(ReadOnlySpan<byte> bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    public static byte[] FromBase64Url(string s)
-    {
-        var b = s.Replace('-', '+').Replace('_', '/');
-        return Convert.FromBase64String(b.PadRight(b.Length + (4 - b.Length % 4) % 4, '='));
-    }
 
     /// <summary>P-256 の公開鍵を非圧縮の 65 バイト (0x04 || X || Y) にする</summary>
     public static byte[] PublicKey(ECParameters p) => [0x04, .. p.Q.X!, .. p.Q.Y!];
@@ -85,13 +78,13 @@ public static class WebPush
     public static string Vapid(ECDsa key, Uri endpoint, string subject, DateTimeOffset now)
     {
         var aud = endpoint.GetLeftPart(UriPartial.Authority);
-        var header = Base64Url("""{"typ":"JWT","alg":"ES256"}"""u8);
+        var header = Base64Url.EncodeToString("""{"typ":"JWT","alg":"ES256"}"""u8);
         // aud と sub は URL なので、JSON の中で逃がす文字は入らない (" と \ は断る)
         if (aud.AsSpan().IndexOfAny("\"\\") >= 0 || subject.AsSpan().IndexOfAny("\"\\") >= 0) throw new ArgumentException("aud か sub に \" か \\ があります");
-        var claims = Base64Url(Encoding.UTF8.GetBytes($$"""{"aud":"{{aud}}","exp":{{now.AddHours(12).ToUnixTimeSeconds()}},"sub":"{{subject}}"}"""));
+        var claims = Base64Url.EncodeToString(Encoding.UTF8.GetBytes($$"""{"aud":"{{aud}}","exp":{{now.AddHours(12).ToUnixTimeSeconds()}},"sub":"{{subject}}"}"""));
         var input = $"{header}.{claims}";
         // ES256 の署名は r || s の 64 バイト (.NET の既定の IEEE P1363 の形)
         var signature = key.SignData(Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256);
-        return $"vapid t={input}.{Base64Url(signature)}, k={Base64Url(PublicKey(key.ExportParameters(false)))}";
+        return $"vapid t={input}.{Base64Url.EncodeToString(signature)}, k={Base64Url.EncodeToString(PublicKey(key.ExportParameters(false)))}";
     }
 }

@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using Koukan.Data;
 
@@ -29,7 +30,7 @@ public sealed class PushStore(Db db)
         return vapid = key;
     }
 
-    public string PublicKey() => WebPush.Base64Url(WebPush.PublicKey(Vapid().ExportParameters(false)));
+    public string PublicKey() => Base64Url.EncodeToString(WebPush.PublicKey(Vapid().ExportParameters(false)));
 
     public void Save(Subscription s, string subject)
     {

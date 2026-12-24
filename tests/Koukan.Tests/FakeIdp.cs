@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -92,7 +93,7 @@ internal sealed class FakeIdp : IAsyncDisposable
         }
     }
 
-    static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    static string B64(byte[] bytes) => Base64Url.EncodeToString(bytes);
 
     static string B64(object json) => B64(JsonSerializer.SerializeToUtf8Bytes(json));
 

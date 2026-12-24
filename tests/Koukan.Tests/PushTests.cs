@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -16,7 +17,7 @@ public sealed class PushTests
 
     CancellationToken Ct => TestContext.CancellationToken;
 
-    static byte[] B(string s) => WebPush.FromBase64Url(s);
+    static byte[] B(string s) => Base64Url.DecodeFromChars(s);
 
     [TestMethod]
     public void RFC8291の例と同じ暗号になる()
@@ -39,7 +40,7 @@ public sealed class PushTests
             "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml" +
             "mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT" +
             "pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
-            WebPush.Base64Url(body));
+            Base64Url.EncodeToString(body));
     }
 
     [TestMethod]
@@ -53,13 +54,13 @@ public sealed class PushTests
         var jwt = parts[0].Split('.');
         Assert.AreEqual($$"""{"aud":"https://fcm.googleapis.com","exp":{{now.AddHours(12).ToUnixTimeSeconds()}},"sub":"https://koukan.example"}""", Encoding.UTF8.GetString(B(jwt[1])));
         Assert.IsTrue(key.VerifyData(Encoding.ASCII.GetBytes($"{jwt[0]}.{jwt[1]}"), B(jwt[2]), HashAlgorithmName.SHA256));
-        Assert.AreEqual(WebPush.Base64Url(WebPush.PublicKey(key.ExportParameters(false))), parts[1]);
+        Assert.AreEqual(Base64Url.EncodeToString(WebPush.PublicKey(key.ExportParameters(false))), parts[1]);
     }
 
     static SubscriptionRequest Request(string endpoint = "https://push.example/s/1")
     {
         using var ua = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-        return new(endpoint, new(WebPush.Base64Url(WebPush.PublicKey(ua.ExportParameters(false))), WebPush.Base64Url(RandomNumberGenerator.GetBytes(16))));
+        return new(endpoint, new(Base64Url.EncodeToString(WebPush.PublicKey(ua.ExportParameters(false))), Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16))));
     }
 
     [TestMethod]
@@ -74,7 +75,7 @@ public sealed class PushTests
         Assert.IsNull(PushEndpoints.Validate(good with { Keys = null }));
         Assert.IsNull(PushEndpoints.Validate(good with { Keys = new(null!, null!) }));
         // 長さは合っていても曲線の上に無い点
-        Assert.IsNull(PushEndpoints.Validate(good with { Keys = good.Keys! with { P256dh = WebPush.Base64Url([0x04, .. Enumerable.Repeat((byte)1, 64)]) } }));
+        Assert.IsNull(PushEndpoints.Validate(good with { Keys = good.Keys! with { P256dh = Base64Url.EncodeToString([0x04, .. Enumerable.Repeat((byte)1, 64)]) } }));
     }
 
     sealed class FakePushService : HttpMessageHandler
