@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.Sockets;
 
 namespace Koukan.Dhcp.Tests;
 
@@ -110,10 +111,54 @@ public sealed class DhcpMessageTests
         Assert.AreEqual(TimeSpan.FromSeconds(7200), lease.Renew);
         Assert.AreEqual(TimeSpan.FromSeconds(12600), lease.Rebind);
         Assert.AreEqual(30, lease.PrefixLength);
+        // T1 が 0 でも 30 秒は空ける (T2 はそのまま。T2 より後になるなら両方とも既定)
+        ack.Options[3] = (DhcpOption.RenewalTime, Be(0));
+        ack.Options.Add((DhcpOption.RebindingTime, Be(100)));
+        lease = DhcpLease.From(ack)!;
+        Assert.AreEqual((TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(100)), (lease.Renew, lease.Rebind));
+        ack.Options[^1] = (DhcpOption.RebindingTime, Be(10));
+        lease = DhcpLease.From(ack)!;
+        Assert.AreEqual((TimeSpan.FromSeconds(7200), TimeSpan.FromSeconds(12600)), (lease.Renew, lease.Rebind));
         // 期限 0 は 60 秒にする
         ack.Options[2] = (DhcpOption.LeaseTime, Be(0));
         Assert.AreEqual(TimeSpan.FromSeconds(60), DhcpLease.From(ack)!.LeaseTime);
         Assert.IsNull(DhcpLease.From(new DhcpMessage { Op = 2, HardwareAddress = Mac, YourAddress = IPAddress.Parse("192.0.2.2") }));
+    }
+
+    /// <summary>フィルタは AF_PACKET でなくても付くので、権限の要らない AF_UNIX で流して見る</summary>
+    [TestMethod]
+    public void フィルタはUDPの68番宛てだけを通す()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        using var receiver = new Socket(AddressFamily.Unix, SocketType.Dgram, ProtocolType.Unspecified);
+        using var sender = new Socket(AddressFamily.Unix, SocketType.Dgram, ProtocolType.Unspecified);
+        receiver.Bind(new UnixDomainSocketEndPoint(path));
+        sender.Connect(new UnixDomainSocketEndPoint(path));
+        Assert.AreEqual(0, Libc.AttachFilter((int)receiver.Handle, LinuxDhcpTransport.DhcpOnly));
+
+        var reply = LinuxDhcpTransport.Frame(IPAddress.Any, IPAddress.Broadcast, [1, 2, 3, 4]);
+        reply[22] = 0;
+        reply[23] = 68;
+        byte[] With(int at, byte value)
+        {
+            var f = reply.ToArray();
+            f[at] = value;
+            return f;
+        }
+        sender.Send(With(23, 69)); // ほかのポート (RTP など)
+        sender.Send(With(9, 6)); // TCP
+        sender.Send(With(6, 0x20)); // 断片の初め
+        sender.Send(With(7, 1)); // 断片の続き
+        sender.Send(reply);
+        // IP の頭に 4 バイトのオプションがある
+        byte[] options = [0x46, .. reply[1..20], 1, 1, 1, 1, .. reply[20..]];
+        sender.Send(options);
+
+        var buffer = new byte[256];
+        Assert.AreSequenceEqual(reply, buffer[..receiver.Receive(buffer)]);
+        Assert.AreSequenceEqual(options, buffer[..receiver.Receive(buffer)]);
+        Assert.AreEqual(0, receiver.Available);
+        File.Delete(path);
     }
 
     [TestMethod]

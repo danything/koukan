@@ -12,7 +12,8 @@ public interface IRegistrar
 /// <param name="Extension">内線の番号 (201 など)</param>
 /// <param name="Uri">Contact の URI (INVITE の Request-URI にする)</param>
 /// <param name="Peer">登録が届いたつながり (INVITE はここへ送る)</param>
-public sealed record SipContact(string Extension, string Uri, SipPeer Peer, DateTimeOffset Expires);
+/// <param name="CallId">REGISTER の Call-ID。端末はつなぎ直しても変えないので、同じ証明書の端末と SIPIS を見分けられる (RFC 3261 の 10.2)</param>
+public sealed record SipContact(string Extension, string Uri, SipPeer Peer, DateTimeOffset Expires, string CallId);
 
 /// <summary>内線の資格。Koukan (設定と秘密を持つ側) が作り、登録と INVITE の認証に使う</summary>
 public interface ISipCredentials

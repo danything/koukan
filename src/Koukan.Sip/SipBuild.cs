@@ -72,6 +72,10 @@ internal static class SipBuild
     /// <summary>最初の Via (ほかの Via が同じ行にカンマで並んでいても)</summary>
     public static SipVia TopVia(SipMessage m) => SipSyntax.ParseVia(SipSyntax.SplitList(m.Headers.Get("Via")!)[0])!;
 
+    /// <summary>最初の Contact の URI (ダイアログの相手の宛先)。無いか読めなければ null</summary>
+    public static string? ContactUri(SipMessage m) =>
+        m.Headers.Get("Contact") is { } c ? SipSyntax.ParseNameAddr(SipSyntax.SplitList(c)[0])?.Uri : null;
+
     public static (uint Number, string Method) CSeq(SipMessage m)
     {
         SipSyntax.TryParseCSeq(m.Headers.Get("CSeq"), out var number, out var method);

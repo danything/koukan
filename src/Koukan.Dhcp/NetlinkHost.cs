@@ -13,13 +13,16 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
 {
     /// <summary>koukan の経路の表と、それを引く規則の優先度 (local と Cilium の規則の後、main の 32766 の前)</summary>
     public const byte Table = 231;
+
+    /// <summary>koukan が付けた住所の目印 (IFA_PROTO、Linux 5.18 から)。前に落ちたときの残りも、これだけで見分ける。カーネルが使うのは 3 まで</summary>
+    const byte AddressProto = Table;
     const uint RulePriority = 1000;
 
     const ushort NlmsgError = 2, NlmsgDone = 3;
     const ushort RtmNewAddr = 20, RtmDelAddr = 21, RtmGetAddr = 22, RtmNewRoute = 24, RtmDelRoute = 25, RtmGetRoute = 26;
     const ushort RtmNewRule = 32, RtmDelRule = 33, RtmGetRule = 34;
     const ushort NlmFRequest = 1, NlmFAck = 4, NlmFDump = 0x300, NlmFReplace = 0x100, NlmFExcl = 0x200, NlmFCreate = 0x400;
-    const ushort IfaAddress = 1, IfaLocal = 2, IfaBroadcast = 4, IfaCacheinfo = 6, IfaFlags = 8;
+    const ushort IfaAddress = 1, IfaLocal = 2, IfaBroadcast = 4, IfaCacheinfo = 6, IfaFlags = 8, IfaProto = 11;
     const uint IfaFNoPrefixRoute = 0x200;
     const ushort RtaDst = 1, RtaOif = 4, RtaGateway = 5, FraSrc = 2, FraPriority = 6, FraOifname = 17;
     const byte RtprotDhcp = 16, RtScopeUniverse = 0, RtScopeLink = 253, RtnUnicast = 1, RtnUnreachable = 7, FrActToTbl = 1;
@@ -38,7 +41,7 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
         if (fd < 0) throw Libc.Error("netlink のソケットを開くの");
     }
 
-    /// <summary>koukan が付けたもの (表の経路・規則と、この NIC の IFA_F_NOPREFIXROUTE の住所) を全部外す。前に落ちたときの残りも</summary>
+    /// <summary>koukan が付けたもの (表の経路・規則と、この NIC の目印の付いた住所) を全部外す。前に落ちたときの残りも</summary>
     public ValueTask FlushAsync(CancellationToken ct)
     {
         foreach (var r in Owned(RtmGetRoute)) Delete(RtmDelRoute, r);
@@ -100,6 +103,7 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
             w.Attr(IfaBroadcast, bytes);
         }
         w.Attr(IfaFlags, U32(IfaFNoPrefixRoute));
+        w.Attr(IfaProto, [AddressProto]);
         var info = new byte[16];
         BinaryPrimitives.WriteUInt32LittleEndian(info, lifetime);
         BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(4), lifetime);
@@ -152,10 +156,10 @@ public sealed class NetlinkHost : IDhcpHost, IDisposable
 
     List<byte[]> Owned(ushort get) => [.. Dump(get, [Libc.AfInet, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).Where(b => b.Length >= 12 && b[4] == Table)];
 
-    /// <summary>この NIC の、IFA_F_NOPREFIXROUTE の付いた IPv4 の住所 (koukan が付けたもの)</summary>
+    /// <summary>この NIC の、koukan が付けた IPv4 の住所</summary>
     List<byte[]> OwnedAddresses() =>
         [.. Dump(RtmGetAddr, [Libc.AfInet, 0, 0, 0, 0, 0, 0, 0]).Where(b => b.Length >= 8 && BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(4)) == index
-            && Attrs(b[8..]).Any(a => a.Type == IfaFlags && a.Value.Length == 4 && (BinaryPrimitives.ReadUInt32LittleEndian(a.Value) & IfaFNoPrefixRoute) != 0))];
+            && Attrs(b[8..]).Any(a => a is { Type: IfaProto, Value: [AddressProto] }))];
 
     /// <summary>dump の答えの本文の並び</summary>
     List<byte[]> Dump(ushort type, byte[] header)

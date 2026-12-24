@@ -4,7 +4,7 @@
 
 | | 必須 | 推奨 | 合わないとき |
 |---|---|---|---|
-| OS | Linux (コンテナ) | Talos か、ほかの Kubernetes のノード | イメージは linux だけ。chart は Linux のノードにしか置かれない |
+| OS | Linux (コンテナ)。`line: ngn` ならカーネル 5.18 以降 | Talos か、ほかの Kubernetes のノード | イメージは linux だけ。chart は Linux のノードにしか置かれない。カーネルが古いと、止めたあとも網の住所が期限まで NIC に残る |
 | CPU | x86-64 (amd64) | | イメージは amd64 だけ。chart は amd64 のノードにしか置かれない。要る命令が無ければ koukan が起動のときに止まる |
 | メモリ | koukan に 1 GiB (コンテナの上限も見る。cgroup v2) | 1.5 GiB (chart の既定の上限) | 通話を動かす設定なら、koukan が理由をログに出して起動しない |
 | ディスク | DB に 1 GiB、留守電と FAX に置く分 | 留守電と FAX に 10 GiB (chart の既定) | chart は PVC で求める。取れなければ Pod が始まらない |

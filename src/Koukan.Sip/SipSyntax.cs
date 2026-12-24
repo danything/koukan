@@ -184,6 +184,10 @@ internal static partial class SipSyntax
         return ps is null ? null : new SipNameAddr(display, uri, ps);
     }
 
+    /// <summary>sip: か tel: の URI の番号 (ユーザー)</summary>
+    public static string? NumberOf(SipNameAddr a) =>
+        a.Uri.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) ? a.Uri[4..].Split(';')[0] : ParseUri(a.Uri)?.User;
+
     [GeneratedRegex(@"\s*/\s*")]
     private static partial Regex SlashWithSpace();
 

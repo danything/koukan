@@ -9,11 +9,12 @@ namespace Koukan.Dhcp.Tests;
 /// <code>
 /// wslc network create --subnet 10.231.7.0/24 koukan-dhcp
 /// wslc run -d --name dhcp-server --network koukan-dhcp -e KOUKAN_DHCP_E2E=server -v ...:/src -w /src SDK dotnet run --project tests/Koukan.Dhcp.Tests -- --filter Name=Server
-/// wslc run --rm --network koukan-dhcp --cap-add NET_ADMIN --cap-add NET_RAW -e KOUKAN_DHCP_E2E=client -v ...:/src -w /src SDK dotnet run --project tests/Koukan.Dhcp.Tests -- --filter Name=Client
+/// wslc run --rm --network koukan-dhcp --cap-add NET_ADMIN --cap-add NET_RAW -e KOUKAN_DHCP_E2E=client -v ...:/src -w /src SDK dotnet run --project tests/Koukan.Dhcp.Tests -- --filter ClassName~LinuxEndToEnd
 /// </code>
 /// 端末の側は eth0 に、偽のサーバから受けた 10.231.7.200/24 と経路 (198.51.100.0/24) を koukan の表に付け、止めたら外す
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class LinuxEndToEndTests
 {
     static readonly IPAddress Leased = IPAddress.Parse("10.231.7.200");
@@ -66,6 +67,41 @@ public sealed class LinuxEndToEndTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => running);
         Assert.DoesNotContain(Leased, Addresses());
         Assert.IsEmpty(host.OwnedRoutes());
+    }
+
+    /// <summary>前に落ちた koukan の住所は片付け、ほかの持ち主 (NetworkManager など) の IFA_F_NOPREFIXROUTE の住所は残す</summary>
+    [TestMethod]
+    public async Task 落ちたあとは自分の住所だけを片付ける()
+    {
+        if (Mode != "client") Assert.Inconclusive("KOUKAN_DHCP_E2E=client のときだけ");
+        var index = (int)Libc.IfNameToIndex("eth0");
+        var others = IPAddress.Parse("10.231.7.150");
+        AddOthers(index, others);
+        var lease = new DhcpLease(Leased, 24, IPAddress.Parse("10.231.7.2"), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(105), null, [], [], null, null);
+        using (var crashed = new NetlinkHost("eth0", index)) await crashed.ApplyAsync(null, lease, TestContext.CancellationToken);
+        Assert.Contains(Leased, Addresses());
+        Assert.Contains(others, Addresses());
+        using var next = new NetlinkHost("eth0", index);
+        await next.FlushAsync(TestContext.CancellationToken);
+        Assert.DoesNotContain(Leased, Addresses());
+        Assert.Contains(others, Addresses());
+    }
+
+    /// <summary>RTM_NEWADDR で IFA_F_NOPREFIXROUTE の住所 (/24) を付ける。目印 (IFA_PROTO) は付けない</summary>
+    static void AddOthers(int index, IPAddress address)
+    {
+        byte[] body = [Libc.AfInet, 24, 0, 0, .. BitConverter.GetBytes(index), 8, 0, 2, 0, .. address.GetAddressBytes(), 8, 0, 8, 0, .. BitConverter.GetBytes(0x200)];
+        // NLM_F_REQUEST と NLM_F_CREATE
+        byte[] message = [.. BitConverter.GetBytes(16 + body.Length), 20, 0, 1, 4, 1, 0, 0, 0, 0, 0, 0, 0, .. body];
+        var fd = Libc.Socket(Libc.AfNetlink, Libc.SockRaw | Libc.SockCloexec, 0);
+        try
+        {
+            if (Libc.SendTo(fd, message, [Libc.AfNetlink, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) < 0) throw Libc.Error("住所を付けるの");
+        }
+        finally
+        {
+            Libc.Close(fd);
+        }
     }
 
     static IPAddress[] Addresses() =>

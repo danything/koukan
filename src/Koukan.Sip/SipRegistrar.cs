@@ -82,7 +82,13 @@ public sealed class SipRegistrar : IRegistrar
     internal SipAuthenticator Authenticator => authenticator;
 
     /// <summary>登録した (つなぎ直した内線の通話を新しいつながりへ移すのに使う)</summary>
-    internal event Action<SipPeer>? Registered;
+    internal event Action<SipContact>? Registered;
+
+    /// <summary>このつながりで最後に登録した端末 (<see cref="SipContact.CallId"/>)。登録が無ければ null</summary>
+    internal string? DeviceOn(string? connectionId)
+    {
+        lock (gate) return bindings.Values.SelectMany(l => l).LastOrDefault(c => c.Peer.ConnectionId is { } id && id == connectionId)?.CallId;
+    }
 
     public IReadOnlyList<SipContact> Lookup(string extension)
     {
@@ -160,7 +166,7 @@ public sealed class SipRegistrar : IRegistrar
             changes.Add((addr.Uri, Math.Min(expires, MaxExpires)));
         }
         var ok = SipBuild.Response(request, 200);
-        var added = false;
+        SipContact? added = null;
         lock (gate)
         {
             if (!bindings.TryGetValue(extension, out var list)) bindings[extension] = list = [];
@@ -170,15 +176,14 @@ public sealed class SipRegistrar : IRegistrar
                 list.RemoveAll(b => b.Uri == uri);
                 if (expires > 0 && !(tx.Peer.ConnectionId is { } id && closed.Contains(id)))
                 {
-                    list.Add(new SipContact(extension, uri, tx.Peer, now.AddSeconds(expires)));
-                    added = true;
+                    list.Add(added = new SipContact(extension, uri, tx.Peer, now.AddSeconds(expires), request.Headers.Get("Call-ID")!));
                 }
             }
             if (list.Count > MaxContacts) list.RemoveRange(0, list.Count - MaxContacts);
             foreach (var b in list)
                 ok.Headers.Add("Contact", $"<{b.Uri}>;expires={(int)Math.Ceiling((b.Expires - now).TotalSeconds)}");
         }
-        if (added) Registered?.Invoke(tx.Peer);
+        if (added is not null) Registered?.Invoke(added);
         await tx.RespondAsync(ok, ct);
     }
 
