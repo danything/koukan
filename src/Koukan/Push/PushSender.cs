@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -56,7 +57,7 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
                 var endpoint = new Uri(s.Endpoint);
                 using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
                 {
-                    Content = new ByteArrayContent(WebPush.Encrypt(WebPush.FromBase64Url(s.P256dh), WebPush.FromBase64Url(s.Auth), payload)),
+                    Content = new ByteArrayContent(WebPush.Encrypt(Base64Url.DecodeFromChars(s.P256dh), Base64Url.DecodeFromChars(s.Auth), payload)),
                 };
                 req.Content.Headers.ContentType = new("application/octet-stream");
                 req.Content.Headers.ContentEncoding.Add("aes128gcm");

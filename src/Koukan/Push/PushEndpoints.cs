@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Claims;
 
 namespace Koukan.Push;
@@ -11,7 +12,7 @@ public static class PushEndpoints
         if (!Uri.TryCreate(req.Endpoint, UriKind.Absolute, out var url) || url.Scheme != "https" || req.Keys is not { P256dh: not null, Auth: not null } keys) return null;
         try
         {
-            if (!WebPush.IsPublicKey(WebPush.FromBase64Url(keys.P256dh)) || WebPush.FromBase64Url(keys.Auth).Length != 16) return null;
+            if (!WebPush.IsPublicKey(Base64Url.DecodeFromChars(keys.P256dh)) || Base64Url.DecodeFromChars(keys.Auth).Length != 16) return null;
         }
         catch (FormatException)
         {

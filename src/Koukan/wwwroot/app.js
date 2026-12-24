@@ -2,11 +2,6 @@
 const toggle = document.querySelector("#push");
 const state = document.querySelector("#push-state");
 
-function base64url(s) {
-  const b = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from(b, (c) => c.charCodeAt(0));
-}
-
 async function post(path, body) {
   const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error(`${path}: ${res.status}`);
@@ -41,7 +36,7 @@ async function start() {
         await sub.unsubscribe();
       } else {
         const key = await (await fetch("/push/key")).text();
-        const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64url(key) });
+        const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
         try {
           await post("/push/subscribe", fresh.toJSON());
         } catch (e) {
