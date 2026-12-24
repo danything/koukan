@@ -413,6 +413,40 @@ public sealed class PhoneSwitchTests
     }
 
     [TestMethod]
+    public async Task 留守電を残さずに切れたら短い録音は消す()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var hgw = FromHgw();
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(hgw, Ct);
+        var folder = Path.Combine(rig.Spool, "voicemail");
+        for (var i = 0; i < 500 && !Directory.EnumerateFiles(folder).Any(); i++) await Task.Delay(10, Ct);
+        Assert.HasCount(1, Directory.GetFiles(folder));
+        hgw.Raise(new SipEnded(SipEndReason.RemoteHangUp));
+        Assert.AreEqual(Outcomes.Missed, (await rig.CompletedAsync(Ct)).Outcome);
+        Assert.IsEmpty(Directory.GetFiles(folder));
+    }
+
+    [TestMethod]
+    public async Task FAXを受けられなければ空のTIFFは消し録れた声は残す()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync(Ct);
+        var hgw = FromHgw();
+        await rig.Ua.IncomingChannel.Writer.WriteAsync(hgw, Ct);
+        var folder = Path.Combine(rig.Spool, "voicemail");
+        for (var i = 0; i < 500 && !Directory.EnumerateFiles(folder).Any(p => new FileInfo(p).Length >= 16_044); i++) await Task.Delay(20, Ct);
+        rig.Faxes.Cng = true;
+        var (options, fax) = await rig.Faxes.NextAsync(Ct);
+        await File.WriteAllBytesAsync(options.TiffPath, [], Ct);
+        fax.Complete(new FaxResult(false, 0, 49, null));
+        var call = await rig.CompletedAsync(Ct);
+        Assert.AreEqual(Outcomes.Voicemail, call.Outcome);
+        Assert.IsTrue(File.Exists(Path.Combine(rig.Spool, call.File!)));
+        Assert.IsFalse(File.Exists(options.TiffPath));
+    }
+
+    [TestMethod]
     public async Task 内線からの発信をHGWへ認証つきで出す()
     {
         await using var rig = new Rig();

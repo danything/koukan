@@ -79,14 +79,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
 
-      # 同じコミットでイメージの元も変わったなら、ここでは出さない (古い digest になる)。組み終えた workflow_run で出す
+      # 同じ push でイメージの元も変わったなら、ここでは出さない (古い digest になる)。組み終えた workflow_run で出す
       - name: Check image sources
         id: src
         if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          if git diff --name-only HEAD^ HEAD | grep -v -E '^(charts/|docs/|tests/|\.github/|[^/]*\.md$|LICENSE$|renovate\.json$)' | grep -q .; then
+          files=$(git diff --name-only "$BEFORE" HEAD)
+          if echo "$files" | grep -v -E '^(charts/|docs/|tests/|\.github/|[^/]*\.md$|LICENSE$|renovate\.json$)' | grep -q .; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 

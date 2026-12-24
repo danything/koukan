@@ -101,53 +101,34 @@ public sealed class TranscribeException(string message) : Exception(message);
 /// <summary>
 /// 文字にする子のプロセス。koukan 自身を <c>transcribe &lt;voicemail|fax&gt; &lt;ファイル&gt; &lt;モデルのフォルダ&gt;</c> で起こす。
 /// 子は読めた行を <c>text &lt;行&gt;</c>、FAX の 1 ページを終えるたびに <c>page &lt;n&gt;</c> と標準出力に書く。
-/// 留守電は全部で <c>voicemailLimit</c>、FAX は 1 ページ <c>perPage</c> を超えたら子を殺す (FAX はページを終えるたびに測り直す)
+/// 留守電は 1 行 <c>perLine</c>、FAX は 1 ページ <c>perPage</c> を超えたら子を殺す
 /// </summary>
-public sealed class TranscribeProcess(string fileName, IReadOnlyList<string> prefix, TimeSpan voicemailLimit, TimeSpan perPage)
+public sealed class TranscribeProcess(string fileName, IReadOnlyList<string> prefix, TimeSpan perLine, TimeSpan perPage)
 {
     public const string Command = "transcribe";
     public const string Voicemail = "voicemail";
     public const string Fax = "fax";
 
     public static TranscribeProcess Self() =>
-        new(Environment.ProcessPath ?? throw new InvalidOperationException("実行ファイルの場所が分かりません"), [Command], TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
+        new(ChildProcess.Self, [Command], TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(1));
 
     public async Task<List<string>> RunAsync(string kind, string file, string modelsDir, Action<string> onLine, CancellationToken ct)
     {
-        var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        // 子は外から来たファイルを読むので、秘密 (OIDC_CLIENT_SECRET など) の入った環境変数を渡さない
-        start.Environment.Clear();
-        foreach (var a in prefix.Append(kind).Append(file).Append(modelsDir)) start.ArgumentList.Add(a);
-        // nosemgrep: csharp_injection_rule-CommandInjection -- シェルを通さない (UseShellExecute=false + ArgumentList)。実行ファイルは koukan 自身
-        using var child = Process.Start(start)!;
-        var stderr = child.StandardError.ReadToEndAsync(CancellationToken.None);
         var lines = new List<string>();
-        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timer.CancelAfter(kind == Fax ? perPage : voicemailLimit);
         try
         {
-            while (await child.StandardOutput.ReadLineAsync(timer.Token).AsTask().WaitAsync(timer.Token) is { } line)
+            var (exitCode, error) = await ChildProcess.RunAsync(fileName, [.. prefix, kind, file, modelsDir], kind == Fax ? perPage : perLine, line =>
             {
-                if (line.StartsWith("text ", StringComparison.Ordinal))
-                {
-                    lines.Add(line[5..]);
-                    onLine(line[5..]);
-                }
-                else if (kind == Fax && line.StartsWith("page ", StringComparison.Ordinal)) timer.CancelAfter(perPage);
-            }
-            await child.WaitForExitAsync(timer.Token);
+                if (!line.StartsWith("text ", StringComparison.Ordinal)) return;
+                lines.Add(line[5..]);
+                onLine(line[5..]);
+            }, ct);
+            return exitCode == 0 ? lines : throw new TranscribeException($"終了コード {exitCode} {error}".TrimEnd());
         }
-        catch (OperationCanceledException)
+        catch (TimeoutException ex)
         {
-            child.Kill(entireProcessTree: true);
-            await child.WaitForExitAsync(CancellationToken.None);
-            if (ct.IsCancellationRequested) throw;
-            throw new TranscribeException("時間がかかりすぎました");
+            throw new TranscribeException(ex.Message);
         }
-        if (child.ExitCode == 0) return lines;
-        var message = (await stderr).Trim();
-        if (message.Length > 300) message = message[..300];
-        throw new TranscribeException($"終了コード {child.ExitCode} {message}".TrimEnd());
     }
 
     /// <summary>子のプロセスの本体 (Program.cs の <c>transcribe</c>)。読めないファイルは終了コード 2 で、文は標準エラーに書く</summary>

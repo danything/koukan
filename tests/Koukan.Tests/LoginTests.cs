@@ -1,4 +1,6 @@
 using System.Net;
+using Koukan.Push;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Koukan.Tests;
 
@@ -55,6 +57,66 @@ public sealed class LoginTests
         var res = await host.Http.SendAsync(logout, Ct);
         Assert.AreEqual(HttpStatusCode.Found, res.StatusCode);
         Assert.AreEqual(HttpStatusCode.Found, (await host.Http.GetAsync("/", Ct)).StatusCode);
+    }
+
+    /// <summary>進められる時計 (クッキーの期限)</summary>
+    sealed class Clock : TimeProvider
+    {
+        public TimeSpan Ahead { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Ahead;
+    }
+
+    [TestMethod]
+    public async Task ログインはPWAを閉じても1日残る()
+    {
+        await using var host = await AppHost.StartAsync(Ct);
+        var authorize = await host.Http.GetAsync((await host.Http.GetAsync("/", Ct)).Headers.Location, Ct);
+        var callback = await host.Http.GetAsync(authorize.Headers.Location, Ct);
+        // expires が無いクッキーは、閉じると消える
+        Assert.Contains("; expires=", callback.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("koukan=", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task ログインは1日で切れIdPでロールを確かめ直す()
+    {
+        var clock = new Clock();
+        await using var host = await AppHost.StartAsync(Ct, configure: b => b.Services.AddSingleton<TimeProvider>(clock));
+        await host.FollowAsync("/", Ct);
+        // 使っていても延ばさない
+        clock.Ahead = TimeSpan.FromHours(23);
+        Assert.AreEqual(HttpStatusCode.OK, (await host.Http.GetAsync("/", Ct)).StatusCode);
+        clock.Ahead = TimeSpan.FromHours(25);
+        Assert.AreEqual(HttpStatusCode.Found, (await host.Http.GetAsync("/", Ct)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await host.FollowAsync("/", Ct)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ロールを外された人の購読は消す()
+    {
+        await using var host = await AppHost.StartAsync(Ct);
+        var store = host.App.Services.GetRequiredService<PushStore>();
+        store.Save(new Subscription { Endpoint = "https://push.example/1" }, "user-1");
+        store.Save(new Subscription { Endpoint = "https://push.example/2" }, "user-2");
+        host.Idp.Roles = [];
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await host.FollowAsync("/", Ct)).StatusCode);
+        Assert.AreEqual("https://push.example/2", store.All().Single().Endpoint);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false, DisplayName = "クッキーが切れた後")]
+    public async Task ログアウトした端末の購読は消す(bool loggedIn)
+    {
+        await using var host = await AppHost.StartAsync(Ct);
+        if (loggedIn) await host.FollowAsync("/", Ct);
+        var store = host.App.Services.GetRequiredService<PushStore>();
+        store.Save(new Subscription { Endpoint = "https://push.example/this" }, "user-1");
+        store.Save(new Subscription { Endpoint = "https://push.example/other" }, "user-1");
+        var logout = new HttpRequestMessage(HttpMethod.Post, "/logout") { Content = new FormUrlEncodedContent([new("endpoint", "https://push.example/this")]) };
+        logout.Headers.Add("Origin", host.Url);
+        Assert.AreEqual("/logged-out", (await host.Http.SendAsync(logout, Ct)).Headers.Location!.ToString());
+        Assert.AreEqual("https://push.example/other", store.All().Single().Endpoint);
     }
 
     [TestMethod]

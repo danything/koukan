@@ -29,13 +29,13 @@
 | `RING_SECONDS` | `20` | 留守電に回すまで |
 | `GREETING` | `sounds/vm-intro.ulaw` | 留守電の案内。8 kHz の μ-law の生のファイル (イメージに日本語の案内が入っている) |
 | `VOICEMAIL_MAX_SECONDS` | `180` | 留守電の長さの上限 (3600 まで) |
-| `SPOOL_DIR` | `spool` | 留守電 (`voicemail/`) と FAX (`fax/`、送るものは `fax/out/`) のフォルダ |
+| `SPOOL_DIR` | `data/spool` | 留守電 (`voicemail/`) と FAX (`fax/`、送るものは `fax/out/`) のフォルダ |
 
 `/healthz` はログインなしで `ok` を返します。
 
 画面は履歴 (`/`)・留守電 (`/voicemail`、その場で聞ける)・FAX (`/fax`、PDF で開く。送った FAX も状態と並べる) と、FAX を送る (`/fax/send`、PDF か画像) です。
 
-設定の「この端末に知らせる」をオンにすると (Web Push)、留守電と FAX が届いたときに知らせます (iPhone はホーム画面に追加すると使えます)。
+設定の「この端末に知らせる」をオンにすると (Web Push)、留守電と FAX が届いたときに知らせます (iPhone はホーム画面に追加すると使えます)。7 日画面を開かないと止まり、開くとまた届きます。
 
 ## 開発
 

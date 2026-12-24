@@ -145,4 +145,39 @@ public sealed class PushTests
         Assert.AreEqual(HttpStatusCode.NoContent, (await host.Http.SendAsync(unsubscribe, Ct)).StatusCode);
         Assert.AreEqual("https://push.example/s/slow", store.All().Single().Endpoint);
     }
+
+    [TestMethod]
+    public async Task 七日開いていない人には中身を出さずに止めたことだけ知らせる()
+    {
+        var push = new FakePushService();
+        await using var host = await AppHost.StartAsync(Ct, configure: b => b.Services.AddSingleton(sp =>
+            new PushSender(new HttpClient(push), sp.GetRequiredService<PushStore>(), sp.GetRequiredService<Config>(), NullLogger<PushSender>.Instance)));
+        var store = host.App.Services.GetRequiredService<PushStore>();
+        void Save(string endpoint, string subject)
+        {
+            var r = Request(endpoint);
+            store.Save(new Subscription { Endpoint = endpoint, P256dh = r.Keys!.P256dh, Auth = r.Keys.Auth }, subject);
+        }
+        Save("https://push.example/a/phone", "a");
+        Save("https://push.example/a/pc", "a");
+        Save("https://push.example/b", "b");
+        using (var c = host.App.Services.GetRequiredService<Db>().Open())
+            c.Execute("UPDATE push_subscription SET confirmedAt = confirmedAt - 8 * 86400000");
+        // どれか 1 台で開けば、その人のほかの端末も続く
+        Save("https://push.example/a/phone", "a");
+
+        var sender = host.App.Services.GetRequiredService<PushSender>();
+        var call = new Call { Id = "in1", Number = "0312345678", Name = "ヤマダ", Outcome = Outcomes.Voicemail };
+        await sender.NotifyAsync(call, Ct);
+        int Size(string path) => push.Bodies[push.Sent.FindIndex(r => r.RequestUri!.AbsolutePath == path)].Length;
+        static int Expected(PushMessage m) => 86 + System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(m, PushJson.Default.PushMessage).Length + 1 + 16;
+        Assert.AreEqual(Expected(new("留守電", "ヤマダ (0312345678)", "/voicemail")), Size("/a/phone"));
+        Assert.AreEqual(Size("/a/phone"), Size("/a/pc"));
+        Assert.AreEqual(Expected(PushSender.Stopped), Size("/b"));
+
+        // 次からは送らない
+        push.Sent.Clear();
+        await sender.NotifyAsync(call, Ct);
+        Assert.HasCount(2, push.Sent);
+    }
 }

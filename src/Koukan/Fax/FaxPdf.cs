@@ -122,25 +122,11 @@ public static class FaxPdf
         return (byte)((b & 0xAA) >> 1 | (b & 0x55) << 1);
     }
 
-    static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
-
     static byte[] Write(List<Page> pages)
     {
-        using var pdf = new MemoryStream();
-        var offsets = new List<long>();
-        void Text(string s) => pdf.Write(Encoding.ASCII.GetBytes(s));
-        // 番号は 1 から。1 は Catalog、2 は Pages、その後はページごとに Page・中身・絵の順
-        int Begin()
-        {
-            offsets.Add(pdf.Position);
-            Text($"{offsets.Count} 0 obj\n");
-            return offsets.Count;
-        }
-
-        // 頭の 2 行目は、ファイルが文字でないことを示す 4 バイト
-        pdf.Write([.. "%PDF-1.4\n%"u8, 0xE2, 0xE3, 0xCF, 0xD3, (byte)'\n']);
-        Begin();
-        Text("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        // 1 は Catalog、2 は Pages、その後はページごとに Page・中身・絵の順
+        var pdf = new PdfWriter();
+        pdf.Object("/Type /Catalog /Pages 2 0 R");
         var kids = new List<int>();
         var next = 3;
         foreach (var p in pages)
@@ -148,17 +134,16 @@ public static class FaxPdf
             kids.Add(next);
             next += 2 + p.Strips.Count;
         }
-        Begin();
-        Text($"<< /Type /Pages /Kids [{string.Join(" ", kids.Select(k => $"{k} 0 R"))}] /Count {pages.Count} >>\nendobj\n");
+        pdf.Object($"/Type /Pages /Kids [{string.Join(" ", kids.Select(k => $"{k} 0 R"))}] /Count {pages.Count}");
 
         foreach (var p in pages)
         {
             // 点の大きさは縦と横で違う (普通の FAX は 204×98 dpi)。1 pt = 1/72 インチ
             var w = p.Width / p.XDpi * 72;
             var h = p.Height / p.YDpi * 72;
-            var page = Begin();
+            var page = pdf.Next;
             var images = string.Join(" ", p.Strips.Select((_, i) => $"/Im{i} {page + 2 + i} 0 R"));
-            Text($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(w)} {N(h)}] /Resources << /XObject << {images} >> >> /Contents {page + 1} 0 R >>\nendobj\n");
+            pdf.Object($"/Type /Page /Parent 2 0 R /MediaBox [0 0 {PdfWriter.N(w)} {PdfWriter.N(h)}] /Resources << /XObject << {images} >> >> /Contents {page + 1} 0 R");
 
             var content = new StringBuilder();
             var top = h;
@@ -166,25 +151,14 @@ public static class FaxPdf
             {
                 var sh = p.Strips[i].Rows / p.YDpi * 72;
                 top -= sh;
-                content.Append(CultureInfo.InvariantCulture, $"q {N(w)} 0 0 {N(sh)} 0 {N(top)} cm /Im{i} Do Q\n");
+                content.Append(CultureInfo.InvariantCulture, $"q {PdfWriter.N(w)} 0 0 {PdfWriter.N(sh)} 0 {PdfWriter.N(top)} cm /Im{i} Do Q\n");
             }
-            Begin();
-            Text($"<< /Length {content.Length} >>\nstream\n{content}endstream\nendobj\n");
+            pdf.Content(content.ToString());
 
             foreach (var s in p.Strips)
-            {
-                Begin();
-                Text($"<< /Type /XObject /Subtype /Image /Width {p.Width} /Height {s.Rows} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode " +
-                    $"/DecodeParms << /K {p.K} /Columns {p.Width} /Rows {s.Rows} /BlackIs1 {(p.BlackIs1 ? "true" : "false")} /EncodedByteAlign {(p.ByteAlign ? "true" : "false")} >> /Length {s.Data.Length} >>\nstream\n");
-                pdf.Write(s.Data);
-                Text("\nendstream\nendobj\n");
-            }
+                pdf.Image($"/Width {p.Width} /Height {s.Rows} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode " +
+                    $"/DecodeParms << /K {p.K} /Columns {p.Width} /Rows {s.Rows} /BlackIs1 {(p.BlackIs1 ? "true" : "false")} /EncodedByteAlign {(p.ByteAlign ? "true" : "false")} >>", s.Data);
         }
-
-        var xref = pdf.Position;
-        Text($"xref\n0 {offsets.Count + 1}\n0000000000 65535 f \n");
-        foreach (var o in offsets) Text($"{o:D10} 00000 n \n");
-        Text($"trailer\n<< /Size {offsets.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
-        return pdf.ToArray();
+        return pdf.End();
     }
 }

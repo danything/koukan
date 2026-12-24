@@ -150,7 +150,7 @@ RUN case "$TARGETARCH" in \
 COPY src/ src/
 # デバッグ情報 (Koukan.dbg) は出力に置かない。警告はエラー (Directory.Build.props の TreatWarningsAsErrors)
 RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /rid)" -p:CopyOutputSymbolsToPublishDirectory=false -o /out/app
-# 配信用のイメージにはシェルが無いので、DB の置き場もここで作っておく
+# 配信用のイメージにはシェルが無いので、DB と SPOOL_DIR (既定) の置き場もここで作っておく
 RUN mkdir -p /out/data
 # 実行ファイルに入る .NET の実行環境と NuGet のパッケージ、隣の libe_sqlite3.so の表示 (licenses/dotnet/<パッケージ>/)。
 # nuspec と同梱のライセンスを写し、文を同梱しないものは上流のタグから文を取る (Microsoft のものは .NET の LICENSE と同じ MIT)

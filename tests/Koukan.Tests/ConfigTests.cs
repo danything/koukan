@@ -47,6 +47,8 @@ public sealed class ConfigTests
         Assert.AreEqual("user", config.Oidc.Role);
         Assert.IsNull(config.Phones);
         Assert.AreEqual(TimeSpan.FromSeconds(20), config.Calls.RingTimeout);
+        // イメージで書けるのは data/ だけ
+        Assert.AreEqual("data/spool", config.Calls.SpoolDir);
     }
 
     [TestMethod]

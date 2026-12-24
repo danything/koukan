@@ -89,7 +89,7 @@ public sealed record Config
             Phones = phones,
             Calls = new CallFlowConfig(
                 RingTimeout: TimeSpan.FromSeconds(Int("RING_SECONDS", 20)),
-                SpoolDir: Get("SPOOL_DIR") ?? "spool",
+                SpoolDir: Get("SPOOL_DIR") ?? "data/spool",
                 Greeting: Get("GREETING") ?? "sounds/vm-intro.ulaw",
                 VoicemailMaxSeconds: voicemailMax),
         };

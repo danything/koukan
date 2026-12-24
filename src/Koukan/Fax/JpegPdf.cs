@@ -1,6 +1,4 @@
 using System.Buffers.Binary;
-using System.Globalization;
-using System.Text;
 
 namespace Koukan.Fax;
 
@@ -61,36 +59,12 @@ public static class JpegPdf
         const double PageWidth = 595;
         var pageHeight = PageWidth * height / width;
         var space = components == 1 ? "/DeviceGray" : "/DeviceRGB";
-        static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
-
-        using var pdf = new MemoryStream();
-        var offsets = new List<long>();
-        void Text(string s) => pdf.Write(Encoding.ASCII.GetBytes(s));
-        void Begin()
-        {
-            offsets.Add(pdf.Position);
-            Text($"{offsets.Count} 0 obj\n");
-        }
-
-        pdf.Write([.. "%PDF-1.4\n%"u8, 0xE2, 0xE3, 0xCF, 0xD3, (byte)'\n']);
-        Begin();
-        Text("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
-        Begin();
-        Text("<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
-        Begin();
-        Text($"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {N(PageWidth)} {N(pageHeight)}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>\nendobj\n");
-        var content = $"q {N(PageWidth)} 0 0 {N(pageHeight)} 0 0 cm /Im0 Do Q\n";
-        Begin();
-        Text($"<< /Length {content.Length} >>\nstream\n{content}endstream\nendobj\n");
-        Begin();
-        Text($"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace {space} /BitsPerComponent 8 /Filter /DCTDecode /Length {jpeg.Length} >>\nstream\n");
-        pdf.Write(jpeg);
-        Text("\nendstream\nendobj\n");
-
-        var xref = pdf.Position;
-        Text($"xref\n0 {offsets.Count + 1}\n0000000000 65535 f \n");
-        foreach (var o in offsets) Text($"{o:D10} 00000 n \n");
-        Text($"trailer\n<< /Size {offsets.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
-        return pdf.ToArray();
+        var pdf = new PdfWriter();
+        pdf.Object("/Type /Catalog /Pages 2 0 R");
+        pdf.Object("/Type /Pages /Kids [3 0 R] /Count 1");
+        pdf.Object($"/Type /Page /Parent 2 0 R /MediaBox [0 0 {PdfWriter.N(PageWidth)} {PdfWriter.N(pageHeight)}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R");
+        pdf.Content($"q {PdfWriter.N(PageWidth)} 0 0 {PdfWriter.N(pageHeight)} 0 0 cm /Im0 Do Q\n");
+        pdf.Image($"/Width {width} /Height {height} /ColorSpace {space} /BitsPerComponent 8 /Filter /DCTDecode", jpeg);
+        return pdf.End();
     }
 }

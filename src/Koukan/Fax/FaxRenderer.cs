@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
@@ -12,7 +11,7 @@ public sealed class FaxRenderException(string message) : Exception(message);
 /// PDF を FAX の TIFF にする (204×196 dpi、幅 1728 点、しきい値で白黒)。
 /// PDFium は別のプロセス (koukan 自身を <c>render-fax &lt;pdf&gt; &lt;tiff&gt;</c> で起こす) で動かし、
 /// 壊れた PDF で落ちても、1 ページに <c>perPage</c> より長くかかっても、koukan は落ちない。
-/// 子は 1 ページ描くたびに標準出力に <c>page &lt;n&gt;</c> と書き、親はそのたびに時間を測り直す
+/// 子は 1 ページ描くたびに標準出力に <c>page &lt;n&gt;</c> と書く
 /// </summary>
 public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, TimeSpan perPage, ILogger<FaxRenderer> log)
 {
@@ -24,60 +23,42 @@ public sealed class FaxRenderer(string fileName, IReadOnlyList<string> prefix, T
     const int MaxRows = 4096;
 
     /// <summary>koukan 自身を子にする</summary>
-    public static FaxRenderer Self(ILogger<FaxRenderer> log) => new(Environment.ProcessPath ?? throw new InvalidOperationException("実行ファイルの場所が分かりません"), [Command], TimeSpan.FromSeconds(10), log);
+    public static FaxRenderer Self(ILogger<FaxRenderer> log) => new(ChildProcess.Self, [Command], TimeSpan.FromSeconds(10), log);
 
     /// <summary>描いたページの数を返す。できなければ <see cref="FaxRenderException"/> (TIFF は残さない)</summary>
     public async Task<int> RenderAsync(string pdf, string tiff, CancellationToken ct)
     {
-        var start = new ProcessStartInfo(fileName) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        // 子は外から来たファイルを読むので、秘密 (OIDC_CLIENT_SECRET など) の入った環境変数を渡さない
-        start.Environment.Clear();
-        foreach (var a in prefix.Append(pdf).Append(tiff)) start.ArgumentList.Add(a);
-        using var child = Start(start);
-        var stderr = child.StandardError.ReadToEndAsync(CancellationToken.None);
         var pages = 0;
-        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        int exitCode;
+        string message;
         try
         {
-            while (true)
+            (exitCode, message) = await ChildProcess.RunAsync(fileName, [.. prefix, pdf, tiff], perPage, line =>
             {
-                timer.CancelAfter(perPage);
-                // パイプの読みが取り消しで止まらなくても待ちは切る (子を殺せばパイプは閉じる)
-                var line = await child.StandardOutput.ReadLineAsync(timer.Token).AsTask().WaitAsync(timer.Token);
-                if (line is null) break;
                 if (line.StartsWith("page ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(5), CultureInfo.InvariantCulture, out var n)) pages = n;
-            }
-            await child.WaitForExitAsync(timer.Token);
+            }, ct);
         }
         catch (OperationCanceledException)
         {
-            child.Kill(entireProcessTree: true);
-            child.WaitForExit();
             File.Delete(tiff);
-            if (ct.IsCancellationRequested) throw;
+            throw;
+        }
+        catch (TimeoutException)
+        {
+            File.Delete(tiff);
             log.LogWarning("PDF を絵にする子が {Page} ページ目で時間切れになったので殺しました", pages + 1);
             throw new FaxRenderException($"PDF を絵にするのに時間がかかりすぎました ({pages + 1} ページ目)");
-        }
-        if (child.ExitCode == 0) return pages;
-        File.Delete(tiff);
-        var message = (await stderr).Trim();
-        if (child.ExitCode == 2 && message != "") throw new FaxRenderException(message.Length > 300 ? message[..300] : message);
-        log.LogError("PDF を絵にする子が終了コード {ExitCode} で終わりました: {Stderr}", child.ExitCode, LogText.Safe(message));
-        throw new FaxRenderException(Failed);
-    }
-
-    Process Start(ProcessStartInfo start)
-    {
-        try
-        {
-            // nosemgrep: csharp_injection_rule-CommandInjection -- シェルを通さない (UseShellExecute=false + ArgumentList)。実行ファイルは koukan 自身
-            return Process.Start(start)!;
         }
         catch (Win32Exception ex)
         {
             log.LogError(ex, "PDF を絵にする子のプロセスを起こせませんでした");
             throw new FaxRenderException(Failed);
         }
+        if (exitCode == 0) return pages;
+        File.Delete(tiff);
+        if (exitCode == 2 && message != "") throw new FaxRenderException(message);
+        log.LogError("PDF を絵にする子が終了コード {ExitCode} で終わりました: {Stderr}", exitCode, LogText.Safe(message));
+        throw new FaxRenderException(Failed);
     }
 
     /// <summary>

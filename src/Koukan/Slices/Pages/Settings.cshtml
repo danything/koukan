@@ -20,6 +20,8 @@
     <div class="setting">
         <span>@HttpContext!.User.Identity?.Name</span>
         <form method="post" action="/logout">
+            @* この端末の購読の送り先 (app.js が入れる)。ログアウトしたら知らせも止める *@
+            <input type="hidden" name="endpoint" />
             <button class="secondary" type="submit">ログアウト</button>
         </form>
     </div>

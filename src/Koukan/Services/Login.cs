@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Koukan.Push;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -36,9 +37,9 @@ public static class Login
                 o.Cookie.SameSite = SameSiteMode.Lax;
                 // 前段 (Gateway) が https を受けるので、要求が http でも PUBLIC_URL に合わせる (X-Forwarded-Proto は読まない)
                 o.Cookie.SecurePolicy = https ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
-                // ホーム画面の PWA から開くたびにログインし直さないよう長めにし、使っている間は延ばす
-                o.ExpireTimeSpan = TimeSpan.FromDays(30);
-                o.SlidingExpiration = true;
+                // 1 日で切り、IdP へ送り直してロールを確かめ直す (IdP のログインが続いていれば、画面は出ない)
+                o.ExpireTimeSpan = TimeSpan.FromDays(1);
+                o.SlidingExpiration = false;
             })
             .AddOpenIdConnect(Oidc, o =>
             {
@@ -93,15 +94,19 @@ public static class Login
                             ctx.Fail("署名の無い ID トークンは受けません");
                             return Task.CompletedTask;
                         }
+                        var sub = ctx.Principal!.FindFirstValue("sub") ?? "";
                         if (!Allowed(ctx.Principal, config.Oidc.Role))
                         {
+                            // ロールを外された人には知らせも止める
+                            ctx.HttpContext.RequestServices.GetRequiredService<PushStore>().DeleteAll(sub);
                             ctx.Fail($"アプリのロール {config.Oidc.Role} がありません");
                             return Task.CompletedTask;
                         }
                         // クッキーには要るものだけ持つ
-                        var sub = ctx.Principal!.FindFirstValue("sub") ?? "";
                         var name = ctx.Principal!.FindFirstValue("name") ?? ctx.Principal!.FindFirstValue("preferred_username") ?? sub;
                         ctx.Principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", sub), new Claim("name", name)], Oidc, "name", null));
+                        // PWA を閉じても残す
+                        ctx.Properties!.IsPersistent = true;
                         return Task.CompletedTask;
                     },
                     // 理由はログにだけ出す
@@ -138,10 +143,12 @@ public static class Login
             return Task.CompletedTask;
         });
 
+    /// <summary>ログアウト。この端末の購読 (画面が endpoint に入れる) も消す。クッキーが切れていても受ける</summary>
     public static void MapLogout(this WebApplication app) =>
-        app.MapPost("/logout", async (HttpContext http) =>
+        app.MapPost("/logout", async (HttpContext http, PushStore push) =>
         {
+            if (http.Request.HasFormContentType && (await http.Request.ReadFormAsync())["endpoint"].ToString() is { Length: > 0 } endpoint) push.Delete(endpoint);
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Redirect("/logged-out");
-        });
+        }).AllowAnonymous();
 }

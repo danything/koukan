@@ -24,6 +24,12 @@ public sealed partial class PushJson : JsonSerializerContext;
 /// <summary>購読している全部の端末に Web Push を送る。もう無い購読 (404・410) は消す</summary>
 public sealed class PushSender(HttpClient http, PushStore store, Config config, ILogger<PushSender> log)
 {
+    /// <summary>画面を開かない人に送り続ける長さ。開かないとロールを確かめ直せないので、ここで止める</summary>
+    static readonly TimeSpan KeepFor = TimeSpan.FromDays(7);
+
+    /// <summary>止めるときの知らせ。もう通さない人かもしれないので、中身は出さない</summary>
+    public static readonly PushMessage Stopped = new("新しい知らせがあります", "7 日開いていないので、この後の知らせを止めます。開くとまた届きます", "/");
+
     /// <summary>着信の結果が決まったとき。留守電と FAX (受けた・送った) だけ知らせる。文字起こしがあれば 1 行目 (60 字まで) を付ける</summary>
     public Task NotifyAsync(Call call, CancellationToken ct)
     {
@@ -47,10 +53,12 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
 
     public async Task SendAsync(PushMessage message, CancellationToken ct)
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(message, PushJson.Default.PushMessage);
+        var oldest = DateTimeOffset.UtcNow.Subtract(KeepFor).ToUnixTimeMilliseconds();
         var key = store.Vapid();
         foreach (var s in store.All())
         {
+            var stop = s.ConfirmedAt < oldest;
+            var payload = JsonSerializer.SerializeToUtf8Bytes(stop ? Stopped : message, PushJson.Default.PushMessage);
             try
             {
                 var endpoint = new Uri(s.Endpoint);
@@ -65,7 +73,7 @@ public sealed class PushSender(HttpClient http, PushStore store, Config config, 
                 req.Headers.Add("TTL", "86400");
                 req.Headers.Add("Urgency", "high");
                 using var res = await http.SendAsync(req, ct);
-                if (res.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) store.Delete(s.Endpoint);
+                if (res.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone || (stop && res.IsSuccessStatusCode)) store.Delete(s.Endpoint);
                 else if (!res.IsSuccessStatusCode) log.LogWarning("Push を送れませんでした ({Status}): {Host}", (int)res.StatusCode, endpoint.Host);
             }
             // 1 台が遅い・壊れていても、残りの端末には送る

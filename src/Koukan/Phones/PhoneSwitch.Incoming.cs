@@ -329,22 +329,26 @@ public sealed partial class PhoneSwitch
             else if (call.Fax) outcome = Outcomes.FaxFailed;
             else if (call.Voicemail) outcome = Outcomes.Missed;
             callLog.End(call.Id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), outcome, file);
-            if (faxed)
-            {
-                // 留守電の途中で FAX になったなら、録った分は CNG の音なので消す
-                try
-                {
-                    voicemail.Delete();
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
+            // 履歴に残さないものは消す: FAX になった留守電 (CNG の音)・短すぎる録音・空の TIFF
+            if (file != VoicemailFile(call.Id)) Delete(voicemail);
+            if (file != FaxFile(call.Id)) Delete(fax);
             if (callLog.Get(call.Id) is { } row && Completed is { } handler) _ = NotifyAsync(handler, row);
         }
         catch (Exception ex)
         {
             log.LogWarning(ex, "着信 {Id} の履歴を書けませんでした", call.Id);
+        }
+    }
+
+    void Delete(FileInfo file)
+    {
+        try
+        {
+            file.Delete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning("{File} を消せませんでした: {Message}", file.Name, LogText.Safe(ex.Message));
         }
     }
 
