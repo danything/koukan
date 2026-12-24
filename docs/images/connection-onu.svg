@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 975" role="img" aria-labelledby="title">
+<title id="title">ONU に直接つなぐ形 (line: ngn)</title>
+<style>
+text { font: 15px "BIZ UDPGothic", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif; fill: #111 }
+.h { font-size: 21px; font-weight: bold }
+.b { font-weight: bold }
+.s { font-size: 14px }
+.n { font-size: 14px; font-weight: bold; fill: #fff }
+.box { fill: #fff; stroke: #333; stroke-width: 1.5 }
+.machine { fill: #f4f4f4; stroke: #333; stroke-width: 1.5 }
+.soft { fill: #e3efff; stroke: #0b57b0; stroke-width: 3; stroke-dasharray: 10 5 }
+.wire { fill: none; stroke: #333; stroke-width: 3 }
+.inner { fill: none; stroke: #333; stroke-width: 1.5 }
+.demarc { stroke: #b00020; stroke-width: 2; stroke-dasharray: 4 5 }
+.rule { stroke: #999 }
+.badge { fill: #222 }
+</style>
+<rect width="1200" height="975" fill="#fff"/>
+<text x="20" y="34" class="h">ONU に直接つなぐ形 (line: ngn)</text>
+<rect x="20" y="80" width="190" height="60" rx="6" class="box"/>
+<text x="115" y="116" class="b" text-anchor="middle">相手の電話機・FAX</text>
+<polyline points="115,140 115,180" class="wire"/>
+<rect x="20" y="420" width="190" height="190" rx="6" class="box"/>
+<text x="115" y="471" class="b" text-anchor="middle">インターネット</text>
+<text x="115" y="491" class="s" text-anchor="middle">外のスマホ (内線)</text>
+<text x="115" y="511" class="s" text-anchor="middle">外のブラウザ</text>
+<text x="115" y="531" class="s" text-anchor="middle">SIPIS (着信のプッシュ)</text>
+<text x="115" y="551" class="s" text-anchor="middle">ログインの IdP</text>
+<text x="115" y="571" class="s" text-anchor="middle">Web Push のサービス</text>
+<polyline points="210,220 250,220" class="wire"/>
+<polyline points="210,515 230,515 230,245 250,245" class="wire"/>
+<rect x="250" y="180" width="80" height="100" rx="6" class="box"/>
+<text x="290" y="236" class="b" text-anchor="middle">ONU</text>
+<line x1="350" y1="62" x2="350" y2="735" class="demarc"/>
+<text x="342" y="76" class="s" text-anchor="end">← 回線の側</text>
+<text x="358" y="76" class="s">利用者の設備 →</text>
+<rect x="380" y="665" width="190" height="65" rx="6" class="box"/>
+<text x="475" y="693.5" class="b" text-anchor="middle">内線の電話機</text>
+<text x="475" y="713.5" class="s" text-anchor="middle">スマホの Groundwire</text>
+<rect x="590" y="665" width="190" height="65" rx="6" class="box"/>
+<text x="685" y="693.5" class="b" text-anchor="middle">ブラウザ</text>
+<text x="685" y="713.5" class="s" text-anchor="middle">koukan の画面 (PWA)</text>
+<rect x="20" y="180" width="190" height="80" rx="6" class="box"/>
+<text x="115" y="206" class="b" text-anchor="middle">ひかり電話の網</text>
+<text x="115" y="226" class="s" text-anchor="middle">DHCP サーバ</text>
+<text x="115" y="246" class="s" text-anchor="middle">SIP サーバ</text>
+<rect x="380" y="190" width="90" height="80" rx="6" class="box"/>
+<text x="425" y="236" class="b" text-anchor="middle">スイッチ</text>
+<polyline points="330,230 380,230" class="wire"/>
+<rect x="380" y="420" width="90" height="100" rx="6" class="box"/>
+<text x="425" y="446" class="b" text-anchor="middle">ルーター</text>
+<text x="425" y="466" class="s" text-anchor="middle">外の内線の</text>
+<text x="425" y="486" class="s" text-anchor="middle">ポートを</text>
+<text x="425" y="506" class="s" text-anchor="middle">通す</text>
+<polyline points="425,270 425,420" class="wire"/>
+<polyline points="425,520 425,665" class="wire"/>
+<polyline points="425,643 685,643 685,665" class="wire"/>
+<rect x="610" y="85" width="575" height="535" rx="8" class="machine"/>
+<text x="624" y="108" class="b">koukan の動く機械 (Kubernetes のノード、Linux)</text>
+<rect x="800" y="125" width="370" height="400" rx="8" class="soft"/>
+<text x="814" y="148" class="b">koukan のソフト (Pod 1 つ、hostNetwork)</text>
+<rect x="625" y="190" width="110" height="80" rx="6" class="box"/>
+<text x="680" y="216" class="b" text-anchor="middle">ONU の側</text>
+<text x="680" y="236" class="s" text-anchor="middle">の NIC</text>
+<text x="680" y="256" class="s" text-anchor="middle">IP は網から</text>
+<rect x="625" y="425" width="110" height="90" rx="6" class="box"/>
+<text x="680" y="446" class="b" text-anchor="middle">LAN の側</text>
+<text x="680" y="466" class="s" text-anchor="middle">の NIC</text>
+<text x="680" y="486" class="s" text-anchor="middle">IP はノードの</text>
+<text x="680" y="506" class="s" text-anchor="middle">LAN の IP</text>
+<polyline points="470,230 625,230" class="wire"/>
+<circle cx="520" cy="210" r="12" class="badge"/><text x="520" y="215" class="n" text-anchor="middle">1</text>
+<circle cx="547" cy="210" r="12" class="badge"/><text x="547" y="215" class="n" text-anchor="middle">2</text>
+<circle cx="574" cy="210" r="12" class="badge"/><text x="574" y="215" class="n" text-anchor="middle">3</text>
+<polyline points="470,470 625,470" class="wire"/>
+<circle cx="520" cy="450" r="12" class="badge"/><text x="520" y="455" class="n" text-anchor="middle">4</text>
+<circle cx="547" cy="450" r="12" class="badge"/><text x="547" y="455" class="n" text-anchor="middle">5</text>
+<circle cx="574" cy="450" r="12" class="badge"/><text x="574" y="455" class="n" text-anchor="middle">6</text>
+<circle cx="445" cy="345" r="12" class="badge"/><text x="445" y="350" class="n" text-anchor="middle">4</text>
+<circle cx="472" cy="345" r="12" class="badge"/><text x="472" y="350" class="n" text-anchor="middle">5</text>
+<circle cx="499" cy="345" r="12" class="badge"/><text x="499" y="350" class="n" text-anchor="middle">6</text>
+<circle cx="445" cy="585" r="12" class="badge"/><text x="445" y="590" class="n" text-anchor="middle">4</text>
+<circle cx="472" cy="585" r="12" class="badge"/><text x="472" y="590" class="n" text-anchor="middle">5</text>
+<circle cx="246" cy="340" r="12" class="badge"/><text x="246" y="345" class="n" text-anchor="middle">4</text>
+<circle cx="273" cy="340" r="12" class="badge"/><text x="273" y="345" class="n" text-anchor="middle">5</text>
+<circle cx="300" cy="340" r="12" class="badge"/><text x="300" y="345" class="n" text-anchor="middle">6</text>
+<rect x="815" y="160" width="340" height="80" rx="6" class="box"/>
+<text x="985" y="196" class="b" text-anchor="middle">コンテナ line-dhcp</text>
+<text x="985" y="216" class="s" text-anchor="middle">網の IP を NIC に付け、値を koukan に渡す</text>
+<polyline points="890,240 890,272" class="inner"/><polygon points="884,270 896,270 890,281" fill="#333"/>
+<text x="904" y="265" class="s">IP・SIP サーバ・番号・ドメイン</text>
+<rect x="815" y="282" width="340" height="225" rx="6" class="box"/>
+<text x="985" y="350.5" class="b" text-anchor="middle">コンテナ koukan</text>
+<text x="985" y="370.5" class="s" text-anchor="middle">外線と内線をつなぐ (μ-law ↔ Opus)</text>
+<text x="985" y="390.5" class="s" text-anchor="middle">留守電 (案内・録音・文字起こし)</text>
+<text x="985" y="410.5" class="s" text-anchor="middle">FAX の送り受け (FAX 機は要らない)</text>
+<text x="985" y="430.5" class="s" text-anchor="middle">画面 (履歴・留守電・FAX)</text>
+<text x="985" y="450.5" class="s" text-anchor="middle">内線の番号 (201〜204) は設定から</text>
+<polyline points="735,215 815,215" class="inner"/>
+<circle cx="767" cy="215" r="12" class="badge"/><text x="767" y="220" class="n" text-anchor="middle">1</text>
+<polyline points="735,250 767,250 767,335 815,335" class="inner"/>
+<circle cx="767" cy="282" r="12" class="badge"/><text x="767" y="287" class="n" text-anchor="middle">2</text>
+<circle cx="767" cy="309" r="12" class="badge"/><text x="767" y="314" class="n" text-anchor="middle">3</text>
+<polyline points="735,455 815,455" class="inner"/>
+<circle cx="754" cy="455" r="12" class="badge"/><text x="754" y="460" class="n" text-anchor="middle">4</text>
+<circle cx="781" cy="455" r="12" class="badge"/><text x="781" y="460" class="n" text-anchor="middle">6</text>
+<rect x="815" y="545" width="340" height="55" rx="6" class="box"/>
+<text x="985" y="568.5" class="b" text-anchor="middle">クラスタの Gateway</text>
+<text x="985" y="588.5" class="s" text-anchor="middle">HTTPS を koukan の HTTP 8080 へ</text>
+<polyline points="680,515 680,572 815,572" class="inner"/>
+<circle cx="748" cy="572" r="12" class="badge"/><text x="748" y="577" class="n" text-anchor="middle">5</text>
+<polyline points="1100,545 1100,507" class="inner"/>
+<line x1="20" y1="755" x2="1180" y2="755" class="rule"/>
+<circle cx="34" cy="776" r="12" class="badge"/><text x="34" y="781" class="n" text-anchor="middle">1</text>
+<text x="56" y="781" class="b">DHCPv4</text>
+<text x="330" y="781">line-dhcp ↔ 網の DHCP サーバ。網の側の IP と経路・SIP サーバの IP・契約の番号・ドメインを受け取る</text>
+<circle cx="34" cy="803" r="12" class="badge"/><text x="34" y="808" class="n" text-anchor="middle">2</text>
+<text x="56" y="808" class="b">SIP/UDP 5060</text>
+<text x="330" y="808">koukan ↔ 網の SIP サーバ。契約の番号で登録し、かけて受ける</text>
+<circle cx="34" cy="830" r="12" class="badge"/><text x="34" y="835" class="n" text-anchor="middle">3</text>
+<text x="56" y="835" class="b">RTP (G.711 μ-law)</text>
+<text x="330" y="835">koukan (10000〜10039/UDP) ↔ 網。通話・留守電・FAX の音 (FAX も音のまま。T.38 は使わない)</text>
+<circle cx="34" cy="857" r="12" class="badge"/><text x="34" y="862" class="n" text-anchor="middle">4</text>
+<text x="56" y="862" class="b">SIP/TLS 5061 と SRTP</text>
+<text x="330" y="862">内線 (家の中と外)・SIPIS ↔ koukan。証明書とパスワードで登録。音は Opus か μ-law (RTP と同じポートの範囲)</text>
+<circle cx="34" cy="884" r="12" class="badge"/><text x="34" y="889" class="n" text-anchor="middle">5</text>
+<text x="56" y="889" class="b">HTTPS (画面)</text>
+<text x="330" y="889">ブラウザ → Gateway → koukan。見るのと FAX を送るだけで、通話はしない (WebRTC は使わない)</text>
+<circle cx="34" cy="911" r="12" class="badge"/><text x="34" y="916" class="n" text-anchor="middle">6</text>
+<text x="56" y="916" class="b">HTTPS (外へ)</text>
+<text x="330" y="916">koukan → ログインの IdP (OIDC) と Web Push のサービス</text>
+<text x="20" y="959" class="s">太い線は配線、丸の数字はそこを通る通信。作りを示す図で、本物の回線にも HGW にもまだつないでいない。</text>
+</svg>
