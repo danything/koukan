@@ -143,7 +143,7 @@ public static class Login
             return Task.CompletedTask;
         });
 
-    /// <summary>ログアウト。この端末の購読 (画面が endpoint に入れる) も消す。クッキーが切れていても受ける</summary>
+    /// <summary>ログアウト。この端末の購読 (画面が endpoint に入れる) も消す。クッキーが切れていても受ける (endpoint は推測できない URL なので、知っているのはその端末だけ)</summary>
     public static void MapLogout(this WebApplication app) =>
         app.MapPost("/logout", async (HttpContext http, PushStore push) =>
         {
