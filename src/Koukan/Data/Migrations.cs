@@ -40,11 +40,6 @@ public static class Migrations
           createdAt INTEGER NOT NULL
         );
         """,
-        // 版 2: 購読した人が最後に画面を開いた時刻
-        """
-        ALTER TABLE push_subscription ADD COLUMN confirmedAt INTEGER NOT NULL DEFAULT 0;
-        UPDATE push_subscription SET confirmedAt = unixepoch() * 1000;
-        """,
     ];
 
     public static long Version(SqliteConnection c) => c.ExecuteScalar<long>("PRAGMA user_version;");

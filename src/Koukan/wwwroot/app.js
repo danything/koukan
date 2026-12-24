@@ -16,7 +16,7 @@ async function show(reg) {
   const sub = await reg.pushManager.getSubscription();
   const endpoint = document.querySelector("input[name=endpoint]");
   if (endpoint) endpoint.value = sub?.endpoint ?? "";
-  // サーバーは、しばらく開いていない人の購読を消す。どの画面でも開くたびに送り直す (サーバーは上書き)
+  // サーバーが購読を失っていても (ログアウトの後や DB を作り直したときなど) 届くように、どの画面でも開くたびに送り直す (サーバーは上書き)
   if (sub) await post("/push/subscribe", sub.toJSON()).catch(() => {});
   if (!toggle) return;
   toggle.checked = Boolean(sub);
@@ -67,7 +67,7 @@ start().catch((e) => {
   if (state) state.textContent = "通知の準備ができませんでした。";
 });
 
-// 開いたままの画面も、1 日たって戻ってきたら読み直す (ログインと購読を確かめ直す)
+// 開いたままの画面も、1 日たって戻ってきたら読み直す (ログインが切れていて、留守電を聞けないので)
 const opened = Date.now();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - opened > 24 * 60 * 60 * 1000) location.reload();

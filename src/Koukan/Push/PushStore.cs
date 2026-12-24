@@ -9,8 +9,6 @@ public sealed class Subscription
     public string Endpoint { get; set; } = "";
     public string P256dh { get; set; } = "";
     public string Auth { get; set; } = "";
-    /// <summary>購読した人が最後に画面を開いた時刻 (UNIX ミリ秒)</summary>
-    public long ConfirmedAt { get; set; }
 }
 
 /// <summary>Push の購読と、VAPID の鍵 (初めて使うときに作って DB に置く)</summary>
@@ -33,14 +31,12 @@ public sealed class PushStore(Db db)
 
     public string PublicKey() => WebPush.Base64Url(WebPush.PublicKey(Vapid().ExportParameters(false)));
 
-    /// <summary>購読を残す。画面を開くたびに来るので、同じ人のほかの端末も確かめたことにする</summary>
     public void Save(Subscription s, string subject)
     {
         using var c = db.Open();
         c.Execute("""
             INSERT INTO push_subscription (endpoint, p256dh, auth, subject, createdAt) VALUES (@Endpoint, @P256dh, @Auth, @subject, @at)
-            ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, subject = excluded.subject;
-            UPDATE push_subscription SET confirmedAt = @at WHERE subject = @subject
+            ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, subject = excluded.subject
             """, new { s.Endpoint, s.P256dh, s.Auth, subject, at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
     }
 
@@ -68,6 +64,6 @@ public sealed class PushStore(Db db)
     public List<Subscription> All()
     {
         using var c = db.Open();
-        return c.Query<Subscription>("SELECT endpoint, p256dh, auth, confirmedAt FROM push_subscription");
+        return c.Query<Subscription>("SELECT endpoint, p256dh, auth FROM push_subscription");
     }
 }
