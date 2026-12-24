@@ -47,7 +47,14 @@ public sealed class PushStore(Db db)
         c.Execute("DELETE FROM push_subscription WHERE endpoint = @endpoint AND subject = @subject", new { endpoint, subject });
     }
 
-    /// <summary>Push のサービスがもう無いと答えた購読を消す</summary>
+    /// <summary>通さなくなった人の購読を全部消す</summary>
+    public void DeleteAll(string subject)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM push_subscription WHERE subject = @subject", new { subject });
+    }
+
+    /// <summary>誰のものでも消す (Push のサービスがもう無いと答えた・ログアウトした端末)</summary>
     public void Delete(string endpoint)
     {
         using var c = db.Open();

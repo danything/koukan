@@ -158,6 +158,15 @@ public sealed class TranscriptionTests
 
     [TestMethod]
     [OSCondition(OperatingSystems.Linux)]
+    public async Task 留守電は行が読めるたびに時間を測り直す()
+    {
+        var lines = await Fake("""for i in 1 2 3 4; do sleep 0.3; echo "text $i"; done""", TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(100))
+            .RunAsync(TranscribeProcess.Voicemail, "a.wav", "/m", _ => { }, Ct);
+        Assert.HasCount(4, lines);
+    }
+
+    [TestMethod]
+    [OSCondition(OperatingSystems.Linux)]
     public async Task 長すぎるか落ちたら子を殺して例外にする()
     {
         var watch = Stopwatch.StartNew();

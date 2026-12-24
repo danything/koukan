@@ -11,7 +11,7 @@ public static class MediaEndpoints
     public static string? SpoolPath(CallFlowConfig config, Call call)
     {
         if (call.File is not { } file) return null;
-        var root = Path.GetFullPath(config.SpoolDir) + Path.DirectorySeparatorChar;
+        var root = Path.GetFullPath(config.SpoolDir + Path.DirectorySeparatorChar);
         var path = Path.GetFullPath(Path.Combine(root, file));
         return path.StartsWith(root, StringComparison.Ordinal) && File.Exists(path) ? path : null;
     }

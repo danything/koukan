@@ -14,8 +14,11 @@ async function post(path, body) {
 
 async function show(reg) {
   const sub = await reg.pushManager.getSubscription();
-  // サーバーが購読を失っていても (DB を作り直したときなど) 届くように、開くたびに送り直す (サーバーは上書き)
+  const endpoint = document.querySelector("input[name=endpoint]");
+  if (endpoint) endpoint.value = sub?.endpoint ?? "";
+  // サーバーが購読を失っていても (ログアウトの後や DB を作り直したときなど) 届くように、どの画面でも開くたびに送り直す (サーバーは上書き)
   if (sub) await post("/push/subscribe", sub.toJSON()).catch(() => {});
+  if (!toggle) return;
   toggle.checked = Boolean(sub);
   state.textContent = "留守電と FAX が届いたら知らせます。";
   toggle.disabled = false;
@@ -27,8 +30,8 @@ async function start() {
     return;
   }
   const reg = await navigator.serviceWorker.register("/sw.js");
-  if (!toggle) return;
   await show(reg);
+  if (!toggle) return;
   toggle.addEventListener("change", async () => {
     toggle.disabled = true;
     try {
@@ -62,6 +65,12 @@ async function start() {
 start().catch((e) => {
   console.error(e);
   if (state) state.textContent = "通知の準備ができませんでした。";
+});
+
+// 開いたままの画面も、1 日たって戻ってきたら読み直す (ログインが切れていて、留守電を聞けないので)
+const opened = Date.now();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - opened > 24 * 60 * 60 * 1000) location.reload();
 });
 
 // FAX を送るフォーム。画像は canvas で JPEG にして送る (透けたところは白)。長い辺は 2400 点まで (FAX の幅は 1728 点)

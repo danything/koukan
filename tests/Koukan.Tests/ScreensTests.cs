@@ -13,9 +13,9 @@ public sealed class ScreensTests
 
     CancellationToken Ct => TestContext.CancellationToken;
 
-    static async Task<AppHost> StartAsync(CancellationToken ct)
+    static async Task<AppHost> StartAsync(CancellationToken ct, Func<Config, Config>? change = null)
     {
-        var host = await AppHost.StartAsync(ct);
+        var host = await AppHost.StartAsync(ct, change);
         var log = host.App.Services.GetRequiredService<CallLog>();
         var spool = host.Config.Calls.SpoolDir;
         Directory.CreateDirectory(Path.Combine(spool, "voicemail"));
@@ -85,6 +85,14 @@ public sealed class ScreensTests
         Assert.AreEqual(HttpStatusCode.PartialContent, res.StatusCode);
         Assert.AreEqual("audio/wav", res.Content.Headers.ContentType!.MediaType);
         CollectionEqual(Enumerable.Range(10, 10).Select(i => (byte)i).ToArray(), await res.Content.ReadAsByteArrayAsync(Ct));
+    }
+
+    [TestMethod]
+    public async Task SPOOL_DIRが区切りで終わっていても出す()
+    {
+        await using var host = await StartAsync(Ct, c => c with { Calls = c.Calls with { SpoolDir = c.Calls.SpoolDir + "/" } });
+        Assert.AreEqual(HttpStatusCode.OK, (await host.Http.GetAsync("/voicemail/vm.1.wav", Ct)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await host.Http.GetAsync("/voicemail/evil.1.wav", Ct)).StatusCode);
     }
 
     static void CollectionEqual(byte[] expected, byte[] actual) => Assert.AreEqual(Convert.ToHexString(expected), Convert.ToHexString(actual));
