@@ -87,13 +87,17 @@ ADD --chmod=644 --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb6736966
 # 留守電と FAX を文字にするモデルと、そのライセンス (docs/architecture.md の「文字起こし」)。
 # 版を上げるときは、URL の版と sha256 をまとめて直す (Renovate は上げない)
 FROM scratch AS models-files
-# 留守電: ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0)。版は Hugging Face のコミット
-ARG REAZONSPEECH=https://huggingface.co/reazon-research/reazonspeech-k2-v2/resolve/291488c8151be24d7da4bf7af26e533fad96e407
-ADD --chmod=644 --checksum=sha256:2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d ${REAZONSPEECH}/encoder-epoch-99-avg-1.int8.onnx /reazonspeech-k2-v2/
-ADD --chmod=644 --checksum=sha256:8f0bff94d38797b03b762634ed03211a8e303d06cc4603cdd0cf4199d6eb1485 ${REAZONSPEECH}/decoder-epoch-99-avg-1.int8.onnx /reazonspeech-k2-v2/
-ADD --chmod=644 --checksum=sha256:49cc7ea1d3d35a40a27442db5e89996da64bf0e683a903dce76e99e57a12e4de ${REAZONSPEECH}/joiner-epoch-99-avg-1.int8.onnx /reazonspeech-k2-v2/
-ADD --chmod=644 --checksum=sha256:2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def ${REAZONSPEECH}/tokens.txt /reazonspeech-k2-v2/
-ADD --chmod=644 --checksum=sha256:7debad4c9430f3310ad6d119fce385787c1c19f3ebc0cabe685a48dbe72a4de0 ${REAZONSPEECH}/README.md /licenses/reazonspeech-k2-v2/
+# 留守電: Haas-ja-v1.5 の int8 (Apache-2.0)。公式の ONNX のうち、使うものだけ。版は Hugging Face のコミット。
+# 替えるときは、Transcription/Haas.cs と LogMel.cs の定数を config.json と比べる
+ARG HAAS=https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX/resolve/c456bae7792f550169e40c6141ce311f112795c7
+ADD --chmod=644 --checksum=sha256:5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d ${HAAS}/Haas-ja-v1.5-int8/encoder_weights.bin /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:b273cdd8d185dfcac1814fde5bf7065af3f0f98fd699ddc6eb796c31fbbd80a1 ${HAAS}/Haas-ja-v1.5-int8/encoder.onnx /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:37b3ee9e7b6b122ec78921d335aac36974c71e1d189db7bc16bc3fc5013581ea ${HAAS}/Haas-ja-v1.5-int8/decoder_step.onnx /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:4b3e45d2570df3050f403e4394738910d6ee91c252701e2c87ff82712adfa871 ${HAAS}/Haas-ja-v1.5-int8/decoder_joint.onnx /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:eb5cf9eb93b8038062ebc849b14ec85098abe1c915bc22262be8ad336bcf563a ${HAAS}/Haas-ja-v1.5-int8/mel_filterbank.f32 /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:6a66c2c694505b41b8987c4885a618e1a32612b43a4935a208a3c9c956b22d02 ${HAAS}/Haas-ja-v1.5-int8/mel_window.f32 /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:156c91933e9297a962ace483cf6a82af744e973c68ed6087b9b283ea0ed5c0d0 ${HAAS}/Haas-ja-v1.5-int8/vocab.json /haas-ja-v1.5/
+ADD --chmod=644 --checksum=sha256:52656d72ad01eaf9895ec08b1c5aa9dc72a866d5cbba6504623acee27f8dc59a ${HAAS}/README.md /licenses/haas-ja-v1.5/
 
 # 声の区間: silero VAD (MIT)。sherpa-onnx が配る ONNX
 ADD --chmod=644 --checksum=sha256:9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx /
@@ -106,8 +110,8 @@ ADD --chmod=644 --checksum=sha256:6f327246b50388f3c176ae304bd95767ea6dc0c9ae9215
 ADD --chmod=644 --checksum=sha256:3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/v3.7.0/LICENSE /licenses/paddleocr/
 ADD --chmod=644 --checksum=sha256:3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333 https://raw.githubusercontent.com/RapidAI/RapidOCR/v3.10.1/LICENSE /licenses/rapidocr/
 
-# ReazonSpeech の README は許諾の名前だけなので、Apache-2.0 の本文も入れる
-ADD --chmod=644 --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://www.apache.org/licenses/LICENSE-2.0.txt /licenses/reazonspeech-k2-v2/
+# Haas の README は許諾の名前だけなので、Apache-2.0 の本文も入れる
+ADD --chmod=644 --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://www.apache.org/licenses/LICENSE-2.0.txt /licenses/haas-ja-v1.5/
 
 # フォルダは ADD の --chmod で 644 になるので、一般ユーザーが入れるように x を足す。
 # 時刻は、組み直しても層の digest が変わらないようにそろえる (変わると、更新のたびに落とし直しになる)

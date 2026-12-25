@@ -140,7 +140,8 @@ public sealed class TranscribeProcess(string fileName, IReadOnlyList<string> pre
         {
             if (kind == Voicemail)
             {
-                using var stt = new VoicemailStt(modelsDir);
+                using var ort = new Ort(threads: 4);
+                using var stt = new VoicemailStt(ort, modelsDir);
                 foreach (var line in stt.Read(VoicemailStt.ReadWav(File.ReadAllBytes(file))))
                 {
                     Line(line);

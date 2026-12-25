@@ -69,27 +69,35 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 留守電は音声認識、受けた FAX は OCR で文字にする。中身は私的なので、文字にするのに外のサービスは使わず、ノードの CPU だけで動かす。
 
 1. 留守電か FAX を受け終えたら順番待ちに入れ、新しいものから 1 件ずつ文字にする。PDFium と同じく koukan 自身を子のプロセスとして起こし、落ちても時間 (留守電は 1 行 5 分、FAX は 1 ページ 1 分) を超えても koukan は落ちない。結果は履歴の `transcript` に書いて画面に出す。まだのものは NULL、できなかったものは空の文字列にし (落ちるものを起動のたびにやり直さない)、次の起動では、留守電と受けた FAX のうち NULL のものだけ入れ直す
-2. 留守電: WAV を sherpa-onnx の silero VAD で声の区間 (前後を 0.4 秒延ばす) に分け、ReazonSpeech の k2 (zipformer) で区間ごとに読み、1 区間を 1 行にする。区間の前後には 0.9 秒の無音を足す (足さないと k2 が頭の数秒をまとめて落とすことがある)。スレッドは 1 つ (4 つにしても速くならなかった)。番号らしい漢数字の並び (「の」などで区切って 6 桁以上) は数字にし、落ちた頭の 0 を足す (9 桁か 10 桁で 0 から始まらないもの)
+2. 留守電: WAV を 16 kHz にし、sherpa-onnx の silero VAD で声の区間 (前後を 0.4 秒延ばす) に分け、Haas-ja-v1.5 の int8 で区間ごとに読み、1 区間を 1 行にする。Haas は公式の ONNX を sherpa-onnx の ONNX Runtime (4 スレッド) で直に動かし、前後の処理 (log-mel・TDT の復号・字をつなぐ・30 秒を超える区間を静かなところで切る) は [Haas-ASR](https://github.com/third-intelligence/Haas-ASR) の Python と同じ計算を自前で持つ (400 行ほど)。書き方は聞こえたとおり (verbatim)。番号らしい数の並び (「の」などで区切って 6 桁以上) は漢数字も数字にし、落ちた頭の 0 を足す (9 桁か 10 桁で 0 から始まらないもの)
 3. FAX: TIFF を libtiff で開き、normal (98 dpi) は縦に 2 倍にしてから、PP-OCRv6 small の検出と認識を ONNX Runtime (4 スレッド) で動かす。前後の処理 (縮め・枠を拾う・CTC の復号・縦長の枠を回す・読む順に並べる) は自前で、400 行ほど。1 ページ目の上の端の帯 (相手の機械が刷る日時と番号) は除く
 4. 留守電と受けた FAX の Web Push は、文字起こしを 30 秒まで待ち、間に合えば 1 行目 (60 字まで) を本文に付けて送る (暗号化して送るが、ロック画面には出る)。間に合わなければ文字なしで送り、2 度目は送らない
 
-モデルはイメージの `/models` にライセンスと一緒に入れる (この層だけで、圧縮で 150 MB ほど。版と sha256 は Dockerfile で固定)。コードだけの更新では層が変わらないので、落とし直さない。
+モデルはイメージの `/models` にライセンスと一緒に入れる (この層だけで 720 MB ほど。int8 の重みなので、圧縮してもあまり縮まない。版と sha256 は Dockerfile で固定)。コードだけの更新では層が変わらないので、落とし直さない。
 
-合成の音 (VOICEVOX の声を電話の音にしたもの) と紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 は RapidOCR で動かした):
+留守電は、公開データ (ReazonSpeech の試験用 12 本と FLEURS 4 本。朗読と放送が中心) を 8 kHz・μ-law の電話の音にして測った (2026 年 12 月。12 スレッド):
 
-| | 留守電 63 秒 (雑音あり) | 留守電 146 秒 (男声) | かかった時間 (146 秒) | メモリ |
+| | 誤り (CER) | 固有名詞の的中 | かかる時間 (音の長さ比) | メモリ |
 |---|---|---|---|---|
-| ReazonSpeech k2 int8 + VAD (決めたもの) | 6% | 7% | 5 秒 (1 スレッド) | 0.4 GB |
-| whisper.cpp large-v3-turbo q5_0 + VAD | 18% | 38% | 96 秒 (4 スレッド) | 0.85 GB |
+| Haas-ja-v1.5 int8 (決めたもの。VAD なし) | 21.0% | 70/93 | 0.037 | 1.07 GB (Python ごと) |
+| ReazonSpeech k2 int8 + VAD (前のもの) | 25.6% | 72/93 | 0.044 | 0.73 GB (Python ごと) |
+
+- 誤りは ReazonSpeech の音で 25.7% と 27.9%、FLEURS で 6.1% と 18.4%。固有名詞は k2 のほうが 2 つ多く当たった
+- 電話の音で VAD を付けた Haas は測っていない。電話にしない音では、VAD の有無で差がほとんど無かった (19.3% と 19.2%)
+- 前の k2 は、合成の留守電 (VOICEVOX の声を電話の音にしたもの) で 5〜7% だった。同じ音で Haas は測っていない
+- 本物の留守電は試していない。電話番号を Haas がどう書くか (数字か漢数字か、頭の 0 が残るか) も確かめていない
+- 実装は、Haas-ASR の Python と同じ途中の値 (log-mel・復号した字の列) になることを確かめた。エンコーダの重みを仮の値にした同じ大きさのモデルで、Ryzen 5 5600X の 4 スレッドで 30 秒の区間が 1.1 秒 (1 スレッドで 2.8 秒)、159 秒の留守電が 4 秒、ほかにモデルを読むのに 5 秒、メモリは 0.9 GB
+- whisper.cpp large-v3-turbo q5_0 は、30 秒の窓ごと抜けたり、同じ文を繰り返したりした (VAD を付けても残る)。合成の声の 146 秒で CER 38%・96 秒 (4 スレッド)
+
+FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 は RapidOCR で動かした):
 
 | | 活字 fine | 活字 normal | 縦書きの枠 | 手書き風 fine | 1 ページ (4 スレッド) | メモリ |
 |---|---|---|---|---|---|---|
 | PP-OCRv6 small (決めたもの) | 0.3% | 3% | 6% | 1〜9% | 1.5 秒 | 0.7 GB (Python ごと) |
 | Tesseract 5.5 jpn (best) | 2% | 13% | 読めない | 3〜18% | 2 秒 | 0.2 GB |
 
-- whisper は 30 秒の窓ごと抜けたり、同じ文を繰り返したりした (VAD を付けても残る)。k2 は区間ごとに読むので、まとめて抜けることはない。ただし k2 は高い作り声 (ずんだもん) の 17 秒で 36% と、whisper (8%) より悪い。電話番号は桁をまとめて書き (「四十六」など)、頭の 0 が落ちる (上の 2. で直す)
-- 本番のノード (Broadwell) は 1 コアが 5600X の半分ほどとみて、3 分の留守電は 15 秒ほど、FAX は 1 ページ 3〜4 秒ほど
-- 実装 (sherpa-onnx の ONNX Runtime) で別の合成の音と紙を測り直した。留守電は 35 秒と 82 秒で 5%、4〜6 秒・0.7 GB。FAX は 1 ページ 1.5 秒・0.55 GB で、RapidOCR とほぼ同じ文字になった
+- 本番のノード (Broadwell) は 1 コアが 5600X の半分ほどとみて、3 分の留守電は 20 秒ほど (Haas の実物では測っていない)、FAX は 1 ページ 3〜4 秒ほど
+- 実装 (sherpa-onnx の ONNX Runtime) で別の合成の紙を測り直した。1 ページ 1.5 秒・0.55 GB で、RapidOCR とほぼ同じ文字になった
 - 本物の手書きと、相手の機械が粗く送った FAX は試していない
 
 ## 外からの接続
@@ -257,7 +265,7 @@ RTP は 20 ms ごとに必ず 1 枚を返す (届かなければ無音) ので�
 | G.711・DTMF | 自前 (μ-law の表はある。DTMF は RFC 4733 の telephone-event で、ひかり電話も求める ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)) | NAudio (G.711 のためだけに足す)・spandsp の DTMF の聞き分け (音の中の DTMF 用。telephone-event で足りる) |
 | 揺らぎの吸収 | 自前 (seq で並べ直し、60 ms ほど待って 20 ms ごとに出す。欠けは Opus の PLC と FEC、G.711 は無音で埋める。150 行ほど) | spandsp の playout (フレームを C の側に預けるので、.NET の配列を固定し続ける)・speexdsp の jitter buffer (BSD-3、★753、1.2.1 は 2022 年)・pjmedia の jbuf (上と同じ) |
 | FAX の信号処理 (T.30、V.21・V.27ter・V.29・V.17、ECM、着信の CNG を聞き分ける) | spandsp 3.1.2 (LGPL-2.1、★221、2026 年 12 月、FreeSWITCH が保守) を自前の P/Invoke で呼ぶ (`fax_*`・`t30_*`・`modem_connect_tones_*` の 20 個ほど)。Asterisk の FAX もこれ | 自前 (spandsp の FAX の部分は C で 3 万行ほど。年単位)・t38modem (MPL-1.0 で GPL と両立しない。HylaFAX と OPAL が要る)・iaxmodem (GPL-2.0-or-later、1.3.5 は 2026 年 1 月。IAX で Asterisk が要り、中は spandsp)・HylaFAX+ (SGI の BSD 風、7.0.12 は 2026 年 11 月。FAX のサーバーで、モデムは別に要る)・商用 (Dialogic の SR140 など。AGPL のものと一緒に配れない)。.NET のものは NuGet に無い |
-| 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼ぶ (認識と VAD の 15 個ほど)。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。aarch64 は no-tts の配布物が無く、GPL-3.0 の espeak-ng が中に入るので、arm64 のイメージは配らない。モデルは ReazonSpeech の reazonspeech-k2-v2 の int8 (Apache-2.0、170 MB) と silero VAD (MIT、0.6 MB) | whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上の表)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。自前は ONNX Runtime の上に特徴量と復号を書くことになり、sherpa-onnx の C API と同じものを持つだけ |
+| 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼び (VAD の 8 個ほど)、音声認識は中の ONNX Runtime の C API で動かす。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。aarch64 は no-tts の配布物が無く、GPL-3.0 の espeak-ng が中に入るので、arm64 のイメージは配らない。モデルは Haas-ja-v1.5 の int8 (third-intelligence の公式の ONNX、Apache-2.0、2026 年 12 月、690 MB) と silero VAD (MIT、0.6 MB) | ReazonSpeech の reazonspeech-k2-v2 (Apache-2.0、170 MB。前に使っていたもの。小さいが誤りが多く、句読点が無い。上の表)・whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。sherpa-onnx の音声認識は、公式の Haas-ja-v1.5 の ONNX (入力と復号の作りが違う) をそのままでは読めるか確かめておらず、第三者が変換したモデルは使わない |
 | FAX の文字起こし (OCR) | PP-OCRv6 small (PaddleOCR 3.7 (2026 年 6 月) から、Apache-2.0、★94.5k。RapidOCR が配る ONNX (PaddleOCR の重みを変換したもの、検出と認識で 31 MB)。日本語を含む) を、上の ONNX Runtime の C API (関数表を `delegate* unmanaged` で呼ぶ。12 個ほど) と自前の前後の処理で動かす | Tesseract 5.5.5 (Apache-2.0、★77.9k、2026 年 11 月。表は上。縦書きの枠を読めない)・RapidOCR 3.10.1 (Apache-2.0、★8.8k、2026 年 12 月。Python と OpenCV)・RapidOcrNet (Apache-2.0、★109、4.2.0 は 2026 年 9 月。SkiaSharp を引き込む)・Microsoft.ML.OnnxRuntime (MIT、1.32.0 は 2026 年 11 月。`GetDelegateForFunctionPointer` を使い Native AOT で警告が出る)・NDLOCR-Lite (CC-BY-4.0、★1.5k、2.0.0 は 2026 年 11 月。Python で、試せていない)・YomiToku (非商用)・EasyOCR (Apache-2.0、★30.2k、2024 年 9 月から出ていない)・Azure と Google の OCR (FAX の中身が外に出る)。認識のモデルを自前で作るのは無理 |
 
 T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。

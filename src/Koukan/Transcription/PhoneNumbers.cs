@@ -3,13 +3,14 @@ using System.Text;
 namespace Koukan.Transcription;
 
 /// <summary>
-/// 音声認識の結果の電話番号らしいところを数字にする。ReazonSpeech は番号を漢数字で、桁をまとめて (「四十六」) 書き、頭の 0 を落とす。
+/// 音声認識の結果の電話番号らしいところを数字にする。読み方によって漢数字や桁をまとめた数 (「四十六」) になり、頭の 0 が落ちることがある。
 /// 「の」「、」などで区切った数の並びが 6 桁以上になるか、位取りの無い 1 つの数が 6 桁以上なら番号とみなし、区切りを - にする。
-/// 9 桁か 10 桁で 0 から始まらないものは、落ちた 0 を足す (日本の番号は 0 から始まる 10 桁か 11 桁)
+/// 9 桁か 10 桁で 0 から始まらないものは、落ちた 0 を足す (日本の番号は 0 から始まる 10 桁か 11 桁)。
+/// 「,」は千の区切り (「1,234,567 円」) なので、番号の区切りとみなさない
 /// </summary>
 public static class PhoneNumbers
 {
-    const string Separators = "の、,・ー－-‐− 　";
+    const string Separators = "の、・ー－-‐− 　";
 
     /// <summary>数 1 つ (続いた数字・漢数字・位)。Start と End は元の字の範囲、Digits は数字にしたもの</summary>
     readonly record struct Number(int Start, int End, string Digits, bool Positional);

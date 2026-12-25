@@ -6,7 +6,7 @@ public sealed class SystemRequirementsTests
     [TestMethod]
     [DataRow(16303428, "max\n")]
     [DataRow(16303428, "1610612736\n")]
-    [DataRow(1048576, "max\n")]
+    [DataRow(1572864, "max\n")]
     public void メモリが足りれば通す(int totalKb, string limit) =>
         SystemRequirements.CheckMemory($"MemTotal:       {totalKb} kB\nMemFree:          100 kB\n", limit);
 
