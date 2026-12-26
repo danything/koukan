@@ -26,6 +26,8 @@ async function start() {
   }
   const reg = await navigator.serviceWorker.register("/sw.js");
   await show(reg);
+  // sutto で移った画面でも送り直す
+  document.addEventListener("sutto:load", () => show(reg).catch(console.error));
   if (!toggle) return;
   toggle.addEventListener("change", async () => {
     toggle.disabled = true;

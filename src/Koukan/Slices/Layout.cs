@@ -3,7 +3,11 @@ namespace Koukan.Slices;
 /// <summary>枠 (Layout.cshtml) に渡すもの。</summary>
 /// <param name="Title">&lt;title&gt;</param>
 /// <param name="Path">ナビのいまいる場所 (/ など)。ログインの外の画面は null でナビを出さない</param>
-public sealed record LayoutModel(string Title, string? Path);
+public sealed record LayoutModel(string Title, string? Path)
+{
+    /// <summary>sutto が本文だけを入れ替えて移る画面か。app.js が要素に付くもの (FAX と設定) と、ログインの外は普通に移る</summary>
+    public static bool Swaps(string? path) => path is "/" or "/voicemail";
+}
 
 /// <summary>ナビの行き先。広い画面は頭の字だけ、狭い画面は下のタブにアイコンと字で出す</summary>
 /// <param name="Icon">24 × 24 の線の SVG の中身 (自前で描いた形。色は字の色)</param>
