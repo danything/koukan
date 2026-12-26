@@ -49,6 +49,13 @@ public sealed class LoginTests
         var home = await host.FollowAsync("/", Ct);
         Assert.AreEqual(HttpStatusCode.OK, home.StatusCode);
         Assert.AreEqual("frame-ancestors 'none'", home.Headers.GetValues("Content-Security-Policy").Single().Split("; ")[1]);
+        // sutto で移るのは履歴と留守電だけ
+        var html = await home.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("<body data-no-sutto", html);
+        Assert.Contains("<a href=\"/fax\" data-no-sutto", html);
+        Assert.Contains("<body data-no-sutto>", await host.Http.GetStringAsync("/settings", Ct));
+        // 版が変わると URL も変わる
+        Assert.MatchesRegex(@"href=""/app\.[a-z0-9]+\.css""", html);
         // 日本語は &#x..; にしない
         Assert.Contains("<span>テスト 太郎</span>", await host.Http.GetStringAsync("/settings", Ct));
 

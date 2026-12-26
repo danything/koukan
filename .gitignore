@@ -6,3 +6,6 @@
 # .NET
 bin/
 obj/
+
+# Dockerfile が取る
+/src/Koukan/wwwroot/sutto.js

@@ -83,6 +83,7 @@ public static class App
         app.UseAuthorization();
         // CSS・アイコン・PWA の目録などはログインの前でも読める (中身は公開のリポジトリにあるものだけ)
         app.MapStaticAssets().AllowAnonymous();
+        Assets.Load(app);
         app.MapGet("/healthz", () => "ok").AllowAnonymous();
         app.MapLogout();
         app.MapPush();
