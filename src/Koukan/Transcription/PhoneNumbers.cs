@@ -6,7 +6,8 @@ namespace Koukan.Transcription;
 /// 音声認識の結果の電話番号らしいところを数字にする。読み方によって漢数字や桁をまとめた数 (「四十六」) になり、頭の 0 が落ちることがある。
 /// 「の」「、」などで区切った数の並びが 6 桁以上になるか、位取りの無い 1 つの数が 6 桁以上なら番号とみなし、区切りを - にする。
 /// 9 桁か 10 桁で 0 から始まらないものは、落ちた 0 を足す (日本の番号は 0 から始まる 10 桁か 11 桁)。
-/// 「,」は千の区切り (「1,234,567 円」) なので、番号の区切りとみなさない
+/// 「,」は千の区切り (「1,234,567 円」) なので、番号の区切りとみなさない。
+/// 「.」は、後ろが 4 桁のとき (「03-1234.5678」) だけ区切りとみなす
 /// </summary>
 public static class PhoneNumbers
 {
@@ -24,8 +25,7 @@ public static class PhoneNumbers
         {
             // 区切りだけを挟んで続く数をまとめる
             var j = i + 1;
-            while (j < numbers.Count && numbers[j].Start > numbers[j - 1].End
-                && text.AsSpan(numbers[j - 1].End, numbers[j].Start - numbers[j - 1].End).IndexOfAnyExcept(Separators) < 0) j++;
+            while (j < numbers.Count && Separated(text.AsSpan(numbers[j - 1].End, numbers[j].Start - numbers[j - 1].End), numbers[j])) j++;
             var run = numbers.GetRange(i, j - i);
             if (Phone(run) is { } phone)
             {
@@ -36,6 +36,9 @@ public static class PhoneNumbers
         }
         return result.Append(text, at, text.Length - at).ToString();
     }
+
+    static bool Separated(ReadOnlySpan<char> gap, Number next) =>
+        gap.Length > 0 && (gap.IndexOfAnyExcept(Separators) < 0 || gap is "." && next.Digits.Length == 4);
 
     static string? Phone(List<Number> run)
     {

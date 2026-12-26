@@ -30,6 +30,8 @@ public sealed class TranscriptionTests
     [DataRow("三万五千円になります", "三万五千円になります")]
     [DataRow("十時半から一年近く二日ほど", "十時半から一年近く二日ほど")]
     [DataRow("三の倉庫", "三の倉庫")]
+    [DataRow("03-1234.5678まで", "03-1234-5678まで")]
+    [DataRow("192.168.10.1", "192.168.10.1")]
     public void 番号らしい数の並びを数字にし落ちた頭の0を足す(string text, string expected) => Assert.AreEqual(expected, PhoneNumbers.Normalize(text));
 
     [TestMethod]
