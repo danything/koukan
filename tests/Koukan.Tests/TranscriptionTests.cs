@@ -25,10 +25,14 @@ public sealed class TranscriptionTests
     [DataRow("ゼロ九〇 一二三四 五六七八", "090-1234-5678")]
     [DataRow("番号は〇三四六七八九〇一二です", "番号は0346789012です")]
     [DataRow("03の4678の9012", "03-4678-9012")]
+    [DataRow("03‐4678‐9012です。", "03-4678-9012です。")]
+    [DataRow("1,234,567円です。", "1,234,567円です。")]
     [DataRow("三万五千円になります", "三万五千円になります")]
     [DataRow("十時半から一年近く二日ほど", "十時半から一年近く二日ほど")]
     [DataRow("三の倉庫", "三の倉庫")]
-    public void 番号らしい漢数字を数字にし落ちた頭の0を足す(string text, string expected) => Assert.AreEqual(expected, PhoneNumbers.Normalize(text));
+    [DataRow("03-1234.5678まで", "03-1234-5678まで")]
+    [DataRow("192.168.10.1", "192.168.10.1")]
+    public void 番号らしい数の並びを数字にし落ちた頭の0を足す(string text, string expected) => Assert.AreEqual(expected, PhoneNumbers.Normalize(text));
 
     [TestMethod]
     public void CTCは続く同じ文字と空をまとめて確からしさを平均する()
@@ -123,6 +127,89 @@ public sealed class TranscriptionTests
     {
         var segments = VoicemailStt.Extend([(100, 200), (5000, 6000), (6500, 7000), (9800, 9900)], 400, 10_000);
         Assert.AreSequenceEqual(new[] { (0, 600), (4600, 6250), (6250, 7400), (9400, 10_000) }, segments);
+    }
+
+    [TestMethod]
+    public void 八kHzをSciPyと同じ値で16kHzにする()
+    {
+        var x = Enumerable.Range(0, 24).Select(i => (i * 7919 % 101 - 50) / 100f).ToArray();
+        var wide = VoicemailStt.Upsample(x);
+        Assert.HasCount(48, wide);
+        // scipy.signal.resample_poly(x, 2, 1)
+        float[] middle = [-0.04477f, 0.16008f, -0.03813f, -0.44023f, -0.48577f, -0.03002f, 0.4258f, 0.3802f, -0.02184f, -0.22011f];
+        for (var i = 0; i < middle.Length; i++) Assert.AreEqual(middle[i], wide[17 + i], 2e-5f);
+        float[] end = [0.09976f, -0.16008f, -0.14118f];
+        for (var i = 0; i < end.Length; i++) Assert.AreEqual(end[i], wide[45 + i], 2e-5f);
+    }
+
+    [TestMethod]
+    public void 特徴量はHaasのPythonと同じ値になる()
+    {
+        // 窓とメルの束ねは、モデルのものの代わりに式で作る
+        var window = Enumerable.Range(0, 400).Select(i => (float)(0.5 - 0.5 * Math.Cos(2 * Math.PI * i / 400))).ToArray();
+        var bank = new float[128 * 257];
+        for (var m = 0; m < 128; m++) (bank[m * 257 + 2 * m], bank[m * 257 + 2 * m + 1], bank[m * 257 + 2 * m + 2]) = (0.5f, 1, 0.5f);
+        var x = Enumerable.Range(0, 850).Select(i => (float)(0.3 * Math.Sin(0.2 * i) + (i * 7919 % 101 - 50) / 500.0)).ToArray();
+        var (mel, frames) = new LogMel(window, bank).Compute(x);
+        Assert.AreEqual(5, frames);
+        // ondevice/common/runtime.py の MelFrontend
+        (int Mel, float[] Values)[] expected =
+        [
+            (0, [1.6728f, 0.1848f, -0.5394f, -0.5966f, -0.7216f]),
+            (8, [-1.7866f, 0.4646f, 0.4818f, 0.3609f, 0.4793f]),
+            (127, [-1.5934f, 1.1844f, 0.1477f, 0.1185f, 0.1428f]),
+        ];
+        foreach (var (m, values) in expected)
+            for (var t = 0; t < frames; t++) Assert.AreEqual(values[t], mel[m * frames + t], 1e-3f);
+    }
+
+    [TestMethod]
+    public void TDTは幅だけ進み空は必ず一コマ進む()
+    {
+        const int Blank = 9;
+        var asked = new List<string>();
+        // コマ 0 で 1 (幅 0) と 2 (幅 2)、コマ 2 は空 (幅 0)、コマ 3 で 3 (幅 4、終わりを越える)
+        var labels = Haas.Greedy(5, Blank, 10,
+            t =>
+            {
+                asked.Add($"joint {t}");
+                return (3, 4);
+            },
+            (label, t) =>
+            {
+                asked.Add($"step {label} {t}");
+                return label switch { Blank => (1, 0), 1 => (2, 2), _ => (Blank, 0) };
+            });
+        Assert.AreSequenceEqual(new[] { 1, 2, 3 }, labels);
+        Assert.AreSequenceEqual(new[] { "step 9 0", "step 1 0", "step 2 2", "joint 3" }, asked);
+    }
+
+    [TestMethod]
+    public void TDTは一コマで出し続けたら次のコマへ進む()
+    {
+        // 幅 0 の字を出し続けるモデル
+        Assert.HasCount(2 * 3, Haas.Greedy(2, 9, 3, _ => (1, 0), (_, _) => (1, 0)));
+        Assert.IsEmpty(Haas.Greedy(0, 9, 3, _ => (1, 0), (_, _) => (1, 0)));
+    }
+
+    [TestMethod]
+    public void 片をつなぎ句読点の前の空白を消す()
+    {
+        Assert.AreEqual("もしもし、山田です 髙", Haas.Detokenize(["▁もし", "もし", "▁", "、", "山田", "です", "▁", "<0xE9>", "<0xAB>", "<0x99>"]));
+        Assert.AreEqual("", Haas.Detokenize([]));
+    }
+
+    [TestMethod]
+    public void 三十秒を超える音は静かなところで切る()
+    {
+        const int Rate = Haas.SampleRate;
+        var x = new float[70 * Rate];
+        Array.Fill(x, 0.1f);
+        x.AsSpan(29 * Rate, 3200).Fill(0.01f);
+        x.AsSpan(61 * Rate, 3200).Clear();
+        // ondevice/common/runtime.py の split_at_quiet_points
+        Assert.AreSequenceEqual(new[] { (0, 464_800), (464_800, 976_800), (976_800, 70 * Rate) }, Haas.Split(x));
+        Assert.AreSequenceEqual(new[] { (0, 30 * Rate) }, Haas.Split(x.AsSpan(0, 30 * Rate)));
     }
 
     [TestMethod]

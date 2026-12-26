@@ -4,86 +4,102 @@ using System.Runtime.InteropServices;
 namespace Koukan.Transcription;
 
 /// <summary>
-/// 留守電の音声認識。WAV (8 kHz・16 bit・mono) を silero VAD で声の区間に分け、前後を 0.4 秒延ばして ReazonSpeech の k2 で読む。
-/// 1 区間が 1 行。スレッドは 1 つ (4 つにしても速くならなかった)。
-/// k2 は区間の頭に無音が無いと、頭の数秒をまとめて落とすことがある。ReazonSpeech の Python のパッケージと同じく、前後に 0.9 秒の無音を足して読む
+/// 留守電の音声認識。WAV (8 kHz・16 bit・mono) を 16 kHz にし、silero VAD で声の区間に分け、前後を 0.4 秒延ばして <see cref="Haas"/> で読む。
+/// 1 区間が 1 行
 /// </summary>
 internal sealed unsafe class VoicemailStt : IDisposable
 {
     public const int SampleRate = 8000;
-    const int Pad = SampleRate * 4 / 10;
-    const int Silence = SampleRate * 9 / 10;
+    const int Pad = Haas.SampleRate * 4 / 10;
 
-    readonly nint recognizer;
     readonly nint vad;
+    readonly Haas haas;
 
-    public VoicemailStt(string modelsDir)
+    public VoicemailStt(Ort ort, string modelsDir)
     {
-        var k2 = Path.Combine(modelsDir, "reazonspeech-k2-v2");
-        var strings = new List<nint>();
-        nint S(string s)
-        {
-            var p = Marshal.StringToCoTaskMemUTF8(s);
-            strings.Add(p);
-            return p;
-        }
+        var model = Marshal.StringToCoTaskMemUTF8(Path.Combine(modelsDir, "silero_vad.onnx"));
+        var provider = Marshal.StringToCoTaskMemUTF8("cpu");
         try
         {
-            var config = new Sherpa.RecognizerConfig
+            var config = new Sherpa.VadConfig
             {
-                SampleRate = 16000,
-                FeatureDim = 80,
-                Encoder = S(Path.Combine(k2, "encoder-epoch-99-avg-1.int8.onnx")),
-                Decoder = S(Path.Combine(k2, "decoder-epoch-99-avg-1.int8.onnx")),
-                Joiner = S(Path.Combine(k2, "joiner-epoch-99-avg-1.int8.onnx")),
-                Tokens = S(Path.Combine(k2, "tokens.txt")),
-                NumThreads = 1,
-                Provider = S("cpu"),
-                DecodingMethod = S("greedy_search"),
-            };
-            recognizer = Sherpa.CreateOfflineRecognizer(config);
-            if (recognizer == 0) throw new InvalidOperationException("ReazonSpeech のモデルを読めません");
-            var vadConfig = new Sherpa.VadConfig
-            {
-                Model = S(Path.Combine(modelsDir, "silero_vad.onnx")),
+                Model = model,
                 Threshold = 0.5f,
                 MinSilenceDuration = 0.5f,
                 MinSpeechDuration = 0.25f,
                 WindowSize = 512,
                 MaxSpeechDuration = 20,
-                SampleRate = 2 * SampleRate,
+                SampleRate = Haas.SampleRate,
                 NumThreads = 1,
-                Provider = S("cpu"),
+                Provider = provider,
             };
-            vad = Sherpa.CreateVoiceActivityDetector(vadConfig, 600);
+            vad = Sherpa.CreateVoiceActivityDetector(config, 600);
             if (vad == 0) throw new InvalidOperationException("silero VAD のモデルを読めません");
         }
         finally
         {
-            foreach (var p in strings) Marshal.FreeCoTaskMem(p);
+            Marshal.FreeCoTaskMem(model);
+            Marshal.FreeCoTaskMem(provider);
         }
+        haas = new Haas(ort, Path.Combine(modelsDir, "haas-ja-v1.5"));
     }
 
     /// <summary>区間ごとに読み、読めた行を順に返す</summary>
     public IEnumerable<string> Read(float[] samples)
     {
-        foreach (var (start, end) in Segments(samples))
+        var wide = Upsample(samples);
+        foreach (var (start, end) in Segments(wide))
         {
-            var text = Recognize(samples.AsSpan(start, end - start));
+            var text = PhoneNumbers.Normalize(haas.Read(wide.AsSpan(start, end - start)));
             if (text.Length > 0) yield return text;
         }
     }
 
-    /// <summary>VAD の区間を前後に延ばす。silero VAD は 16 kHz しか受けないので、区間を探すときだけ線形に補って 2 倍にする</summary>
-    List<(int Start, int End)> Segments(float[] samples)
+    /// <summary>
+    /// 8 kHz を 16 kHz にする。間の標本を、カイザー窓 (β 5) を掛けた sinc の前後 10 点ずつで補う。
+    /// モデルを測ったときの SciPy の resample_poly(x, 2, 1) と同じ値になる
+    /// </summary>
+    public static float[] Upsample(ReadOnlySpan<float> samples)
     {
-        var raw = new List<(int, int)>();
+        const int Taps = 10;
+        const double Beta = 5;
+        var taps = new double[Taps];
+        var sum = 1.0;
+        for (var k = 0; k < Taps; k++)
+        {
+            var d = 2 * k + 1;
+            taps[k] = Math.Sin(Math.PI * d / 2) / (Math.PI * d / 2) * Bessel(Beta * Math.Sqrt(1 - d * d / 400.0)) / Bessel(Beta);
+            sum += 2 * taps[k];
+        }
+        // 係数の和を 2 (倍率) にそろえる
+        var gain = 2 / sum;
         var wide = new float[samples.Length * 2];
         for (var i = 0; i < samples.Length; i++)
         {
-            wide[2 * i] = samples[i];
-            wide[2 * i + 1] = i + 1 < samples.Length ? (samples[i] + samples[i + 1]) / 2 : samples[i];
+            wide[2 * i] = (float)(gain * samples[i]);
+            var between = 0.0;
+            for (var k = 0; k < Taps; k++)
+            {
+                if (i - k >= 0) between += taps[k] * samples[i - k];
+                if (i + 1 + k < samples.Length) between += taps[k] * samples[i + 1 + k];
+            }
+            wide[2 * i + 1] = (float)(gain * between);
         }
+        return wide;
+
+        // 第 1 種の変形ベッセル関数 I0
+        static double Bessel(double x)
+        {
+            double term = 1, total = 1;
+            for (var n = 1; n < 30; n++) total += term *= x * x / (4.0 * n * n);
+            return total;
+        }
+    }
+
+    /// <summary>VAD の区間を前後に延ばす</summary>
+    List<(int Start, int End)> Segments(float[] wide)
+    {
+        var raw = new List<(int, int)>();
         fixed (float* p = wide)
         {
             const int Window = 512;
@@ -95,7 +111,7 @@ internal sealed unsafe class VoicemailStt : IDisposable
             Sherpa.VadFlush(vad);
             Drain(raw);
         }
-        return Extend(raw, Pad, samples.Length);
+        return Extend(raw, Pad, wide.Length);
     }
 
     void Drain(List<(int, int)> segments)
@@ -103,13 +119,13 @@ internal sealed unsafe class VoicemailStt : IDisposable
         while (Sherpa.VadEmpty(vad) == 0)
         {
             var s = Sherpa.VadFront(vad);
-            segments.Add(((int)s->Start / 2, ((int)s->Start + s->N) / 2));
+            segments.Add(((int)s->Start, (int)s->Start + s->N));
             Sherpa.DestroySpeechSegment(s);
             Sherpa.VadPop(vad);
         }
     }
 
-    /// <summary>区間を前後に <paramref name="pad"/> 標本ずつ延ばす。音の端と、隣の区間との間の真ん中で止める (つなぐと長くなり、k2 が落としやすい)</summary>
+    /// <summary>区間を前後に <paramref name="pad"/> 標本ずつ延ばす。音の端と、隣の区間との間の真ん中で止める (同じ音を 2 度読まない)</summary>
     public static List<(int Start, int End)> Extend(List<(int Start, int End)> segments, int pad, int length)
     {
         var sorted = segments.OrderBy(x => x.Start).ToList();
@@ -122,31 +138,6 @@ internal sealed unsafe class VoicemailStt : IDisposable
             result.Add((Math.Max(0, start), Math.Min(length, end)));
         }
         return result;
-    }
-
-    string Recognize(ReadOnlySpan<float> samples)
-    {
-        var stream = Sherpa.CreateOfflineStream(recognizer);
-        try
-        {
-            var padded = new float[Silence + samples.Length + Silence];
-            samples.CopyTo(padded.AsSpan(Silence));
-            fixed (float* p = padded) Sherpa.AcceptWaveformOffline(stream, SampleRate, p, padded.Length);
-            Sherpa.DecodeOfflineStream(recognizer, stream);
-            var result = Sherpa.GetOfflineStreamResult(stream);
-            try
-            {
-                return PhoneNumbers.Normalize((Marshal.PtrToStringUTF8(*result) ?? "").Trim());
-            }
-            finally
-            {
-                Sherpa.DestroyOfflineRecognizerResult(result);
-            }
-        }
-        finally
-        {
-            Sherpa.DestroyOfflineStream(stream);
-        }
     }
 
     /// <summary>WAV (PCM 16 bit・mono) を -1〜1 の標本にする。8 kHz でなければ <see cref="InvalidDataException"/></summary>
@@ -179,6 +170,6 @@ internal sealed unsafe class VoicemailStt : IDisposable
     public void Dispose()
     {
         Sherpa.DestroyVoiceActivityDetector(vad);
-        Sherpa.DestroyOfflineRecognizer(recognizer);
+        haas.Dispose();
     }
 }

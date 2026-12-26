@@ -5,7 +5,7 @@ namespace Koukan.Transcription;
 /// <summary>
 /// sherpa-onnx に入っている ONNX Runtime (1.28) の C API。OrtApi は関数の表なので、使う関数を表の番号で引き、
 /// <c>delegate* unmanaged</c> で呼ぶ (番号は onnxruntime_c_api.h の struct OrtApi の並び。足すだけで変わらない)。
-/// FAX の OCR で使う。失敗は <see cref="InvalidOperationException"/>
+/// FAX の OCR と留守電の音声認識で使う。失敗は <see cref="InvalidOperationException"/>
 /// </summary>
 internal sealed unsafe partial class Ort : IDisposable
 {
@@ -52,7 +52,7 @@ internal sealed unsafe partial class Ort : IDisposable
         {
             Check(((delegate* unmanaged<nint, int, nint>)api[24])(options, threads)); // SetIntraOpNumThreads
             Check(((delegate* unmanaged<nint, int, nint>)api[25])(options, 1)); // SetInterOpNumThreads
-            // 大きさの違う絵を続けて入れるので、使い終えたメモリを持ち続けない
+            // 大きさの違う絵や音を続けて入れるので、使い終えたメモリを持ち続けない
             Check(((delegate* unmanaged<nint, nint>)api[19])(options)); // DisableCpuMemArena
             var p = Utf8(path);
             try
@@ -77,7 +77,7 @@ internal sealed unsafe partial class Ort : IDisposable
         ((delegate* unmanaged<nint, void>)api[92])(env); // ReleaseEnv
     }
 
-    /// <summary>入力 1 つ・出力 1 つの float のモデル</summary>
+    /// <summary>開いたモデル。<see cref="IOcrModel"/> としては、入力 1 つ・出力 1 つの float のモデル</summary>
     public sealed class Session(Ort ort, nint handle) : IOcrModel
     {
         readonly string input = ort.Name(handle, 36); // SessionGetInputName
@@ -115,62 +115,86 @@ internal sealed unsafe partial class Ort : IDisposable
         /// <summary>形 <paramref name="shape"/> の入力で動かし、出力の値と形を返す</summary>
         public (float[] Data, long[] Shape) Run(float[] data, long[] shape)
         {
+            var output = Run([new(input, data, shape)], [this.output])[0];
+            return ((float[])output.Data, output.Shape);
+        }
+
+        /// <summary>名前を付けた入力で動かし、<paramref name="outputs"/> の順に出力を返す</summary>
+        public OrtTensor[] Run(OrtTensor[] inputs, string[] outputs)
+        {
             var api = ort.api;
-            nint tensor, result = 0;
-            fixed (float* d = data)
-            fixed (long* s = shape)
-            {
-                // CreateTensorWithDataAsOrtValue (ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT = 1)
-                ort.Check(((delegate* unmanaged<nint, void*, nuint, long*, nuint, int, nint*, nint>)api[49])(ort.memoryInfo, d, (nuint)(data.Length * sizeof(float)), s, (nuint)shape.Length, 1, &tensor));
-                try
-                {
-                    var i = Utf8(input);
-                    var o = Utf8(output);
-                    try
-                    {
-                        // Run(session, run_options, input_names, inputs, n, output_names, n, outputs)
-                        ort.Check(((delegate* unmanaged<nint, nint, nint*, nint*, nuint, nint*, nuint, nint*, nint>)api[9])(handle, 0, &i, &tensor, 1, &o, 1, &result));
-                    }
-                    finally
-                    {
-                        Marshal.FreeCoTaskMem(i);
-                        Marshal.FreeCoTaskMem(o);
-                    }
-                }
-                finally
-                {
-                    ((delegate* unmanaged<nint, void>)api[96])(tensor); // ReleaseValue
-                }
-            }
+            var names = new nint[inputs.Length + outputs.Length];
+            var values = new nint[inputs.Length + outputs.Length];
+            var pins = new GCHandle[inputs.Length];
             try
             {
-                nint info;
-                nuint rank;
-                ort.Check(((delegate* unmanaged<nint, nint*, nint>)api[65])(result, &info)); // GetTensorTypeAndShape
-                long[] dims;
-                try
+                for (var i = 0; i < inputs.Length; i++)
                 {
-                    ort.Check(((delegate* unmanaged<nint, nuint*, nint>)api[61])(info, &rank)); // GetDimensionsCount
-                    dims = new long[(int)rank];
-                    fixed (long* p = dims) ort.Check(((delegate* unmanaged<nint, long*, nuint, nint>)api[62])(info, p, rank)); // GetDimensions
+                    names[i] = Utf8(inputs[i].Name);
+                    pins[i] = GCHandle.Alloc(inputs[i].Data, GCHandleType.Pinned);
+                    var shape = inputs[i].Shape;
+                    // float も int32 も 4 バイト
+                    var type = (inputs[i].Data is float[]) ? Float : Int32;
+                    var bytes = (nuint)inputs[i].Data.Length * 4;
+                    // CreateTensorWithDataAsOrtValue
+                    fixed (long* s = shape)
+                    fixed (nint* v = &values[i])
+                        ort.Check(((delegate* unmanaged<nint, void*, nuint, long*, nuint, int, nint*, nint>)api[49])(ort.memoryInfo, (void*)pins[i].AddrOfPinnedObject(), bytes, s, (nuint)shape.Length, type, v));
                 }
-                finally
-                {
-                    ((delegate* unmanaged<nint, void>)api[99])(info); // ReleaseTensorTypeAndShapeInfo
-                }
-                float* values;
-                ort.Check(((delegate* unmanaged<nint, void**, nint>)api[51])(result, (void**)&values)); // GetTensorMutableData
-                var count = 1L;
-                foreach (var dim in dims) count *= dim;
-                return (new ReadOnlySpan<float>(values, checked((int)count)).ToArray(), dims);
+                for (var i = 0; i < outputs.Length; i++) names[inputs.Length + i] = Utf8(outputs[i]);
+                // Run(session, run_options, input_names, inputs, n, output_names, n, outputs)
+                fixed (nint* n = names)
+                fixed (nint* v = values)
+                    ort.Check(((delegate* unmanaged<nint, nint, nint*, nint*, nuint, nint*, nuint, nint*, nint>)api[9])(handle, 0, n, v, (nuint)inputs.Length, n + inputs.Length, (nuint)outputs.Length, v + inputs.Length));
+                return [.. outputs.Select((name, i) => ort.Read(name, values[inputs.Length + i]))];
             }
             finally
             {
-                ((delegate* unmanaged<nint, void>)api[96])(result); // ReleaseValue
+                foreach (var v in values)
+                    if (v != 0) ((delegate* unmanaged<nint, void>)api[96])(v); // ReleaseValue
+                foreach (var n in names) Marshal.FreeCoTaskMem(n);
+                foreach (var p in pins)
+                    if (p.IsAllocated) p.Free();
             }
         }
 
         public void Dispose() => ((delegate* unmanaged<nint, void>)ort.api[95])(handle); // ReleaseSession
+    }
+
+    // ONNXTensorElementDataType
+    const int Float = 1;
+    const int Int32 = 6;
+
+    /// <summary>出力の値と形を写し取る。float と int32 だけ</summary>
+    OrtTensor Read(string name, nint value)
+    {
+        nint info;
+        nuint rank;
+        int type;
+        long[] dims;
+        Check(((delegate* unmanaged<nint, nint*, nint>)api[65])(value, &info)); // GetTensorTypeAndShape
+        try
+        {
+            Check(((delegate* unmanaged<nint, int*, nint>)api[60])(info, &type)); // GetTensorElementType
+            Check(((delegate* unmanaged<nint, nuint*, nint>)api[61])(info, &rank)); // GetDimensionsCount
+            dims = new long[(int)rank];
+            fixed (long* p = dims) Check(((delegate* unmanaged<nint, long*, nuint, nint>)api[62])(info, p, rank)); // GetDimensions
+        }
+        finally
+        {
+            ((delegate* unmanaged<nint, void>)api[99])(info); // ReleaseTensorTypeAndShapeInfo
+        }
+        void* data;
+        Check(((delegate* unmanaged<nint, void**, nint>)api[51])(value, &data)); // GetTensorMutableData
+        var count = 1L;
+        foreach (var dim in dims) count *= dim;
+        var n = checked((int)count);
+        return new(name, type switch
+        {
+            Float => new ReadOnlySpan<float>(data, n).ToArray(),
+            Int32 => new ReadOnlySpan<int>(data, n).ToArray(),
+            _ => throw new InvalidOperationException($"ONNX Runtime: 出力 {name} の型 {type} は読めません"),
+        }, dims);
     }
 
     /// <summary>入力か出力の 0 番目の名前</summary>
@@ -184,3 +208,6 @@ internal sealed unsafe partial class Ort : IDisposable
         return s;
     }
 }
+
+/// <summary>ONNX のモデルの入力か出力の 1 つ。Data は float[] か int[]</summary>
+internal readonly record struct OrtTensor(string Name, Array Data, long[] Shape);

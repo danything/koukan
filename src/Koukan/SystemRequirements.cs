@@ -6,7 +6,7 @@ namespace Koukan;
 /// </summary>
 public static class SystemRequirements
 {
-    const long MinMemory = 1L << 30;
+    const long MinMemory = 3L << 29;
 
     public static void Check()
     {
@@ -23,6 +23,6 @@ public static class SystemRequirements
         var memory = long.Parse(meminfo.Split((char[]?)null, 3, StringSplitOptions.RemoveEmptyEntries)[1]) * 1024;
         if (long.TryParse(limit, out var max)) memory = Math.Min(memory, max);
         if (memory < MinMemory)
-            throw new InvalidOperationException($"メモリが足りません。1024 MiB 要りますが、使えるのは {memory >> 20} MiB です (コンテナの上限も含む)");
+            throw new InvalidOperationException($"メモリが足りません。1536 MiB 要りますが、使えるのは {memory >> 20} MiB です (コンテナの上限も含む)");
     }
 }
