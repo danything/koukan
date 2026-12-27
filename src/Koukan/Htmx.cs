@@ -14,7 +14,7 @@ public static class Htmx
 
     /// <summary>
     /// 開いたままの画面のスクリプトが古ければ、開き直させる。
-    /// 入れ替える画面 (履歴と留守電) は、戻るとき用に 30 秒だけブラウザに持たせる。ログアウトするとクッキーが替わるので使われない
+    /// 画面は番号や留守電が出るので、ブラウザに持たせない。転送も持たせない (戻るときは古い控えも使われ、ログインし直した後にもう一度 IdP へ送られて失敗する)
     /// </summary>
     public static void UseHtmx(this WebApplication app, Config config) =>
         app.Use((http, next) =>
@@ -28,13 +28,8 @@ public static class Htmx
             }
             res.OnStarting(() =>
             {
-                // 転送は持たせない。戻るときは古い控えも使われ、ログインし直した後にもう一度 IdP へ送られて失敗する
-                if (res.StatusCode is >= 300 and < 400 and not StatusCodes.Status304NotModified && res.Headers.CacheControl.Count == 0) res.Headers.CacheControl = "no-store";
-                else if (res.StatusCode == StatusCodes.Status200OK && Slices.LayoutModel.Swaps(http.Request.Path) && res.ContentType?.StartsWith("text/html", StringComparison.Ordinal) == true && res.Headers.CacheControl.Count == 0)
-                {
-                    res.Headers.CacheControl = "private, max-age=30";
-                    res.Headers.AppendCommaSeparatedValues("Vary", "Cookie");
-                }
+                if (res.Headers.CacheControl.Count == 0 && (res.ContentType?.StartsWith("text/html", StringComparison.Ordinal) == true || res.StatusCode is >= 300 and not StatusCodes.Status304NotModified))
+                    res.Headers.CacheControl = "no-store";
                 return Task.CompletedTask;
             });
             return next(http);
