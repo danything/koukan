@@ -83,6 +83,7 @@ public static class App
         });
         app.UseSameOrigin(config);
         app.PrefetchLogin();
+        app.UseHtmx(config);
         app.UseAuthentication();
         app.UseAuthorization();
         // CSS・アイコン・PWA の目録などはログインの前でも読める (中身は公開のリポジトリにあるものだけ)

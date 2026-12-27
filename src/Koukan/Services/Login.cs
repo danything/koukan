@@ -84,6 +84,13 @@ public static class Login
                             ctx.HandleResponse();
                             return Task.CompletedTask;
                         }
+                        // htmx は IdP への転送を追えないので、ブラウザで開き直させる
+                        if (Htmx.Is(ctx.Request))
+                        {
+                            Htmx.Reopen(ctx.HttpContext, config);
+                            ctx.HandleResponse();
+                            return Task.CompletedTask;
+                        }
                         ctx.ProtocolMessage.RedirectUri = config.Origin + CallbackPath;
                         return Task.CompletedTask;
                     },
@@ -168,6 +175,8 @@ public static class Login
         {
             if (http.Request.HasFormContentType && (await http.Request.ReadFormAsync())["endpoint"].ToString() is { Length: > 0 } endpoint) push.Delete(endpoint);
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            // 戻るとき用にブラウザに持たせた画面 (Htmx.cs) を消させる
+            http.Response.Headers["Clear-Site-Data"] = "\"cache\"";
             return Results.Redirect("/logged-out");
         }).AllowAnonymous();
 }
