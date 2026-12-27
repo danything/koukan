@@ -5,7 +5,7 @@ namespace Koukan.Slices;
 /// <param name="Path">ナビのいまいる場所 (/ など)。ログインの外の画面は null でナビを出さない</param>
 public sealed record LayoutModel(string Title, string? Path)
 {
-    /// <summary>sutto が本文だけを入れ替えて移る画面か。app.js が要素に付くもの (FAX と設定) と、ログインの外は普通に移る</summary>
+    /// <summary>htmx が変わる所だけを入れ替えて移る画面か。app.js が要素に付くもの (FAX と設定) と、ログインの外は普通に移る</summary>
     public static bool Swaps(string? path) => path is "/" or "/voicemail";
 }
 

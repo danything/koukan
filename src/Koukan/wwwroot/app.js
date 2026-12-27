@@ -25,8 +25,8 @@ async function start() {
     return;
   }
   const reg = await navigator.serviceWorker.register("/sw.js");
-  // sutto で移った画面でも送り直す
-  document.addEventListener("sutto:load", () => show(reg).catch(console.error));
+  // htmx で移った画面でも送り直す
+  document.addEventListener("htmx:after:settle", () => show(reg).catch(console.error));
   await show(reg);
   if (!toggle) return;
   toggle.addEventListener("change", async () => {

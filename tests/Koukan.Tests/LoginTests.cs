@@ -49,11 +49,14 @@ public sealed class LoginTests
         var home = await host.FollowAsync("/", Ct);
         Assert.AreEqual(HttpStatusCode.OK, home.StatusCode);
         Assert.AreEqual("frame-ancestors 'none'", home.Headers.GetValues("Content-Security-Policy").Single().Split("; ")[1]);
-        // sutto で移るのは履歴と留守電だけ
+        // htmx で移るのは履歴と留守電だけ
         var html = await home.Content.ReadAsStringAsync(Ct);
-        Assert.DoesNotContain("<body data-no-sutto", html);
-        Assert.Contains("<a href=\"/fax\" data-no-sutto", html);
-        Assert.Contains("<body data-no-sutto>", await host.Http.GetStringAsync("/settings", Ct));
+        Assert.Contains("<body hx-boost:inherited=\"swap:innerMorph\"", html);
+        Assert.Contains("href=\"/fax\" hx-boost=\"false\"", html);
+        Assert.Contains("<body hx-boost:inherited=\"false\"", await host.Http.GetStringAsync("/settings", Ct));
+        // 画面は 30 秒だけ持たせ、クッキーが替わると使わせない
+        Assert.AreEqual(TimeSpan.FromSeconds(30), home.Headers.CacheControl!.MaxAge);
+        Assert.Contains("Cookie", home.Headers.Vary);
         // 版が変わると URL も変わる
         Assert.MatchesRegex(@"href=""/app\.[a-z0-9]+\.css""", html);
         // 日本語は &#x..; にしない
@@ -63,7 +66,31 @@ public sealed class LoginTests
         logout.Headers.Add("Origin", host.Url);
         var res = await host.Http.SendAsync(logout, Ct);
         Assert.AreEqual(HttpStatusCode.Found, res.StatusCode);
+        Assert.AreEqual("\"cache\"", res.Headers.GetValues("Clear-Site-Data").Single());
         Assert.AreEqual(HttpStatusCode.Found, (await host.Http.GetAsync("/", Ct)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task htmxの入れ替えでは済まないときは開き直させる()
+    {
+        await using var host = await AppHost.StartAsync(Ct);
+        async Task<string?> ReopenAsync(string path, string version)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, path);
+            req.Headers.Add("HX-Request", "true");
+            req.Headers.TryAddWithoutValidation("HX-Version", version);
+            var res = await host.Http.SendAsync(req, Ct);
+            Assert.AreEqual(HttpStatusCode.OK, res.StatusCode, path);
+            return res.Headers.TryGetValues("HX-Redirect", out var to) ? to.Single() : null;
+        }
+        // IdP への転送は、戻ったときに使い回させない
+        Assert.IsTrue((await host.Http.GetAsync("/", Ct)).Headers.CacheControl!.NoStore);
+        // ログインが切れた (IdP への転送は返さない)
+        Assert.AreEqual($"{host.Url}/voicemail", await ReopenAsync("/voicemail", Assets.Version));
+        await host.FollowAsync("/", Ct);
+        Assert.IsNull(await ReopenAsync("/voicemail", Assets.Version));
+        // 画面のスクリプトが古い
+        Assert.AreEqual($"{host.Url}/voicemail", await ReopenAsync("/voicemail", "old"));
     }
 
     /// <summary>進められる時計 (クッキーの期限)</summary>

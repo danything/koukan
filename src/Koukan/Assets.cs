@@ -2,7 +2,7 @@ using Microsoft.AspNetCore.StaticAssets;
 
 namespace Koukan;
 
-/// <summary>静的ファイルの、中身のハッシュの入った URL。版が変わると URL も変わるので、sutto は新しい版に気づいて普通に移る</summary>
+/// <summary>静的ファイルの、中身のハッシュの入った URL。版が変わると URL も変わるので、開いたままの画面が古いと気づける (Htmx.cs)</summary>
 public static class Assets
 {
     static Dictionary<string, string> urls = [];
@@ -13,6 +13,9 @@ public static class Assets
             .Select(d => (Name: d.Properties.FirstOrDefault(p => p.Name == "label")?.Value, d.Route)).Where(a => a.Name is not null)
             .DistinctBy(a => a.Name).ToDictionary(a => a.Name!, a => "/" + a.Route);
 
-    /// <summary>Dockerfile が置く sutto.js は、手元では null</summary>
+    /// <summary>画面のスクリプトの版。変わったら、開いたままの画面は開き直させる (Htmx.cs)</summary>
+    public static string Version => $"{Url("htmx.js")} {Url("app.js")}";
+
+    /// <summary>Dockerfile が置く htmx.js は、手元では null</summary>
     public static string? Url(string name) => urls.GetValueOrDefault(name);
 }

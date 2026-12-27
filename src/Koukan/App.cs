@@ -82,6 +82,7 @@ public static class App
             return next(http);
         });
         app.UseSameOrigin(config);
+        app.UseHtmx(config);
         app.UseAuthentication();
         app.UseAuthorization();
         // CSS・アイコン・PWA の目録などはログインの前でも読める (中身は公開のリポジトリにあるものだけ)
