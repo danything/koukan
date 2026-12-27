@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 
@@ -125,6 +126,24 @@ public static class Login
         services.AddAuthorizationBuilder().SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
         return services;
     }
+
+    /// <summary>IdP の設定と鍵を、起動した後に裏で取っておく (最初に開いた人を待たせない)。取れなければ、ログインへ送るときにまた取る</summary>
+    public static void PrefetchLogin(this WebApplication app) => app.Lifetime.ApplicationStarted.Register(() => _ = Task.Run(async () =>
+    {
+        var stop = app.Lifetime.ApplicationStopping;
+        try
+        {
+            await app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(Oidc).ConfigurationManager!.GetConfigurationAsync(stop);
+        }
+        catch (Exception ex) when (!stop.IsCancellationRequested)
+        {
+            app.Logger.LogWarning("IdP の設定を先に取れませんでした: {Reason}", LogText.Safe(ex.Message));
+        }
+        catch (Exception)
+        {
+            // 止めるところ
+        }
+    }));
 
     /// <summary>
     /// 状態を変える要求 (GET・HEAD 以外) は、PUBLIC_URL の origin からだけ受ける。Origin が無ければ Sec-Fetch-Site で見る。
