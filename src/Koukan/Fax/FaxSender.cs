@@ -213,6 +213,15 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
 
     void Finish(string id, string outcome, int? pages, string? error)
     {
+        // TIFF は送るためだけのもの (見るのは PDF)。履歴に書けなくても消す
+        try
+        {
+            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning(ex, "FAX {Id} の TIFF を消せませんでした", id);
+        }
         // 画面と知らせは短い日本語にするので、元の文はここに残す
         if (error is not null) log.LogInformation("FAX {Id} を送れませんでした: {Error}", id, error);
         try
@@ -223,15 +232,6 @@ public sealed partial class FaxSender(ISipUserAgent ua, IRtpSessionFactory rtp, 
         catch (Exception ex)
         {
             log.LogWarning(ex, "FAX {Id} の履歴を書けませんでした", id);
-        }
-        // TIFF は送るためだけのもの (見るのは PDF)。履歴に書けなくても消す
-        try
-        {
-            File.Delete(Path.Combine(config.SpoolDir, TiffFile(id)));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            log.LogWarning(ex, "FAX {Id} の TIFF を消せませんでした", id);
         }
     }
 
