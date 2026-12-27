@@ -43,6 +43,13 @@ public sealed class LoginTests
     }
 
     [TestMethod]
+    public async Task 起動したら誰も開かなくてもIdPの設定を取っておく()
+    {
+        await using var host = await AppHost.StartAsync(Ct);
+        await host.Idp.Read.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+    }
+
+    [TestMethod]
     public async Task ロールのある人はログインして設定を開きログアウトできる()
     {
         await using var host = await AppHost.StartAsync(Ct);

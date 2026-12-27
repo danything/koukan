@@ -82,6 +82,7 @@ public static class App
             return next(http);
         });
         app.UseSameOrigin(config);
+        app.PrefetchLogin();
         app.UseHtmx(config);
         app.UseAuthentication();
         app.UseAuthorization();

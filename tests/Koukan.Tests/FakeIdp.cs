@@ -28,6 +28,10 @@ internal sealed class FakeIdp : IAsyncDisposable
     /// <summary>署名しない ID トークン (alg: none) を返す</summary>
     public bool Unsigned { get; set; }
 
+    readonly TaskCompletionSource read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>設定と鍵を取りに来たら終わる</summary>
+    public Task Read => read.Task;
+
     FakeIdp(int port)
     {
         Issuer = $"http://127.0.0.1:{port}";
@@ -47,6 +51,7 @@ internal sealed class FakeIdp : IAsyncDisposable
         }));
         app.MapGet("/jwks", () =>
         {
+            read.TrySetResult();
             var p = key.ExportParameters(false);
             return Results.Json(new { keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256", kid = "k1", n = B64(p.Modulus!), e = B64(p.Exponent!) } } });
         });
