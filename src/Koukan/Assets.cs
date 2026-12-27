@@ -14,7 +14,7 @@ public static class Assets
             .DistinctBy(a => a.Name).ToDictionary(a => a.Name!, a => "/" + a.Route);
 
     /// <summary>画面のスクリプトの版。変わったら、開いたままの画面は開き直させる (Htmx.cs)</summary>
-    public static string Version => $"{Url("htmx.js")} {Url("app.js")}";
+    public static string Version => Url("htmx.js") + Url("app.js");
 
     /// <summary>Dockerfile が置く htmx.js は、手元では null</summary>
     public static string? Url(string name) => urls.GetValueOrDefault(name);

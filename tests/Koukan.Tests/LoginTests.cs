@@ -54,7 +54,8 @@ public sealed class LoginTests
         Assert.Contains("<body hx-boost:inherited=\"swap:innerMorph\"", html);
         Assert.Contains("href=\"/fax\" hx-boost=\"false\"", html);
         Assert.Contains("<body hx-boost:inherited=\"false\"", await host.Http.GetStringAsync("/settings", Ct));
-        // 画面は 30 秒だけ持たせ、クッキーが替わると使わせない
+        // 履歴と留守電は 30 秒だけ持たせ、クッキーが替わると使わせない
+        Assert.IsNull((await host.Http.GetAsync("/fax", Ct)).Headers.CacheControl);
         Assert.AreEqual(TimeSpan.FromSeconds(30), home.Headers.CacheControl!.MaxAge);
         Assert.Contains("Cookie", home.Headers.Vary);
         // 版が変わると URL も変わる
