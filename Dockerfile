@@ -154,7 +154,7 @@ RUN case "$TARGETARCH" in \
 COPY src/ src/
 # ページの移動 (danything/sutto)
 # renovate: datasource=github-releases depName=danything/sutto
-ARG SUTTO_VERSION=v1.4.0
+ARG SUTTO_VERSION=v1.5.0
 ADD --chmod=644 https://github.com/danything/sutto/releases/download/${SUTTO_VERSION}/sutto.js src/Koukan/wwwroot/
 # デバッグ情報 (Koukan.dbg) は出力に置かない。警告はエラー (Directory.Build.props の TreatWarningsAsErrors)
 RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /rid)" -p:CopyOutputSymbolsToPublishDirectory=false -o /out/app
