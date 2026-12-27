@@ -51,6 +51,7 @@ public static class App
         }
         // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
         builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
+        builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
         configure?.Invoke(builder);
 
         var app = builder.Build();
@@ -70,6 +71,8 @@ public static class App
             };
             app.Services.GetRequiredService<FaxSender>().Completed += call => push.NotifyAsync(call, app.Lifetime.ApplicationStopping);
         }
+        // Cloudflare を通らない道 (家の中・VPN) のために、ここで圧縮する。よそのサイトから始まった要求には圧縮しない (BREACH)
+        app.UseWhen(ctx => ctx.Request.Headers["Sec-Fetch-Site"].ToString() is not ("cross-site" or "same-site"), b => b.UseResponseCompression());
         app.Use((http, next) =>
         {
             var h = http.Response.Headers;

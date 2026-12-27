@@ -42,6 +42,22 @@ public sealed class ScreensTests
     }
 
     [TestMethod]
+    [DataRow("/", "same-origin", "gzip")]
+    [DataRow("/", "cross-site", "")]
+    [DataRow("/", "same-site", "")]
+    [DataRow("/voicemail/vm.1.wav", "same-origin", "")]
+    public async Task 圧縮して返す(string path, string site, string encoding)
+    {
+        await using var host = await StartAsync(Ct);
+        using var req = new HttpRequestMessage(HttpMethod.Get, path);
+        req.Headers.AcceptEncoding.ParseAdd("gzip");
+        req.Headers.Add("Sec-Fetch-Site", site);
+        using var res = await host.Http.SendAsync(req, Ct);
+        Assert.AreEqual(HttpStatusCode.OK, res.StatusCode);
+        Assert.AreEqual(encoding, res.Content.Headers.ContentEncoding.ToString());
+    }
+
+    [TestMethod]
     public async Task 履歴と留守電とFAXの一覧を出す()
     {
         await using var host = await StartAsync(Ct);
