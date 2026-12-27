@@ -175,7 +175,7 @@ public static class Login
         {
             if (http.Request.HasFormContentType && (await http.Request.ReadFormAsync())["endpoint"].ToString() is { Length: > 0 } endpoint) push.Delete(endpoint);
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-            // 戻るとき用にブラウザに持たせた画面 (Htmx.cs) を消させる
+            // ブラウザに残った留守電や FAX を消させる
             http.Response.Headers["Clear-Site-Data"] = "\"cache\"";
             return Results.Redirect("/logged-out");
         }).AllowAnonymous();

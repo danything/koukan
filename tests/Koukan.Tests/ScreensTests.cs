@@ -107,7 +107,9 @@ public sealed class ScreensTests
     public async Task SPOOL_DIRが区切りで終わっていても出す()
     {
         await using var host = await StartAsync(Ct, c => c with { Calls = c.Calls with { SpoolDir = c.Calls.SpoolDir + "/" } });
-        Assert.AreEqual(HttpStatusCode.OK, (await host.Http.GetAsync("/voicemail/vm.1.wav", Ct)).StatusCode);
+        var wav = await host.Http.GetAsync("/voicemail/vm.1.wav", Ct);
+        Assert.AreEqual(HttpStatusCode.OK, wav.StatusCode);
+        Assert.IsTrue(wav.Headers.CacheControl!.NoStore);
         Assert.AreEqual(HttpStatusCode.NotFound, (await host.Http.GetAsync("/voicemail/evil.1.wav", Ct)).StatusCode);
     }
 
