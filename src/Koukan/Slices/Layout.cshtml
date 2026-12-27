@@ -1,6 +1,6 @@
 @inherits RazorLayoutSlice<LayoutModel>
 @functions {
-    static HtmlString NoSutto(string? path) => LayoutModel.Swaps(path) ? HtmlString.Empty : new("data-no-sutto");
+    static string? Boost(string path) => LayoutModel.Swaps(path) ? null : "false";
 }
 @* 全部の画面の枠。ナビは広い画面で頭の 1 行、狭い画面で下のタブ (app.css)。app.js は service worker を入れ、設定で通知の購読を受け持つ *@
 <!DOCTYPE html>
@@ -16,13 +16,18 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="@Assets.Url("app.css")" />
     <script type="module" src="@Assets.Url("app.js")"></script>
-    @if (Assets.Url("sutto.js") is { } sutto)
+    @if (Assets.Url("htmx.js") is { } htmx)
     {
-        <script type="module" src="@sutto"></script>
+        <meta name="htmx-config" content='{"extensions":"hx-head,preload","defaultTimeout":10000}' />
+        <script src="@htmx" defer></script>
     }
     <title>@Model.Title | koukan</title>
 </head>
-<body @NoSutto(Model.Path)>
+@* 履歴と留守電は変わる所だけを入れ替える。.ahead のリンクは見えたら先読みする (合図は app.css の動き)。続けて押したら最後のものへ移る (replace は、先読みの途中のリンクで前の画面に戻る。htmx #4248) *@
+<body hx-boost:inherited="@(LayoutModel.Swaps(Model.Path) ? "swap:innerMorph" : "false")" hx-sync:inherited="body:queue last" hx-indicator:inherited="body"
+      hx-preload:inherited="animationstart timeout:30s, mouseenter, touchstart, focus" hx-config:inherited='{"headers":{"HX-Version":"@Assets.Version"}}'>
+@* 移った先の題を読み上げに伝える *@
+<p class="page-title" role="status">@Model.Title</p>
 <header class="page bar">
     <a class="logo" href="/">
         <svg viewBox="96 96 320 320" fill="none" stroke="currentColor" stroke-width="24" stroke-linejoin="round" aria-hidden="true"><path d="M176 120c-14 0-40 10-52 34-14 28-6 74 22 124 30 54 78 106 128 128 46 20 84 14 102-6 14-16 18-34 10-46l-44-48c-10-10-26-10-38 0l-24 22c-34-14-70-50-84-84l22-24c10-12 10-28 0-38l-48-44c-6-4-10-6-14-6z"/></svg>
@@ -33,7 +38,7 @@
         <nav class="links" aria-label="主な画面">
             @foreach (var l in NavLink.All)
             {
-                <a href="@l.Href" @NoSutto(l.Href) aria-current="@(Model.Path == l.Href ? "page" : null)">@l.Label</a>
+                <a class="ahead" href="@l.Href" hx-boost="@Boost(l.Href)" aria-current="@(Model.Path == l.Href ? "page" : null)">@l.Label</a>
             }
         </nav>
     }
@@ -46,7 +51,7 @@
     <nav class="tabbar" aria-label="主な画面">
         @foreach (var l in NavLink.All)
         {
-            <a href="@l.Href" @NoSutto(l.Href) aria-current="@(Model.Path == l.Href ? "page" : null)">
+            <a class="ahead" href="@l.Href" hx-boost="@Boost(l.Href)" aria-current="@(Model.Path == l.Href ? "page" : null)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">@(new HtmlString(l.Icon))</svg>
                 <span>@l.Label</span>
             </a>

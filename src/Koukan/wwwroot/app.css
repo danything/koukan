@@ -574,6 +574,48 @@ input[role="switch"]:disabled {
   cursor: default;
 }
 
+/* 見えたら先読みする合図。hx-preload が animationstart を受ける。見た目は変わらないので、動きを減らす設定でも動かす */
+.ahead:not([aria-current]) {
+  animation: ahead 1ms 0.5s;
+}
+
+@keyframes ahead {
+  from {
+    outline-offset: 0;
+  }
+}
+
+/* 押したらすぐ薄くし、0.3 秒より長くかかったら上に線を出す */
+a:active {
+  opacity: 0.6;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 50;
+  height: 2px;
+  background: var(--pico-primary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.htmx-request::before {
+  opacity: 1;
+  transition: opacity var(--dp-duration) 0.3s;
+}
+
+/* 題は読み上げだけに伝える */
+.page-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* 動きを減らす設定では、動きを止めて終わった姿を見せる */
 @media (prefers-reduced-motion: reduce) {
   :root {

@@ -152,10 +152,12 @@ RUN case "$TARGETARCH" in \
     esac > /rid \
  && dotnet restore src/Koukan/Koukan.csproj -r "$(cat /rid)"
 COPY src/ src/
-# ページの移動 (danything/sutto)
-# renovate: datasource=github-releases depName=danything/sutto
-ARG SUTTO_VERSION=v1.6.0
-ADD --chmod=644 https://github.com/danything/sutto/releases/download/${SUTTO_VERSION}/sutto.js src/Koukan/wwwroot/
+# ページの移動 (本体と、head を合わせる・先読みの拡張を 1 つにまとめる)
+# renovate: datasource=npm depName=htmx.org
+ARG HTMX_VERSION=4.0.2
+ADD https://registry.npmjs.org/htmx.org/-/htmx.org-${HTMX_VERSION}.tgz /tmp/htmx.tgz
+RUN mkdir -p /tmp/htmx /out/licenses/htmx && tar xzf /tmp/htmx.tgz -C /tmp/htmx && cp /tmp/htmx/package/LICENSE /out/licenses/htmx/ \
+ && cd /tmp/htmx/package/dist && awk 1 htmx.min.js ext/hx-head.min.js ext/hx-preload.min.js > /src/src/Koukan/wwwroot/htmx.js
 # デバッグ情報 (Koukan.dbg) は出力に置かない。警告はエラー (Directory.Build.props の TreatWarningsAsErrors)
 RUN dotnet publish src/Koukan/Koukan.csproj -c Release --no-restore -r "$(cat /rid)" -p:CopyOutputSymbolsToPublishDirectory=false -o /out/app
 # 配信用のイメージにはシェルが無いので、DB と SPOOL_DIR (既定) の置き場もここで作っておく

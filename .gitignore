@@ -8,4 +8,4 @@ bin/
 obj/
 
 # Dockerfile が取る
-/src/Koukan/wwwroot/sutto.js
+/src/Koukan/wwwroot/htmx.js
