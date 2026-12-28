@@ -1,6 +1,6 @@
 # 出すときの手順
 
-クラスタ (Kubernetes、gitops) に chart で出すときにすること。値の意味と Secret のキーは [chart の README](../charts/koukan/README.md)。先に HGW モードで出し、網に直接つなぐ (`line: ngn`) のは適合検査に通ってから。
+クラスタ (Kubernetes、gitops) に chart で出すときにすること。値の意味と Secret のキーは [chart の README](../charts/koukan/README.md)。先に HGW モードで出し、ひかり電話に直接つなぐ (`line: ngn`) のは適合検査に通ってから。
 
 ## HGW モード
 
@@ -13,8 +13,8 @@
 7. ノードの防火壁と HGW のポートを開ける ([chart の README](../charts/koukan/README.md#動かす前に))
 8. 戻せるように、`data` と `spool` の PVC のバックアップ (VolSync など) を置く
 
-## 網に直接つなぐ (段階 5)
+## ひかり電話に直接つなぐ (段階 5)
 
 1. ノードに ONU の側の NIC を足す。Talos では DHCP も住所も無しで上げ、IPv6 を切る (machine config は [chart の README](../charts/koukan/README.md#動かす前に))。CNI (Cilium の `devices` など) がこの NIC を拾わないことを確かめる
-2. values を `line: ngn` と `ngn.interface` (カーネルの NIC の名前) にし、`hgw.*` と Secret の `hgw-password` を消す。網の値は DHCP で受けるので、`NGN_*` は普通は要らない。`sip.externalAddress` と DNS の SIP の名前は、外の内線を受ける新しい住所に向け直し、その住所で 5061/TCP と `RTP_PORTS` を開けてノードに通す
-3. ノードの防火壁で、ONU の側の NIC に網の SIP サーバからの 5060/UDP と `RTP_PORTS` を通す。HGW を外したら、HGW のための規則を消す
+2. values を `line: ngn` と `ngn.interface` (カーネルの NIC の名前) にし、`hgw.*` と Secret の `hgw-password` を消す。ひかり電話の値は DHCP で受けるので、`NGN_*` は普通は要らない。`sip.externalAddress` と DNS の SIP の名前は、外の内線を受ける新しいアドレスに向け直し、そのアドレスで 5061/TCP と `RTP_PORTS` を開けてノードに通す
+3. ノードのファイアウォールで、ONU の側の NIC にひかり電話の SIP サーバからの 5060/UDP と `RTP_PORTS` を通す。HGW を外したら、HGW のための規則を消す

@@ -4,7 +4,7 @@
 
 ## ONU に直接つなぐ形
 
-![ONU の先のスイッチに、ルーターと、koukan の動く機械の ONU の側の NIC をつなぐ。line-dhcp が網から DHCP で IP・SIP サーバ・番号を受け、koukan が網と SIP と RTP で話す](images/connection-onu.svg)
+![ONU の先のスイッチに、ルーターと、koukan の動く機械の ONU の側の NIC をつなぐ。line-dhcp がひかり電話から DHCP で IP・SIP サーバ・番号を受け、koukan がひかり電話と SIP と RTP で話す](images/connection-onu.svg)
 
 適合検査に合格するまで、本物の回線にはつながない ([法律と認証](legal.md#ひかり電話に直接つなぐとき))。
 

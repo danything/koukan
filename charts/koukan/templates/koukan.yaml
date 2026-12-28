@@ -38,8 +38,8 @@ spec:
         fsGroup: {{ .Values.fsGroup }}
         fsGroupChangePolicy: OnRootMismatch
       {{- if eq .Values.line "ngn" }}
-      # 網の DHCP (段階 5)。ONU の側の NIC に住所と経路を付けるので root と NET_ADMIN・NET_RAW で動かし、受けた値をファイルで koukan に渡す。
-      # sidecar (restartPolicy: Always) なので koukan より先に起き、後に止まる (止めるときに RELEASE を送って住所を外す)
+      # ひかり電話の DHCP (段階 5)。ONU の側の NIC にアドレスと経路を付けるので root と NET_ADMIN・NET_RAW で動かし、受けた値をファイルで koukan に渡す。
+      # sidecar (restartPolicy: Always) なので koukan より先に起き、後に止まる (止めるときに RELEASE を送ってアドレスを外す)
       initContainers:
         - name: line-dhcp
           image: {{ include "koukan.image" .Values.image.koukan | quote }}
@@ -104,7 +104,7 @@ spec:
             - name: SPOOL_DIR
               value: /var/spool/koukan
             {{- if eq .Values.line "ngn" }}
-            # 網の住所・SIP サーバ・番号・ドメインは line-dhcp が書くファイルから (extraEnv の NGN_* が勝つ)
+            # ひかり電話のアドレス・SIP サーバ・番号・ドメインは line-dhcp が書くファイルから (extraEnv の NGN_* が勝つ)
             - name: LINE
               value: ngn
             - name: NGN_LEASE_FILE
@@ -131,7 +131,7 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
           {{- if eq .Values.line "ngn" }}
-          # 網の住所を受けるまで /healthz を開かないので、1 時間までは待つ (網が答えない間に殺し続けない)
+          # アドレスを受けるまで /healthz を開かないので、1 時間までは待つ (NTT 側が答えない間に殺し続けない)
           startupProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10
@@ -171,7 +171,7 @@ spec:
         - name: tmp
           emptyDir: {}
         {{- if eq .Values.line "ngn" }}
-        # line-dhcp が網から受けた値
+        # line-dhcp が DHCP で受けた値
         - name: line
           emptyDir:
             medium: Memory

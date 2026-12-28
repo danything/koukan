@@ -14,12 +14,12 @@ chart は main で chart かイメージが変わるたびに出る (版は `0.1
 - **namespace の PSA は `privileged`。** Pod は `hostNetwork` (SIP と RTP を NAT させない) で、baseline に通らない
 - ノードで待つポート: `port` (既定 8080。平文の HTTP なので、使うのは Gateway の HTTPS から)・5060/UDP (HGW の SIP。LAN だけ)・5061/TCP (内線の TLS)・10000〜10039/UDP (RTP。内線の側と HGW の側)。ノードの防火壁と HGW の静的 IP マスカレードはこれに合わせる ([設計](../../docs/architecture.md#外からの接続))
 - HGW の内線の設定に koukan を足しておく (`hgw.user` とパスワード。[HGW](../../docs/hgw.md))
-- `line: ngn` なら、ノード (Talos) で ONU の側の NIC を DHCP も住所も無しで上げ、IPv6 を切っておく (下)。この NIC と表 231 は koukan だけが使う (ほかの機械にこの NIC で DHCP をさせない)。IPv4 の住所は `line-dhcp` が付け外しし、始めるときに前の残りを消す。経路はノードの main の表に入れず表 231 に入れ、受けた住所から出るものとこの NIC に縛ったものだけが引く (規則の優先度 1000。表に無い宛先は届かない)。網が何を渡してもノードのほかの通信は変わらない
+- `line: ngn` なら、ノード (Talos) で ONU の側の NIC を DHCP もアドレスも無しで上げ、IPv6 を切っておく (下)。この NIC と表 231 は koukan だけが使う (ほかの機械にこの NIC で DHCP をさせない)。IPv4 のアドレスは `line-dhcp` が付け外しし、始めるときに前の残りを消す。経路はノードの main の表に入れず表 231 に入れ、受けたアドレスから出るものとこの NIC に縛ったものだけが引く (規則の優先度 1000。表に無い宛先は届かない)。NTT 側が何を渡してもノードのほかの通信は変わらない
 
 Talos の machine config (MAC と `enp3s0` は例。`ngn.interface` には `talosctl get links` のカーネルの名前を書く。Talos は自分の付けた住所と経路しか消さないので、`line-dhcp` の付けたものと取り合わない):
 
 ```yaml
-# 既存の machine: に足す。網の RA で IPv6 の住所と既定経路が付かないように。sysctl はカーネルの名前で書く (別名は使えない)
+# 既存の machine: に足す。NTT 側の RA で IPv6 のアドレスと既定経路が付かないように。sysctl はカーネルの名前で書く (別名は使えない)
 machine:
   sysctls:
     net.ipv6.conf.enp3s0.disable_ipv6: "1"
@@ -51,7 +51,7 @@ up: true
 | `publicUrl`・`oidc.issuer`・`oidc.clientId` | 必須 ([README](../../README.md#環境変数)) |
 | `line` | `hgw` (既定) か `ngn` (段階 5。適合検査に合格するまで使わない) |
 | `hgw.address`・`hgw.user` | `line: hgw` なら必須。HGW の LAN の住所と、HGW に設定した koukan の内線の番号 |
-| `ngn.interface` | `line: ngn` なら必須。ONU の側の NIC。Pod に sidecar の `line-dhcp` (root と NET_ADMIN・NET_RAW) が付き、この NIC に網の住所を付ける |
+| `ngn.interface` | `line: ngn` なら必須。ONU の側の NIC。Pod に sidecar の `line-dhcp` (root と NET_ADMIN・NET_RAW) が付き、この NIC に受けたアドレスを付ける |
 | `extraEnv` | koukan に足す環境変数 (`EXTENSIONS`・`RING_SECONDS` など) |
 | `tls.certificate` | SIP の TLS の証明書を cert-manager で取る。`dnsNames` は外から内線が引く名前 |
 | `sip.externalAddress` | 外の内線に SDP で見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ |
