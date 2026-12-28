@@ -41,7 +41,7 @@ text { font: 15px "BIZ UDPGothic", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sa
 <text x="685" y="693.5" class="b" text-anchor="middle">ブラウザ</text>
 <text x="685" y="713.5" class="s" text-anchor="middle">koukan の画面 (PWA)</text>
 <rect x="20" y="180" width="190" height="80" rx="6" class="box"/>
-<text x="115" y="206" class="b" text-anchor="middle">ひかり電話の網</text>
+<text x="115" y="206" class="b" text-anchor="middle">ひかり電話</text>
 <text x="115" y="226" class="s" text-anchor="middle">DHCP サーバ</text>
 <text x="115" y="246" class="s" text-anchor="middle">SIP サーバ</text>
 <rect x="380" y="190" width="90" height="80" rx="6" class="box"/>
@@ -62,7 +62,7 @@ text { font: 15px "BIZ UDPGothic", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sa
 <rect x="625" y="190" width="110" height="80" rx="6" class="box"/>
 <text x="680" y="216" class="b" text-anchor="middle">ONU の側</text>
 <text x="680" y="236" class="s" text-anchor="middle">の NIC</text>
-<text x="680" y="256" class="s" text-anchor="middle">IP は網から</text>
+<text x="680" y="256" class="s" text-anchor="middle">IP は NTT から</text>
 <rect x="625" y="425" width="110" height="90" rx="6" class="box"/>
 <text x="680" y="446" class="b" text-anchor="middle">LAN の側</text>
 <text x="680" y="466" class="s" text-anchor="middle">の NIC</text>
@@ -86,7 +86,7 @@ text { font: 15px "BIZ UDPGothic", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sa
 <circle cx="300" cy="340" r="12" class="badge"/><text x="300" y="345" class="n" text-anchor="middle">6</text>
 <rect x="815" y="160" width="340" height="80" rx="6" class="box"/>
 <text x="985" y="196" class="b" text-anchor="middle">コンテナ line-dhcp</text>
-<text x="985" y="216" class="s" text-anchor="middle">網の IP を NIC に付け、値を koukan に渡す</text>
+<text x="985" y="216" class="s" text-anchor="middle">受けた IP を NIC に付け、値を koukan に渡す</text>
 <polyline points="890,240 890,272" class="inner"/><polygon points="884,270 896,270 890,281" fill="#333"/>
 <text x="904" y="265" class="s">IP・SIP サーバ・番号・ドメイン</text>
 <rect x="815" y="282" width="340" height="225" rx="6" class="box"/>
@@ -113,13 +113,13 @@ text { font: 15px "BIZ UDPGothic", "Hiragino Sans", "Noto Sans CJK JP", "Noto Sa
 <line x1="20" y1="755" x2="1180" y2="755" class="rule"/>
 <circle cx="34" cy="776" r="12" class="badge"/><text x="34" y="781" class="n" text-anchor="middle">1</text>
 <text x="56" y="781" class="b">DHCPv4</text>
-<text x="330" y="781">line-dhcp ↔ 網の DHCP サーバ。網の側の IP と経路・SIP サーバの IP・契約の番号・ドメインを受け取る</text>
+<text x="330" y="781">line-dhcp ↔ ひかり電話の DHCP サーバ。ONU の側の IP と経路・SIP サーバの IP・契約の番号・ドメインを受け取る</text>
 <circle cx="34" cy="803" r="12" class="badge"/><text x="34" y="808" class="n" text-anchor="middle">2</text>
 <text x="56" y="808" class="b">SIP/UDP 5060</text>
-<text x="330" y="808">koukan ↔ 網の SIP サーバ。契約の番号で登録し、かけて受ける</text>
+<text x="330" y="808">koukan ↔ ひかり電話の SIP サーバ。契約の番号で登録し、かけて受ける</text>
 <circle cx="34" cy="830" r="12" class="badge"/><text x="34" y="835" class="n" text-anchor="middle">3</text>
 <text x="56" y="835" class="b">RTP (G.711 μ-law)</text>
-<text x="330" y="835">koukan (10000〜10039/UDP) ↔ 網。通話・留守電・FAX の音 (FAX も音のまま。T.38 は使わない)</text>
+<text x="330" y="835">koukan (10000〜10039/UDP) ↔ ひかり電話。通話・留守電・FAX の音 (FAX も音のまま。T.38 は使わない)</text>
 <circle cx="34" cy="857" r="12" class="badge"/><text x="34" y="862" class="n" text-anchor="middle">4</text>
 <text x="56" y="862" class="b">SIP/TLS 5061 と SRTP</text>
 <text x="330" y="862">内線 (家の中と外)・SIPIS ↔ koukan。証明書とパスワードで登録。音は Opus か μ-law (RTP と同じポートの範囲)</text>

@@ -77,10 +77,10 @@ resources:
       memory: 2Gi
 
 sip:
-  # 外 (SIPIS・携帯の網) の内線に見せる住所 (HGW の静的 IP マスカレード)。IP の住所だけ。空なら LAN の住所だけ
+  # 外 (SIPIS・携帯回線) の内線に見せるアドレス (HGW の静的 IP マスカレード)。IP アドレスだけ。空なら LAN のアドレスだけ
   externalAddress: ""
 
-# 外線の形 (LINE)。hgw は HGW の内線、ngn はひかり電話の網に直接 (段階 5。適合検査に合格するまで使わない)
+# 外線の形 (LINE)。hgw は HGW の内線、ngn はひかり電話に直接 (段階 5。適合検査に合格するまで使わない)
 line: hgw
 
 # line: ngn のとき

@@ -131,7 +131,7 @@ FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 �
 
 | コーデック | 標本化 | Groundwire | 決め手 |
 |---|---|---|---|
-| Opus | 8〜48 kHz | ○ | 新しい。携帯の網でも欠けに強い (FEC・PLC)。ビットレートを下げられる |
+| Opus | 8〜48 kHz | ○ | 新しい。携帯回線でも欠けに強い (FEC・PLC)。ビットレートを下げられる |
 | G.722 | 16 kHz | ○ | 入れない。koukan は音を 8 kHz で回す ([作り](#作り)) ので広帯域にならず、μ-law より良いところが無い |
 | G.711 μ-law | 8 kHz | ○ | HGW と同じ。変換が要らない。帯域を食う |
 | AMR-WB・EVS | 16〜32 kHz | × | 携帯の VoLTE の方式。Groundwire と koukan が持たない |
@@ -175,7 +175,7 @@ FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 �
 
 ### 段階 5: ひかり電話に直接つなぐ
 
-段階 4 の SIP の UA を、HGW ではなく NTT の網に登録する。適合検査に通って HGW を外すまでは `LINE` (`hgw` か `ngn`) で切り替え、外したら hgw の道を消す。網との約束は NTT 東の技術参考資料の 2 つで、下では [資料] と [UNI] と書く。
+段階 4 の SIP の UA を、HGW ではなく NTT のひかり電話に登録する。適合検査に通って HGW を外すまでは `LINE` (`hgw` か `ngn`) で切り替え、外したら hgw の道を消す。ひかり電話との約束は NTT 東の技術参考資料の 2 つで、下では [資料] と [UNI] と書く。
 
 - [資料]: [ひかり電話のインタフェース 9.2 版](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf)
 - [UNI]: [NGN の UNI 1.0 版](https://www.ntt-east.co.jp/info-st/mutial/ngn/ip_uni_1.0.pdf) の本編と別表 1。別表 1 の付属資料 A は、TTC TR-9024 の選べる作法のうち本仕様が選んだもの (網掛け)。下の「付表 ii-6 の 3」はその表と項番
@@ -184,22 +184,22 @@ FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 �
 
 | 項目 | koukan | 根拠 |
 |---|---|---|
-| 住所 | koukan と同じイメージの `Koukan dhcp` (Pod の sidecar、root と NET_ADMIN・NET_RAW) が ONU の側の NIC で DHCPv4 をし、住所 (寿命は期限) と option 121 の経路を netlink で付け (既定経路にしない。経路は koukan の表に入れ、受けた住所から出るものと、この NIC に縛ったものだけが引く。[chart](../charts/koukan/README.md#動かす前に))、値をファイル (`NGN_LEASE_FILE`) で koukan に渡す。値が変われば koukan は止まり、起こし直される。止めるときは RELEASE を送って外す。Talos はその NIC を DHCP 無しで上げるだけ (Talos の DHCP は option 55 が固定で 120・125 を求められず、57・124 も書けない)。送るもの: 55 に 1・3・120・121・125、57 に 1200、61 に 01 と MAC、124 に企業番号 210 と `07 06 MAC`。受けるもの: 120 (IPv4 の形だけ) を SIP サーバ、125 (企業番号 210) の 202 を番号・204 をドメイン。DHCPINFORM は使わない (網が捨てる)。ONU の側で DHCP をする機械は koukan だけにする (住所は回線に 1 つ。[UNI] 本編 B.1.3)。`NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` があれば受けた値より勝つ。`SIP_ADDRESS` は LAN の側のまま。網へは SIP も RTP もこの住所から送り、SIP は SIP サーバからだけ受ける | [UNI] 本編の付属資料 B (表 B-1・B-2、B.1.2・B.1.3)、[資料] 3.3.1、Talos 1.14 の DHCPv4、公開の実装 (124・125・55 は 3 つが同じ。57 を書くのは 1 つだけ) |
+| アドレス | koukan と同じイメージの `Koukan dhcp` (Pod の sidecar、root と NET_ADMIN・NET_RAW) が ONU の側の NIC で DHCPv4 をし、アドレス (寿命は期限) と option 121 の経路を netlink で付け (既定経路にしない。経路は koukan の表に入れ、受けたアドレスから出るものと、この NIC に縛ったものだけが引く。[chart](../charts/koukan/README.md#動かす前に))、値をファイル (`NGN_LEASE_FILE`) で koukan に渡す。値が変われば koukan は止まり、起こし直される。止めるときは RELEASE を送って外す。Talos はその NIC を DHCP 無しで上げるだけ (Talos の DHCP は option 55 が固定で 120・125 を求められず、57・124 も書けない)。送るもの: 55 に 1・3・120・121・125、57 に 1200、61 に 01 と MAC、124 に企業番号 210 と `07 06 MAC`。受けるもの: 120 (IPv4 の形だけ) を SIP サーバ、125 (企業番号 210) の 202 を番号・204 をドメイン。DHCPINFORM は使わない (NTT 側が捨てる)。ONU の側で DHCP をする機械は koukan だけにする (アドレスは回線に 1 つ。[UNI] 本編 B.1.3)。`NGN_ADDRESS`・`NGN_PROXY`・`NGN_NUMBER`・`NGN_DOMAIN` があれば受けた値より勝つ。`SIP_ADDRESS` は LAN の側のまま。ひかり電話へは SIP も RTP もこのアドレスから送り、SIP は SIP サーバからだけ受ける | [UNI] 本編の付属資料 B (表 B-1・B-2、B.1.2・B.1.3)、[資料] 3.3.1、Talos 1.14 の DHCPv4、公開の実装 (124・125・55 は 3 つが同じ。57 を書くのは 1 つだけ) |
 | SIP の下 | UDP/IPv4 の 5060。TR-9024 に無いヘッダーとパラメータは使わない (Via に rport を付けない) | [UNI] 別表 1 の 5.1.1.2、[資料] 4.1.1 の (2)、付表 ii-2 の 14、ii-3 の 4 |
 | 優先度 | SIP と、音声の RTP に DSCP 46 (最優先クラス) を付ける。m=audio は sendrecv でしか張らない (保留も音を送る) | [資料] 7.5.2〜7.5.4、[UNI] 本編 6.2 と表 6-1、別表 1 の表 5-2 |
-| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は最初に 300 を求め、200 と 423 で網が指した値を次から求める (公開の実装では 3600)。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
+| 登録 | Request-URI は `sip:ドメイン`、From と To は同じ `sip:番号@ドメイン`、Contact に q と transport を付けない。Supported に path、Allow を書く。期限は最初に 300 を求め、200 と 423 で NTT 側が指した値を次から求める (公開の実装では 3600)。Retry-After と 32 条の 4 は段階 4 のまま。200 の Service-Route を発信の Route にし、P-Associated-URI で番号を確かめる | 付表 ii-5 の 2〜7、ii-2 の 5、ii-3 の 2・3、[資料] 4.1.1 |
 | 認証 | 資料に無く、公開の実装でも問われていない。問われたら段階 4 と同じく 1 回答える | [資料] 4.1.1、公開の実装 |
 | 着信 | Request-URI が登録の Contact と違えば断る。番号と非通知は段階 4 のまま (P-Asserted-Identity と Privacy) | 付表 ii-6 の 1、[資料] 7.3.4 |
 | 発信 | Request-URI と To は `sip:相手@ドメイン`、From は `sip:番号@ドメイン`、P-Preferred-Identity も `sip:番号@ドメイン` (無いと 403。公開の実装 3 つで同じ)。184 は外して `Privacy: id`、186 は外して `Privacy: none` (RFC 3323・3325 の値)、どちらも無ければ Privacy を付けない (契約に任せる) | 付表 ii-2 の 1、ii-6 の 6、[資料] 7.1.4、公開の実装 |
-| 100rel・UPDATE | Supported に 100rel を書き、Allow (1xx と 2xx にも書く) に PRACK と UPDATE を足して OPTIONS を書かない。網の信頼できる 1xx には PRACK を返し、UPDATE の SDP (網のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3〜5・10、ii-10、[UNI] 別表 1 の 6.2 |
-| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。2xx にはいつも Supported: timer を書く。届いた INVITE・re-INVITE・UPDATE に timer があれば、2xx に Session-Expires と Require: timer も付ける。refresher は受けた要求か 2xx に従う。要求に無ければ 2xx に refresher=uac (網) を書く。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-8、ii-11 の 2〜4、ii-12、RFC 4028 |
+| 100rel・UPDATE | Supported に 100rel を書き、Allow (1xx と 2xx にも書く) に PRACK と UPDATE を足して OPTIONS を書かない。NTT 側の信頼できる 1xx には PRACK を返し、UPDATE の SDP (NTT 側のトーキ) に答える。こちらの 1xx は信頼できるものにしない | 付表 ii-6 の 3〜5・10、ii-10、[UNI] 別表 1 の 6.2 |
+| セッションタイマ | 発信の INVITE に Supported: timer と Session-Expires を書く。2xx にはいつも Supported: timer を書く。届いた INVITE・re-INVITE・UPDATE に timer があれば、2xx に Session-Expires と Require: timer も付ける。refresher は受けた要求か 2xx に従う。要求に無ければ 2xx に refresher=uac (NTT 側) を書く。こちらが refresher なら半分で UPDATE を送り、相手が refresher で更新が来なければ BYE で切る | 付表 ii-6 の 8・9、ii-10 の 5・7・8、ii-8、ii-11 の 2〜4、ii-12、RFC 4028 |
 | SDP | 発信は m=audio 1 本に μ-law と telephone-event、a=ptime:20。答えのペイロード型と a= 行は申し出のまま (a=ptime は申し出にあるときだけ 20 を書く。静的な型の a=rtpmap は申し出にあるときだけ書く)。受けられない申し出には Warning (300・302・304・305) を付けた 488 | 付表 ii-4 の 2・6・7、[資料] 4.2.1・7.1.1・7.1.2、[UNI] 別表 1 の 5.2.3 |
-| RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (網が切る。秒数は資料に無く、10 秒ほどで切れたという報告が 1 つ)。RTCP は送らない (B.2.2 で網は中身を見ない。B.2.5 の監視は正しい RTCP を受けた後だけなので、送らなければ当たらない)。送り先が変われば SSRC を替える | [UNI] 別表 1 の B.1.1.6・B.1.1.9・B.1.2・B.2.2・B.2.5 |
-| 保留 | 内線が保留したら、網へは保留音 (ド・ミ・ソと無音) を送る (みなし保留)。HGW と内線どうしも同じ | [資料] 7.1.3 |
+| RTP | ポートは偶数 (段階 4 の `RTP_PORTS` のまま)。張った後は送る向きに無音でも送り続ける (NTT 側が切る。秒数は資料に無く、10 秒ほどで切れたという報告が 1 つ)。RTCP は送らない (B.2.2 で NTT 側は中身を見ない。B.2.5 の監視は正しい RTCP を受けた後だけなので、送らなければ当たらない)。送り先が変われば SSRC を替える | [UNI] 別表 1 の B.1.1.6・B.1.1.9・B.1.2・B.2.2・B.2.5 |
+| 保留 | 内線が保留したら、ひかり電話へは保留音 (ド・ミ・ソと無音) を送る (みなし保留)。HGW と内線どうしも同じ | [資料] 7.1.3 |
 | 緊急通報 | μ-law だけでかける。184・186 の後の 110・118・119 も緊急通報。呼び返しに出る (見分ける信号は資料に無いので、緊急通報の後 30 分は全部の着信を呼び返しとして扱う。段階 4 のまま) | [資料] 7.1.5 |
 | 通話中の着信 | キャッチホンは作らないので、外線を使っている間 (鳴らしている・留守電・FAX の送り受けも) の着信は 486 で断る。緊急通報の後 30 分は使っていても鳴らす | [資料] 7.3.1・7.3.3 |
 | `#` で始まる番号 | 作らない (断る)。[資料] 7.3.5 は送るときの形 (置き換える文字は書いていない) で、作ることは求めていない | [資料] 7.3.5 |
-| FAX | 段階 4 のまま G.711 で送り受けする。T.38 (m=image) は網が通すが求められていない | [資料] 表 4-2 |
+| FAX | 段階 4 のまま G.711 で送り受けする。T.38 (m=image) はひかり電話が通すが求められていない | [資料] 表 4-2 |
 
 作らないもの: reg-event、MESSAGE、映像、IPv6 の SIP。
 
@@ -211,21 +211,21 @@ FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 �
 
 | 条・項目 | koukan | 確かめ方 |
 |---|---|---|
-| 32 条の 2 (呼の設定と切断) | INVITE・BYE・CANCEL | 偽の網のテスト |
+| 32 条の 2 (呼の設定と切断) | INVITE・BYE・CANCEL | 偽のひかり電話のテスト |
 | 32 条の 3 (応答の無い発信は 2 分で切る、自動の掛け直し) | 応答を自動で確かめる発信 (FAX) は 2 分以内に切る (60 秒)。自動の掛け直しは作らない | テスト |
 | 32 条の 4 (登録の送り直し) | Retry-After があればそれ (短くても 30 秒)、無ければ 30 秒から倍にして 10 分まで | テスト |
-| 32 条の 5 (ふくそうを知らせる) | 網が断った応答の番号を内線へ返す (網の信号の形は資料に無い) | テスト |
+| 32 条の 5 (ふくそうを知らせる) | NTT 側が断った応答の番号を内線へ返す (NTT 側の信号の形は資料に無い) | テスト |
 | 32 条の 6 (緊急通報) | 外線を許していない内線からも、184・186 付きでも出す | テスト |
 | 32 条の 7 (電気的条件) | 市販の NIC (技術的条件 (e31) の 13・14 条は SFP+ でつなぐ端末の条で、当たらない) | - |
 | 32 条の 8 (通話でない音の送出電力。別表第五号: アナログに変えた点で平均 -3 dBm 以下) | FAX は spandsp の既定 (-14 dBm0)、DTMF は RFC 4733 (音を作らない)、保留音は -21 dBm0 ほど | 検査で測る |
-| 上の表 (網の作法) | 偽の網 (テストの中) が守らせる | テスト |
+| 上の表 (ひかり電話の作法) | 偽のひかり電話 (テストの中) が守らせる | テスト |
 
 #### 回線と NTT の相談でしか決められないこと
 
 公開の資料で決めたことは上の表に書いた。残るのは次だけ。
 
 - NTT との相談: オープンソースや汎用の Linux でも、ソフトフォン適合検査の対象になる。残るのは、光コラボの回線で自分だけが使うときの手続き ([法律と認証](legal.md#ひかり電話に直接つなぐとき))
-- 回線で見る: 124 が無くても住所をもらえるか、Service-Route・Path・P-Called-Party-ID・P-Associated-URI・着信の Request-URI の実物、セッションタイマの値と refresher、網のトーキが 18x と UPDATE のどちらで来るか (両方に答える)。どれも今の作りが合わせて動くので、見てから直す
+- 回線で見る: 124 が無くてもアドレスをもらえるか、Service-Route・Path・P-Called-Party-ID・P-Associated-URI・着信の Request-URI の実物、セッションタイマの値と refresher、NTT 側のトーキが 18x と UPDATE のどちらで来るか (両方に答える)。どれも今の作りが合わせて動くので、見てから直す
 - 回線で見る: ONU の先のスイッチ (インターネットのルーターと並べる) で、スイッチが DSCP 46 を先に出すか (MAC が 2 つでも動いた例はある)
 - 検査で測る: 通話でない音の送出電力
 
@@ -253,7 +253,7 @@ FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 �
 | 用途 | 決めたもの | 比べたもの |
 |---|---|---|
 | Web Push | 自前 (VAPID の ES256 署名と aes128gcm の暗号化。どちらも .NET の暗号の API にある) | Lib.Net.Http.WebPush (MIT、2026 年 1 月が最後)・WebPush (MPL-2.0、BouncyCastle に依る)。.NET の暗号の API で同じことが書ける |
-| 網の DHCP | 自前 (DHCP の読み書き・AF_PACKET・netlink を libc で。1000 行ほど) | Talos の DHCP (55 が固定で 120・125 を求められない)・BusyBox の udhcpc (GPL-2.0)・dhcpcd (BSD-2)・ISC dhclient (2022 年に保守終了)。どれもコマンドで、受けた値 (125 など) を渡すのにシェルの script が要り、distroless のイメージに入らない。.NET の DHCP の端末のライブラリは保守されているものが無い |
+| ひかり電話の DHCP | 自前 (DHCP の読み書き・AF_PACKET・netlink を libc で。1000 行ほど) | Talos の DHCP (55 が固定で 120・125 を求められない)・BusyBox の udhcpc (GPL-2.0)・dhcpcd (BSD-2)・ISC dhclient (2022 年に保守終了)。どれもコマンドで、受けた値 (125 など) を渡すのにシェルの script が要り、distroless のイメージに入らない。.NET の DHCP の端末のライブラリは保守されているものが無い |
 | FAX の PDF (受けた FAX を見る) | 自前 (TIFF の G3/G4 を圧縮したまま PDF の CCITTFaxDecode に入れる (ビットの順は直す)。絵を描き直さない) | libtiff の tiff2pdf (イメージにコマンドを足すことになる)・PdfSharp・QuestPDF・ImageSharp (どれも絵を描き直す作りで大きい) |
 | PDF を絵にする (FAX を送る) | PDFium (bblanchon/pdfium-binaries の Linux 用、9 MB ほど。同梱のライセンスもイメージに入れる) を自前の P/Invoke (`LibraryImport`。使う関数は 10 個ほど) | Docnet.Core (MIT、PDFium の包み、2023 年から止まっている)・PDFtoImage (MIT、PDFium に SkiaSharp を足すので大きい)・MuPDF.NET (Artifex 公式、AGPL。SkiaSharp や ONNX Runtime まで引き込み大きい)・Ghostscript (AGPL、コマンドをイメージに足す、大きい)・pdf.js (ブラウザで描く、画面に 1.7 MB の JS が要る)。自前で PDF を描くのは重すぎる |
 | 画面のテンプレート | RazorSlices | 自前 (エスケープする文字列補間)・Scriban・Fluid・HtmlTags。比べた表は 5ym/noren#199。値は既定でエスケープされ (着信の表示名は外から来る)、書き方は Blazor の Razor と同じなので、Blazor が Native AOT に対応したら (dotnet/aspnetcore#51598、.NET 12 で検討中) ほぼそのまま移せる |
@@ -270,7 +270,7 @@ FAX は、合成の紙を Ryzen 5 5600X で測った (誤りは CER。PP-OCRv6 �
 | 留守電の文字起こし | sherpa-onnx 2.0.4 (Apache-2.0、★16.6k、2026 年 12 月。k2-fsa が保守) の C API を自前の P/Invoke で呼び (VAD の 8 個ほど)、音声認識は中の ONNX Runtime の C API で動かす。配布物の linux-x64 の shared-no-tts-lib と linux-aarch64 の shared-cpu-lib (C API の `.so` と ONNX Runtime 1.28、圧縮で 10〜14 MB) を koukan のイメージに入れる。aarch64 は no-tts の配布物が無く、GPL-3.0 の espeak-ng が中に入るので、arm64 のイメージは配らない。モデルは Haas-ja-v1.5 の int8 (third-intelligence の公式の ONNX、Apache-2.0、2026 年 12 月、690 MB) と silero VAD (MIT、0.6 MB) | ReazonSpeech の reazonspeech-k2-v2 (Apache-2.0、170 MB。前に使っていたもの。小さいが誤りが多く、句読点が無い。上の表)・whisper.cpp 1.9.6 (MIT、★56.1k、2026 年 11 月。large-v3-turbo (MIT、574 MB) は区間が抜け、遅い。上)・kotoba-whisper v2 (Apache-2.0、★105。whisper の作りのままで、2024 年 10 月から止まっている)・faster-whisper (MIT、★27.5k、1.2.1 は 2025 年 10 月。Python で CTranslate2 が要る)・Vosk (Apache-2.0、★15.3k、2024 年 4 月から出ていない)・SenseVoice (独自の許諾。改訂がそのまま効く)・Moonshine の日本語 (非商用)・Azure と Google の音声認識 (留守電の声が外に出る)。sherpa-onnx の音声認識は、公式の Haas-ja-v1.5 の ONNX (入力と復号の作りが違う) をそのままでは読めるか確かめておらず、第三者が変換したモデルは使わない |
 | FAX の文字起こし (OCR) | PP-OCRv6 small (PaddleOCR 3.7 (2026 年 6 月) から、Apache-2.0、★94.5k。RapidOCR が配る ONNX (PaddleOCR の重みを変換したもの、検出と認識で 31 MB)。日本語を含む) を、上の ONNX Runtime の C API (関数表を `delegate* unmanaged` で呼ぶ。12 個ほど) と自前の前後の処理で動かす | Tesseract 5.5.5 (Apache-2.0、★77.9k、2026 年 11 月。表は上。縦書きの枠を読めない)・RapidOCR 3.10.1 (Apache-2.0、★8.8k、2026 年 12 月。Python と OpenCV)・RapidOcrNet (Apache-2.0、★109、4.2.0 は 2026 年 9 月。SkiaSharp を引き込む)・Microsoft.ML.OnnxRuntime (MIT、1.32.0 は 2026 年 11 月。`GetDelegateForFunctionPointer` を使い Native AOT で警告が出る)・NDLOCR-Lite (CC-BY-4.0、★1.5k、2.0.0 は 2026 年 11 月。Python で、試せていない)・YomiToku (非商用)・EasyOCR (Apache-2.0、★30.2k、2024 年 9 月から出ていない)・Azure と Google の OCR (FAX の中身が外に出る)。認識のモデルを自前で作るのは無理 |
 
-T.38 (段階 5): ひかり電話の網は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
+T.38 (段階 5): ひかり電話は m=image (JT-T38) を通す ([資料](https://flets.com/pdf/hikari_tel_2_1_1_9.2.pdf) 4.2.1)。spandsp は T.38 の端末も持つので、要るときに足す。
 
 spandsp・libopus・libtiff は Dockerfile の `native` の段でソースから組み、`LibraryImport` が soname で読む。spandsp は LGPL-2.1 なので `.so` のまま読み、ソースの tar も `licenses/` に入れる (組み方とライセンスは Dockerfile)。
 
